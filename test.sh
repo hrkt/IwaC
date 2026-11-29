@@ -3905,4 +3905,138 @@ EOF
 "$IWAC" --kosaba "$TMP/dsfont-k.c" libdashi/libdashi.c libdashi/dsfont.c kosaba/kosaba_rt.c > "$TMP/dsfont.elf" || fail "libdashi フォント: kosaba コンパイルに失敗"
 echo "ok: libdashi フォント: kosaba コンパイル"
 
+# --- v64: 修飾子 (static / volatile / const、doc/qualifiers.md) ---
+# 関数内 static: 呼び出しをまたいで残り、初期化は1回だけ。
+# 関数ごとに別物で、大域の同名を隠し、再帰でも実体は1つ
+cat > "$TMP/v64a.c" <<'EOF'
+int count;
+int next() { static int count = 10; count = count + 1; return count; }
+int next2() { static int count = 100; count = count + 1; return count; }
+int depth() { static int d = 0; d = d + 1; if (d < 3) depth(); return d; }
+int main() {
+    putc(48 + (next() == 11));
+    putc(48 + (next() == 12));
+    putc(48 + (next2() == 101));
+    putc(48 + (count == 0));
+    putc(48 + (depth() == 3));
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v64a.c" > "$TMP/v64a.bin"
+check_tail "$TMP/v64a.bin" '11111' "v64: 関数内 static (永続・関数ごと・隠蔽・再帰)"
+
+# 関数内 static 配列 (初期化子つき、変更も残る)
+cat > "$TMP/v64b.c" <<'EOF'
+int get(int i) { static int tbl[3] = {7, 8, 9}; tbl[1] = tbl[1] + 1; return tbl[i]; }
+int main() {
+    putc(48 + (get(1) == 9));
+    putc(48 + (get(1) == 10));
+    putc(48 + (get(0) == 7));
+    putc(48 + (get(2) == 9));
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v64b.c" > "$TMP/v64b.bin"
+check_tail "$TMP/v64b.bin" '1111' "v64: 関数内 static 配列 (初期化子つき)"
+check_error 'int f() { static int x = 1; static int x = 2; return x; } int main() { return f(); }' "v64: static 局所の初期化子つき二重定義"
+
+# ファイル範囲 static: .eo / Asari 経由でも一括とバイト一致
+cat > "$TMP/v64s.c" <<'EOF'
+static int helper(void) { return 3; }
+static int val = 40;
+static int tbl[2] = {1, 2};
+int getv(void) { return helper() + val + tbl[1]; }
+EOF
+cat > "$TMP/v64m.c" <<'EOF'
+int getv(void);
+int main(void) { putc(48 + (getv() == 45)); return 0; }
+EOF
+elf_check 静的変数 "$TMP/v64s.c" "$TMP/v64m.c"
+echo "ok: v64: ファイル範囲 static の ELF オブジェクトが一括と一致"
+asari_check 静的変数 "$TMP/v64s.c"
+echo "ok: v64: ファイル範囲 static の Asari 出力が内部 encode と一致"
+
+# ファイル範囲 static: 2つの TU に同名を置いても衝突しない。
+# リンクが通ること自体が衝突なしの証拠で、片側ずつの
+# 一括とのバイト一致で「自分の static を見ている」も確かめる
+cat > "$TMP/v64ta.c" <<'EOF'
+static int helper(void) { return 3; }
+static int val = 40;
+int geta(void) { return helper() + val; }
+EOF
+cat > "$TMP/v64tb.c" <<'EOF'
+static int helper(void) { return 100; }
+static int val = 1;
+int getb(void) { return helper() + val; }
+EOF
+cat > "$TMP/v64tm.c" <<'EOF'
+int geta(void);
+int getb(void);
+int main(void) {
+    putc(48 + (geta() == 43));
+    putc(48 + (getb() == 101));
+    return 0;
+}
+EOF
+cat > "$TMP/v64ma.c" <<'EOF'
+int geta(void);
+int main(void) { putc(48 + (geta() == 43)); return 0; }
+EOF
+cat > "$TMP/v64mb.c" <<'EOF'
+int getb(void);
+int main(void) { putc(48 + (getb() == 101)); return 0; }
+EOF
+printf 'void kosaba_flush();\n' > "$TMP/v64pre.c"
+"$IWAC" --kosaba --elf "$TMP/v64pre.c" "$TMP/v64ta.c" > "$TMP/v64ta.eo" || fail "v64: a 側の .eo 出力に失敗"
+"$IWAC" --kosaba --elf "$TMP/v64pre.c" "$TMP/v64tb.c" > "$TMP/v64tb.eo" || fail "v64: b 側の .eo 出力に失敗"
+"$IWAC" --kosaba --elf "$TMP/v64pre.c" "$TMP/v64tm.c" > "$TMP/v64tm.eo" || fail "v64: main 側の .eo 出力に失敗"
+"$IWAC" --kosaba --elf "$TMP/v64pre.c" "$TMP/v64ma.c" > "$TMP/v64ma.eo" || fail "v64: ma 側の .eo 出力に失敗"
+"$IWAC" --kosaba --elf "$TMP/v64pre.c" "$TMP/v64mb.c" > "$TMP/v64mb.eo" || fail "v64: mb 側の .eo 出力に失敗"
+"$IWAC" --kosaba --elf kosaba/kosaba_rt.c > "$TMP/v64rt.eo" || fail "v64: rt の .eo 出力に失敗"
+"$TMP/nori" "$TMP/v64ta.eo" "$TMP/v64tb.eo" "$TMP/v64tm.eo" "$TMP/v64rt.eo" > "$TMP/v64tab.elf" || fail "v64: 同名 static を持つ2つの TU のリンクが衝突した"
+echo "ok: v64: 同名のファイル範囲 static が TU をまたいで衝突しない"
+"$IWAC" --kosaba "$TMP/v64pre.c" "$TMP/v64ta.c" "$TMP/v64ma.c" kosaba/kosaba_rt.c > "$TMP/v64a1.elf" || fail "v64: a 側の一括に失敗"
+"$TMP/nori" "$TMP/v64ta.eo" "$TMP/v64ma.eo" "$TMP/v64rt.eo" > "$TMP/v64a2.elf" || fail "v64: a 側のリンクに失敗"
+cmp -s "$TMP/v64a1.elf" "$TMP/v64a2.elf" || fail "v64: a 側のリンク結果が一括と違う (他人の static を見ている?)"
+"$IWAC" --kosaba "$TMP/v64pre.c" "$TMP/v64tb.c" "$TMP/v64mb.c" kosaba/kosaba_rt.c > "$TMP/v64b1.elf" || fail "v64: b 側の一括に失敗"
+"$TMP/nori" "$TMP/v64tb.eo" "$TMP/v64mb.eo" "$TMP/v64rt.eo" > "$TMP/v64b2.elf" || fail "v64: b 側のリンクに失敗"
+cmp -s "$TMP/v64b1.elf" "$TMP/v64b2.elf" || fail "v64: b 側のリンク結果が一括と違う (他人の static を見ている?)"
+echo "ok: v64: 各 TU が自分のファイル範囲 static を参照する"
+
+# volatile: MMIO のポーリングの形がコンパイルできて動く
+"$IWAC" 'void uputc(char c) { volatile char *lsr = (volatile char *)0x10000005; while ((*lsr & 32) == 0) { } *0x10000000 = c; } uputc(86);' > "$TMP/v64v.bin"
+check_tail "$TMP/v64v.bin" 'V' "v64: volatile ポインタで UART の LSR をポーリング"
+
+# volatile: 局所変数がレジスタに保持されず、書き込みが
+# 毎回メモリへ出る (.ias の sd の数で見る。非 volatile の
+# 同じ形はレジスタ保持で sd がずっと少ない)
+cat > "$TMP/v64vol.c" <<'EOF'
+int f(void) { volatile int x; x = 0; x = x + 1; x = x + 1; x = x + 1; x = x + 1; x = x + 1; return x; }
+int main(void) { return f(); }
+EOF
+cat > "$TMP/v64nov.c" <<'EOF'
+int f(void) { int x; x = 0; x = x + 1; x = x + 1; x = x + 1; x = x + 1; x = x + 1; return x; }
+int main(void) { return f(); }
+EOF
+"$IWAC" --kosaba --asari "$TMP/v64vol.c" > "$TMP/v64vol.ias" || fail "v64: volatile 側の .ias 出力に失敗"
+"$IWAC" --kosaba --asari "$TMP/v64nov.c" > "$TMP/v64nov.ias" || fail "v64: 非 volatile 側の .ias 出力に失敗"
+vsd=$(grep -c '^i sd ' "$TMP/v64vol.ias")
+nsd=$(grep -c '^i sd ' "$TMP/v64nov.ias")
+[ "$vsd" -ge $((nsd + 4)) ] || fail "v64: volatile 局所の書き込みがメモリへ出ていない (sd $vsd vs $nsd)"
+echo "ok: v64: volatile 局所はレジスタに保持されない (sd $vsd vs $nsd)"
+
+# const: 宣言初期化と読みは通り、直接の書き込みはエラー
+"$IWAC" 'const int x = 65; int main() { putc(x); return 0; }' > "$TMP/v64c.bin"
+check_tail "$TMP/v64c.bin" 'A' "v64: const の宣言初期化と読み"
+check_error 'const int x = 3; int main() { x = 4; return 0; }' "v64: const 変数への代入"
+check_error 'const int x = 3; int main() { x++; return 0; }' "v64: const 変数への ++"
+check_error 'const int x = 3; int main() { x += 1; return 0; }' "v64: const 変数への複合代入"
+check_error 'int main() { const int *p; int y; p = &y; *p = 9; return 0; }' "v64: const な指す先への書き込み"
+check_error 'const int a[2] = {1, 2}; int main() { a[0] = 3; return 0; }' "v64: const 配列の要素への書き込み"
+
+# typedef の修飾子: const は引き継がれ、static はエラー
+"$IWAC" 'typedef const int cint; cint x = 66; int main() { putc(x); return 0; }' > "$TMP/v64t.bin"
+check_tail "$TMP/v64t.bin" 'B' "v64: typedef の修飾子 (const) が引き継がれる"
+check_error 'typedef static int sint; sint x;' "v64: typedef への static"
+
 echo "PASS"

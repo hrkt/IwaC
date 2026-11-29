@@ -79,9 +79,18 @@ apply() {
 # str_pool は [24576] が他と重なるので先に名指しで替える
 apply 02-parse.c 'str_pool[24576]' 'str_pool[4096]' 1
 apply 02-parse.c '[12288]' '[2048]' 6
+apply 02-parse.c 'node_qual_bits[1536]' 'node_qual_bits[256]' 1
+# 関数内 static の対応表 (v64): iwac 自身のソースは
+# 関数内 static を使わないので小さくする
+apply 02b-decl.c 'sl_func[256]' 'sl_func[32]' 1
+apply 02b-decl.c 'sl_name[256]' 'sl_name[32]' 1
+apply 02b-decl.c 'sl_len[256]' 'sl_len[32]' 1
+apply 02b-decl.c 'sl_idx[256]' 'sl_idx[32]' 1
+apply 02b-decl.c 'sl_arr[256]' 'sl_arr[32]' 1
+apply 02b-decl.c 'nsl >= 256' 'nsl >= 32' 1
 apply 02-parse.c 'nnode >= 12288' 'nnode >= 2048' 1
 apply 02-parse.c 'str_used >= 24575' 'str_used >= 4095' 1
-apply 02-parse.c '[1280]' '[256]' 12
+apply 02-parse.c '[1280]' '[256]' 13
 apply 02-parse.c '[1024]' '[256]' 3
 apply 02b-decl.c 'arr_nfref >= 1024' 'arr_nfref >= 256' 1
 apply 02-parse.c 'fp_nbits >= 1024' 'fp_nbits >= 256' 1

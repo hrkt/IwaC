@@ -417,6 +417,10 @@ static void reg_walk(int node) {
 static int reg_eligible(int v, int f) {
     if (var_owner[v] != f)
         return 0;
+    if (var_qual[v] & 4)
+        return 0;  /* volatile な変数はレジスタに保持
+                    * しない (v64、doc/qualifiers.md)。
+                    * 読み書きは毎回メモリへ行く */
     if (var_refcount[v] < 4)
         return 0;
     if (var_addrtaken[v])
@@ -1600,6 +1604,42 @@ static int mem_store_op(int et) {
     return OP_SD;
 }
 
+/* const の書き込み検査 (v64、doc/qualifiers.md の
+ * 浅い const): 変数そのものが const なら、直接の
+ * 代入と増減を止める */
+int check_const_var(int var) {
+    if (var_qual[var] & 2) {
+        errmsg = "const な変数へは代入できません";
+        return 0;
+    }
+    return 1;
+}
+
+/* 書き込み先を表す式 (ポインタ変数・参照・添字)
+ * が、const な指す先や const な配列の要素を指して
+ * いないか確かめる (v64)。辿れない形は通す
+ * (浅い const の割り切り) */
+int check_const_ptr(int node) {
+    int k = node_kind[node];
+    if (k == NODE_VAR || k == NODE_PINDEX) {
+        if (var_qual[node_val[node]] & 16) {
+            errmsg = "const な指す先へは書けません";
+            return 0;
+        }
+        return 1;
+    }
+    if (k == NODE_DEREF)
+        return check_const_ptr(node_lhs[node]);
+    if (k == NODE_INDEX || k == NODE_INDEX2) {
+        if (arr_qual[node_val[node]] & 2) {
+            errmsg = "const な配列の要素へは書けません";
+            return 0;
+        }
+        return 1;
+    }
+    return 1;
+}
+
 /* 変数の「値」の型タグ: ポインタ変数の値は住所
  * なので 8、そうでなければ宣言のタグ */
 static int var_value_etype(int var) {
@@ -2699,6 +2739,8 @@ static int gen_expr(int node) {
          * 住所は要素の住所作り (gen_elem_addr) が t2 に置く。
          * 読み書きの幅は要素の大きさで決まる (char なら
          * lbu/sb)。後置は元の値を a0 に作ってから書く */
+        if (!check_const_ptr(node_lhs[node]))
+            return 0;
         int operand = node_lhs[node];
         if (!gen_elem_addr(operand))
             return 0;

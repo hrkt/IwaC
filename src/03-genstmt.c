@@ -442,7 +442,12 @@ static int gen_stmt(int node) {
         kind == NODE_PREDEC || kind == NODE_POSTDEC ||
         kind == NODE_EPRE || kind == NODE_EPOST) {
         /* 増減文: 式として生成し、結果 (t1) は捨てる
-         * (v19。要素への増減は v25 で追加) */
+         * (v19。要素への増減は v25 で追加)。
+         * const な変数への増減は止める (v64。要素の
+         * 版は gen_expr 側で見る) */
+        if (kind != NODE_EPRE && kind != NODE_EPOST &&
+            !check_const_var(node_val[node]))
+            return 0;
         return gen_expr(node);
     }
     if (kind == NODE_DECL) {
@@ -451,6 +456,15 @@ static int gen_stmt(int node) {
         return 1;
     }
     if (kind == NODE_INDEX_STORE || kind == NODE_ELEM_STORE) {
+        /* const な要素への書き込みは止める (v64) */
+        if (kind == NODE_INDEX_STORE) {
+            if (arr_qual[node_val[node]] & 2) {
+                errmsg = "const な配列の要素へは書けません";
+                return 0;
+            }
+        } else if (!check_const_ptr(node_lhs[node])) {
+            return 0;
+        }
         /* 要素への書き込み: 要素の住所を t2 に作り
          * (gen_elem_addr)、そこへ値を書く。要素の大きさ
          * が 1 なら sb、8 なら sd (v23)。
@@ -531,6 +545,10 @@ static int gen_stmt(int node) {
         return 1;
     }
     if (kind == NODE_ASSIGN) {
+        /* const な変数への代入は止める (v64)。
+         * 宣言の初期化 (decl_init_mark の印) は対象外 */
+        if (!decl_init_marked(node) && !check_const_var(node_val[node]))
+            return 0;
         /* 構造体の丸ごと代入 (v45): 代入先が構造体の
          * 変数なら、右辺の構造体の値を複写する */
         if (var_struct[node_val[node]] > 0 &&
@@ -593,6 +611,9 @@ static int gen_stmt(int node) {
         return 1;
     }
     if (kind == NODE_STORE) {
+        /* const な指す先への書き込みは止める (v64) */
+        if (!check_const_ptr(node_lhs[node]))
+            return 0;
         /* メモリ書き込み: 先に「書く値」を t1 で計算し、
          * 次に「書き込み先の住所」を t2 に作って書き込む。
          * この順番なのは、住所作りが t1 を壊さないため

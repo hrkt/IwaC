@@ -77,7 +77,12 @@
  *             [ params | "void" ] ")" ";"   (関数ポインタ
  *             の typedef、v44。引数の名前は書いても捨てる。
  *             設計は doc/funcptr.md)
- *   type    = [ "const" | "static" ] 型の言葉 { 型の言葉 }
+ *   type    = { "static" | "const" | "volatile" }
+ *             型の言葉 { 型の言葉 }
+ *             修飾子は v64 で意味を持つ (static は
+ *             置き場と名前の届く範囲、volatile は
+ *             毎回メモリへ、const は書き込みの検査。
+ *             設計は doc/qualifiers.md)
  *             型の言葉に幅つきの int16 / uint16 / int32 /
  *             uint32 / int64 / uint64 が加わった (v35)。
  *             幅つきの型は型タグとして保持され、値の
@@ -86,7 +91,9 @@
  *             typedef 名も型として書ける (v36): 名簿の
  *             (型タグ・基本サイズ・ポインタ段数) に展開
  *             され、後ろの "*" は段数に足される
- *             { "*" }    (static は v25。どちらも読み捨てる)
+ *             { "*" }    ("*" の後ろに書いた修飾子は
+ *             指す先に付く: const int * と
+ *             int const * は同じ意味、v64)
  *             型の言葉は void | char | int | long | short |
  *             unsigned | signed (v16)、幅つきの int16 /
  *             uint16 / int32 / uint32 / int64 / uint64 (v35)、

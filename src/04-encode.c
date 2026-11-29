@@ -923,7 +923,7 @@ static void write_asari(void) {
                     break;
                 }
             }
-            obj_str("func ");
+            obj_str(func_static[f] ? "funcl " : "func ");
             obj_str(func_names[f]);
             obj_str(" ");
             obj_num(func_entry[f]);
@@ -931,7 +931,7 @@ static void write_asari(void) {
             obj_num(size);
             obj_str("\n");
         } else {
-            obj_str("decl ");
+            obj_str(func_static[f] ? "decll " : "decl ");
             obj_str(func_names[f]);
             obj_str("\n");
         }
@@ -947,7 +947,10 @@ static void write_asari(void) {
                 if (var_slot[w] - s < ns)
                     ns = var_slot[w] - s;
             }
-            obj_str(var_init_kind[v] != 0 ? "var " : "varc ");
+            if (var_qual[v] & 1)
+                obj_str(var_init_kind[v] != 0 ? "varl " : "varcl ");
+            else
+                obj_str(var_init_kind[v] != 0 ? "var " : "varc ");
             obj_str(var_names[v]);
             obj_str(" ");
             obj_num(ns);
@@ -966,7 +969,7 @@ static void write_asari(void) {
                 (long)arr_off[b] - (long)arr_off[a] < bytes)
                 bytes = (long)arr_off[b] - (long)arr_off[a];
         }
-        obj_str("arr ");
+        obj_str((arr_qual[a] & 1) ? "arrl " : "arr ");
         obj_str(arr_names[a]);
         obj_str(" ");
         obj_num(arr_off[a]);
@@ -1213,10 +1216,16 @@ static void elf_describe_global(int g, int has_entry, int start,
                     break;
                 }
             }
-            elf_d_info = 0x12;  /* GLOBAL / FUNC */
+            /* ファイル範囲 static な関数は LOCAL の
+             * bind で出す (v64、doc/qualifiers.md)。
+             * 並び (リンク後の配置) は変えないため、
+             * 置き場所は大域の並びのままにする */
+            elf_d_info = func_static[f] ? 0x02 : 0x12;
             elf_d_shndx = ELF_SEC_TEXT;
             elf_d_value = (long)(func_entry[f] - start) * 4;
             elf_d_size = size * 4;
+        } else if (func_static[f]) {
+            elf_d_info = 0;  /* LOCAL / NOTYPE (宣言だけ) */
         } else if (elf_is_flush(f)) {
             /* 定義のない kosaba_flush は弱くする
              * (callopt の意味、doc/elf-object.md) */
@@ -1243,7 +1252,9 @@ static void elf_describe_global(int g, int has_entry, int start,
             }
         }
         elf_d_name = var_names[v];
-        elf_d_info = 0x11;  /* GLOBAL / OBJECT */
+        /* ファイル範囲 static と関数内 static の
+         * 実体は LOCAL の bind (v64) */
+        elf_d_info = (var_qual[v] & 1) ? 0x01 : 0x11;
         if (var_init_kind[v] != 0) {
             elf_d_shndx = ELF_SEC_DATA;
             elf_d_value = (long)var_slot[v] * 8;
@@ -1268,7 +1279,7 @@ static void elf_describe_global(int g, int has_entry, int start,
             }
         }
         elf_d_name = arr_names[a];
-        elf_d_info = 0x11;  /* GLOBAL / OBJECT */
+        elf_d_info = (arr_qual[a] & 1) ? 0x01 : 0x11;
         elf_d_shndx = ELF_SEC_ARRAYS;
         elf_d_value = arr_off[a];
         elf_d_size = elf_arr_bytes(a);

@@ -261,6 +261,10 @@ static int nabs;
  * a = arr、A = ainit (v40)、i = init、p = iptr、
  * F = fptr (v44、n1 は関数名の置き場) */
 static char rec_kind[8192];
+static char rec_local[8192];   /* ファイル範囲 static なら 1
+                                * (v64。funcl 等のレコードで
+                                * 運び、bind だけ変える) */
+static int rec_local_flag;     /* add_rec への受け渡し */
 static int rec_name[8192];     /* name_pool へのずれ */
 static long rec_n1[8192];      /* func: 入口の命令番号、
                                 * var/varc: 枠数、arr: オフセット、
@@ -394,6 +398,8 @@ static int add_rec(int kind, char *name, long n1, long n2) {
     if (off < 0)
         return fail("名前の置き場が足りません");
     rec_kind[nrec] = (char)kind;
+    rec_local[nrec] = (char)rec_local_flag;
+    rec_local_flag = 0;
     rec_name[nrec] = off;
     rec_n1[nrec] = n1;
     rec_n2[nrec] = n2;
@@ -511,26 +517,37 @@ static int read_input(char *path) {
                 return 0;
         } else if (ds_streq(tok_buf, "arrays")) {
             arrays_n = read_num();
-        } else if (ds_streq(tok_buf, "func")) {
+        } else if (ds_streq(tok_buf, "func") ||
+                   ds_streq(tok_buf, "funcl")) {
+            rec_local_flag = ds_streq(tok_buf, "funcl");
             read_tok();
             ds_strcpy(nm, tok_buf);
             long e = read_num();
             long sz = read_num();
             if (!add_rec('f', nm, e, sz))
                 return 0;
-        } else if (ds_streq(tok_buf, "decl")) {
+        } else if (ds_streq(tok_buf, "decl") ||
+                   ds_streq(tok_buf, "decll")) {
+            rec_local_flag = ds_streq(tok_buf, "decll");
             read_tok();
             if (!add_rec('d', tok_buf, 0, 0))
                 return 0;
         } else if (ds_streq(tok_buf, "var") ||
-                   ds_streq(tok_buf, "varc")) {
-            int kind = ds_streq(tok_buf, "var") ? 'v' : 'c';
+                   ds_streq(tok_buf, "varc") ||
+                   ds_streq(tok_buf, "varl") ||
+                   ds_streq(tok_buf, "varcl")) {
+            int kind = (ds_streq(tok_buf, "var") ||
+                        ds_streq(tok_buf, "varl")) ? 'v' : 'c';
+            rec_local_flag = (ds_streq(tok_buf, "varl") ||
+                              ds_streq(tok_buf, "varcl"));
             read_tok();
             ds_strcpy(nm, tok_buf);
             long slots = read_num();
             if (!add_rec(kind, nm, slots, 0))
                 return 0;
-        } else if (ds_streq(tok_buf, "arr")) {
+        } else if (ds_streq(tok_buf, "arr") ||
+                   ds_streq(tok_buf, "arrl")) {
+            rec_local_flag = ds_streq(tok_buf, "arrl");
             read_tok();
             ds_strcpy(nm, tok_buf);
             long off = read_num();
@@ -1129,10 +1146,12 @@ static void edescribe_global(int g, int has_entry, int start) {
             if (seen == want) {
                 ed_name = name_pool + rec_name[r];
                 if (rec_kind[r] == 'f') {
-                    ed_info = 0x12;  /* GLOBAL / FUNC */
+                    ed_info = rec_local[r] ? 0x02 : 0x12;
                     ed_shndx = 1;
                     ed_value = (rec_n1[r] - start) * 4;
                     ed_size = rec_n2[r] * 4;
+                } else if (rec_local[r]) {
+                    ed_info = 0;  /* LOCAL / NOTYPE (v64) */
                 } else if (ds_streq(ed_name, "kosaba_flush")) {
                     ed_info = 0x20;  /* WEAK / NOTYPE */
                 }
@@ -1151,7 +1170,7 @@ static void edescribe_global(int g, int has_entry, int start) {
             seen++;
             if (seen == want) {
                 ed_name = name_pool + rec_name[r];
-                ed_info = 0x11;  /* GLOBAL / OBJECT */
+                ed_info = rec_local[r] ? 0x01 : 0x11;
                 if (rec_kind[r] == 'v') {
                     ed_shndx = 2;  /* .data */
                     ed_value = slotpos * 8;
@@ -1175,7 +1194,7 @@ static void edescribe_global(int g, int has_entry, int start) {
             seen++;
             if (seen == want) {
                 ed_name = name_pool + rec_name[r];
-                ed_info = 0x11;
+                ed_info = rec_local[r] ? 0x01 : 0x11;
                 ed_shndx = 5;  /* .iwac.arrays */
                 ed_value = rec_n1[r];
                 ed_size = rec_n2[r];

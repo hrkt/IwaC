@@ -101,9 +101,23 @@ apply() {
 # 02-parse.c: ノード表・変数表・文字列プール
 apply 02-parse.c 'str_pool[24576]' 'str_pool[8192]' 1
 apply 02-parse.c '[12288]' '[9216]' 6
+apply 02-parse.c 'node_qual_bits[1536]' 'node_qual_bits[1152]' 1
+apply 02-parse.c 'str_off[768]' 'str_off[256]' 1
+apply 02-parse.c 'str_len[768]' 'str_len[256]' 1
+apply 02-parse.c 'str_addr[768]' 'str_addr[256]' 1
+apply 02-parse.c 'nstr >= 768' 'nstr >= 256' 1
+# 関数内 static の対応表 (v64): iwac 自身のソースは
+# 関数内 static を使わないので、断片側は小さくする
+# (enum の表と同じ扱い)
+apply 02b-decl.c 'sl_func[256]' 'sl_func[64]' 1
+apply 02b-decl.c 'sl_name[256]' 'sl_name[64]' 1
+apply 02b-decl.c 'sl_len[256]' 'sl_len[64]' 1
+apply 02b-decl.c 'sl_idx[256]' 'sl_idx[64]' 1
+apply 02b-decl.c 'sl_arr[256]' 'sl_arr[64]' 1
+apply 02b-decl.c 'nsl >= 256' 'nsl >= 64' 1
 apply 02-parse.c 'nnode >= 12288' 'nnode >= 9216' 1
 apply 02-parse.c 'str_used >= 24575' 'str_used >= 8191' 1
-apply 02-parse.c '[1280]' '[640]' 12
+apply 02-parse.c '[1280]' '[640]' 13
 apply 02-parse.c '[1024]' '[512]' 3
 apply 02b-decl.c 'arr_nfref >= 1024' 'arr_nfref >= 512' 1
 apply 02-parse.c 'fp_nbits >= 1024' 'fp_nbits >= 512' 1

@@ -606,6 +606,16 @@ typedef が直接乗り、構造体が C の移植の
     ずれ、実機で misaligned のトラップ
     エミュレーションに落ちていたのを直す。
     設計は doc/data-align.md）
+30. **修飾子**（済み、v64、
+    2026-11-30、branch `v64-qualifiers`:
+    static / volatile / const に意味を
+    持たせる。関数内 static は実体が
+    大域の置き場に残り、ファイル範囲
+    static は .eo / Asari のローカル
+    シンボルになる。volatile はレジスタ
+    保持の対象外で毎回メモリへ。const は
+    直接の書き込みをエラーにする。
+    設計は doc/qualifiers.md）
 28. **レジスタ圧の緩和**（済み、v62、
     2026-11-24、branch `v62`: 割り付けが
     11 本を使い切ったループで、本体で

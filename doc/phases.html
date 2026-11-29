@@ -2350,6 +2350,41 @@ iwac2.elf と iwac3.elf がバイト単位で一致 ＝ 固定点！</pre>
   消せます。</p></div>
 </section>
 
+<!-- ================= v64 ================= -->
+<section class="phase" id="v64">
+  <div class="head"><span class="badge b-v4">v64</span><h2>修飾子 — static / volatile / const に意味を持たせる</h2></div>
+  <p class="goal-line">目標：<b>読み捨てていた修飾子を本物にし、MMIO のポーリングと、呼び出しをまたぐ局所変数を書けるようにする。</b></p>
+  <p>static には 2 つの意味があります。関数の中では
+  「呼び出しをまたいで残る変数」、ファイル範囲では
+  「その TU の中だけに見える名前」です。v64 は
+  両方を実装しました。関数内 static の実体は
+  大域の置き場に置き、名前を関数ごとに畳んで
+  対応表で引きます。ファイル範囲 static は
+  .eo / Asari でローカルシンボルになり、同名の
+  static が別の TU にあっても衝突しません。</p>
+  <p>volatile はレジスタ保持の対象から外すことで
+  実現しました。読み書きが毎回メモリへ出るので、
+  UART のステータスレジスタをポーリングする
+  書き方がそのまま動きます。const は浅い検査で、
+  直接の代入や const な指す先への書き込みを
+  コンパイル時に止めます。設計の頭には
+  「最適化との契約」を置きました: volatile は
+  最適化が触ってはいけない場所、const は
+  触ってよい場所の約束事です。</p>
+  <div>
+    <span class="chip">関数内 static は永続</span><span class="chip">ファイル範囲 static はローカルシンボル</span><span class="chip">volatile は毎回メモリへ</span><span class="chip">const は直接の書き込みを検査</span>
+  </div>
+  <div class="learn"><p><b class="title">ここでの学び：</b>
+  ローカルシンボル化は「番号を前に詰める」のではなく
+  「bind バイトだけを変える」形にしました。nori の
+  配置規則がシンボルの並び順に依存するためで、
+  一括ビルドとのバイト一致がそのまま守れます。
+  あと、コンパイラ自身のソースが「引数は 8 つまで」
+  「断片 TU のソース上限」といった自分の制限に
+  2 度ぶつかりました。自分の道具の制限は、
+  自分が一番よく踏みます。</p></div>
+</section>
+
 <!-- ================= v63 ================= -->
 <section class="phase" id="v63">
   <div class="head"><span class="badge b-v4">v63</span><h2>データ配置のアライメント — 表を境界に乗せる</h2></div>

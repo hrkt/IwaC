@@ -124,10 +124,8 @@ static int find_sym(char *name) {
     return -1;
 }
 
-static int new_sym(char *name) {
-    int s = find_sym(name);
-    if (s >= 0)
-        return s;
+static int append_sym(char *name) {
+    int s;
     if (nsym >= MAX_SYM) {
         errmsg = "名前が多すぎます";
         return -1;
@@ -161,6 +159,20 @@ static int new_sym(char *name) {
     sym_called[s] = 0;
     sym_addref[s] = 0;
     return s;
+}
+
+static int new_sym(char *name) {
+    int s = find_sym(name);
+    if (s >= 0)
+        return s;
+    return append_sym(name);
+}
+
+/* ファイル範囲 static の sym (v64): 名前で引く
+ * 大域名簿には入れず、常に追加する。参照は
+ * オブジェクト内の再配置からだけ来る */
+static int new_sym_private(char *name) {
+    return append_sym(name);
 }
 
 static char *sym_str(int s) {
@@ -437,7 +449,15 @@ static int read_object_elf(int obj) {
             obj_entry[obj] = (int)size;
             continue;
         }
-        int s = new_sym(gnm);
+        /* bind が LOCAL の名前つき sym はファイル
+         * 範囲 static (v64): 大域名簿に入れず、
+         * オブジェクト私用として登録する。名前が
+         * 空の sym は再配置の組ラベルで、従来どおり
+         * 名前で引いて全オブジェクトで共有する
+         * (私用にすると組の数だけ名簿を食い潰す) */
+        int s = (bind == 0 && gnm[0] != '\0')
+                    ? new_sym_private(gnm)
+                    : new_sym(gnm);
         if (s < 0)
             return 0;
         esym_sym[si] = s;

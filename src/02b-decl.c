@@ -176,7 +176,7 @@ static int parse_stmt_list(int in_brace) {
                              ident_is("break") || ident_is("continue") ||
                              ident_is("return") || ident_is("switch") ||
                              ident_is("case") || ident_is("default");
-            int is_type = is_type_word() || ident_is("const") || ident_is("static") ||
+            int is_type = is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") ||
                           is_typedef_name() || ident_is("struct") ||
                           ident_is("union") || ident_is("enum");
             if (is_type) {
@@ -496,6 +496,11 @@ static int parse_typedef(void) {
     int pl = parse_type_plevel;
     int st = parse_type_struct;
     int fs = parse_type_fsig;
+    int qu = parse_type_quals;  /* 修飾子 (v64) */
+    if (qu & 1) {
+        errmsg = "typedef に static は書けません";
+        return -1;
+    }
     char name_buf[32];
     int name_len;
     skip_spaces();
@@ -541,7 +546,7 @@ static int parse_typedef(void) {
     cur++;
     /* 名前の衝突を確かめる: 型の言葉そのもの、既存の
      * typedef、既存の変数・配列・関数と同名は不可 */
-    if (is_type_word() || ident_is("const") || ident_is("static") ||
+    if (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") ||
         ident_is("typedef")) {
         errmsg = "その名前は型の言葉なので typedef 名にできません";
         return -1;
@@ -553,7 +558,8 @@ static int parse_typedef(void) {
          * 付け直しはエラー */
         if (tdef_etype[existing] == et && tdef_bsize[existing] == bs &&
             tdef_plevel[existing] == pl && tdef_struct[existing] == st + 1 &&
-            tdef_fsig[existing] == fs)
+            tdef_fsig[existing] == fs &&
+            tdef_qual[existing] == (qu & 6))
             return 0;
         errmsg = "その typedef 名は違う型で既にあります";
         return -1;
@@ -578,6 +584,8 @@ static int parse_typedef(void) {
     tdef_plevel[td] = pl;
     tdef_struct[td] = st + 1;
     tdef_fsig[td] = (char)fs;
+    tdef_qual[td] = (char)(qu & 6);  /* const / volatile の
+                             * 生ビットだけ残す (v64) */
     return 0;
 }
 
@@ -1610,6 +1618,372 @@ static int init_zero_elem(int base, int mi, int idx, int tail) {
  *                          は静的領域で 0 始まり)
  * 変数の宣言は、その場所 (関数の中ならローカル、外なら
  * グローバル) に変数を作る。成功したらノード番号、失敗は -1 */
+static int sl_mangle_counter;
+
+/* 関数内 static の実体の名前を作る (v64):
+ * 「関数名 \x01 変数名」(\x01 は識別子に
+ * 現れないので利用者の名前と衝突しない)。
+ * 31字に収まらないときは「\x01st 連番」。
+ * 長さを返す */
+static int sl_mangle(char *out, int func, char *name, int len) {
+    int fl = func_name_len[func];
+    if (fl + 1 + len <= 31) {
+        int n = 0;
+        for (int i = 0; i < fl; i++)
+            out[n++] = func_names[func][i];
+        out[n++] = 1;
+        for (int i = 0; i < len; i++)
+            out[n++] = name[i];
+        return n;
+    }
+    int n = 0;
+    out[n++] = 1;
+    out[n++] = 's';
+    out[n++] = 't';
+    int c = sl_mangle_counter++;
+    if (c >= 10)
+        out[n++] = (char)('0' + c / 10);
+    out[n++] = (char)('0' + c % 10);
+    return n;
+}
+
+/* 関数内 static の対応表 (v64、設計は doc/qualifiers.md):
+ * 実体は大域の置き場に置くので、「どの関数の・どの
+ * 名前か」から実体の番号を引く表が要る */
+static int sl_func[256];
+static char sl_name[256][32];
+static int sl_len[256];
+static int sl_idx[256];
+static char sl_arr[256];  /* 1 = 配列の実体 */
+static int nsl;
+
+int sl_lookup(int func, char *name, int len, int is_array) {
+    for (int i = 0; i < nsl; i++) {
+        if (sl_func[i] != func || sl_arr[i] != is_array ||
+            sl_len[i] != len)
+            continue;
+        int j = 0;
+        while (j < len && sl_name[i][j] == name[j])
+            j++;
+        if (j == len)
+            return sl_idx[i];
+    }
+    return -1;
+}
+
+int sl_register(int func, char *name, int len, int idx,
+                int is_array) {
+    if (nsl >= 256) {
+        errmsg = "static な局所変数が多すぎます";
+        return -1;
+    }
+    int i = nsl++;
+    sl_func[i] = func;
+    for (int j = 0; j < len; j++)
+        sl_name[i][j] = name[j];
+    sl_len[i] = len;
+    sl_idx[i] = idx;
+    sl_arr[i] = (char)is_array;
+    return 0;
+}
+
+/* 修飾子の生ビット (1 = static、2 = const、4 = volatile)
+ * を、宣言のポインタ段数を見て var_qual の符号化に
+ * 直す (v64)。raw は型の前の分、trailing は * の
+ * 後ろの分 (こちらは常に対象そのものへの修飾) */
+int qual_resolve(int raw, int trailing, int plevel) {
+    int q = 0;
+    if (trailing & 1) q |= 1;
+    if (trailing & 2) q |= 2;
+    if (trailing & 4) q |= 4;
+    if (raw & 1) q |= 1;
+    if (plevel >= 1) {
+        if (raw & 2) q |= 16;
+        if (raw & 4) q |= 8;
+    } else {
+        if (raw & 2) q |= 2;
+        if (raw & 4) q |= 4;
+    }
+    return q;
+}
+
+/* 対応表を空にする (v64): parse_program の
+ * 頭で呼ぶ。nsl はこの断片が持つ */
+void sl_reset(void) {
+    nsl = 0;
+}
+
+static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
+                             int ret_fs, int *sig_out);
+
+/* 関数ポインタの宣言子を読む (v44、設計は
+ * doc/funcptr.md): カーソルは '(' の位置。
+ *   ( * [名前] [ [大きさ] ] ) ( 引数の型の並び )
+ * 名前は name_out / *len_out へ (無ければ *len_out = 0)、
+ * [大きさ] があれば *arr_out へ (無ければ -1)、署名は
+ * *sig_out へ。ret_* は戻り値の型 (parse_type の結果)。
+ * 成功したら 1、失敗は 0 */
+int parse_fptr_decl(int ret_et, int ret_pl, int ret_st,
+                    int ret_fs, char *name_out,
+                    int *len_out, int *arr_out,
+                    int *sig_out) {
+    *len_out = 0;
+    *arr_out = -1;
+    if (!expect_char('(', "関数ポインタの宣言は (*名前) (引数) の形です"))
+        return 0;
+    skip_spaces();
+    if (*cur != '*') {
+        errmsg = "関数ポインタの宣言は (*名前) (引数) の形です";
+        return 0;
+    }
+    cur++;
+    skip_spaces();
+    if (is_ident_start(*cur)) {
+        if (!parse_ident())
+            return 0;
+        *len_out = ident_len;
+        for (int i = 0; i < ident_len; i++)
+            name_out[i] = ident_buf[i];
+        skip_spaces();
+    }
+    if (*cur == '[') {
+        /* (*名前[N]) の形: 関数ポインタの配列 */
+        cur++;
+        skip_spaces();
+        int size = parse_const_value();
+        if (size < 1 || size > 1048576) {
+            errmsg = "配列の大きさは 1 から 1048576 までです";
+            return 0;
+        }
+        if (!expect_char(']', "配列の大きさの後には ] が必要です"))
+            return 0;
+        *arr_out = size;
+        skip_spaces();
+    }
+    if (!expect_char(')', "関数ポインタの宣言子の後には ) が必要です"))
+        return 0;
+    return parse_fptr_params(ret_et, ret_pl, ret_st, ret_fs,
+                             sig_out);
+}
+
+/* 関数ポインタの引数の型の並びを読む (v44): カーソルは
+ * 引数の '(' の位置。(void) は引数なし、() だけの形
+ * (型を書かない宣言) は断る。引数の名前はあっても
+ * 捨てる。署名を引いて *sig_out に入れる */
+static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
+                             int ret_fs, int *sig_out) {
+    int pet[8];
+    int ppl[8];
+    int pst[8];
+    int pfs[8];
+    int np = 0;
+    if (!expect_char('(', "関数ポインタの引数は ( で始めます"))
+        return 0;
+    skip_spaces();
+    if (*cur == ')') {
+        errmsg = "関数ポインタの引数は型を書きます ((void) は引数なし)";
+        return 0;
+    }
+    {
+        /* (void) の先読み (parse_funcdef と同じやり方) */
+        char *save_v = cur;
+        if (parse_ident() && ident_is("void") && !is_ptr_ahead()) {
+            skip_spaces();
+            if (*cur == ')') {
+                cur++;
+                int s = sig_intern(ret_et, ret_pl, ret_st,
+                                   ret_fs, 0);
+                if (s < 0)
+                    return 0;
+                *sig_out = s;
+                return 1;
+            }
+        }
+        cur = save_v;
+    }
+    for (;;) {
+        if (np >= 8) {
+            errmsg = "引数は8つまでです";
+            return 0;
+        }
+        skip_spaces();
+        if (!parse_type()) {
+            errmsg = "引数は 型 の形で書きます";
+            return 0;
+        }
+        pet[np] = parse_type_etype;
+        ppl[np] = parse_type_plevel;
+        pst[np] = parse_type_struct;
+        pfs[np] = parse_type_fsig;
+        skip_spaces();
+        if (*cur == '(') {
+            /* 入れ子の関数ポインタ引数 (int (*)(...) の形) */
+            char dummy[32];
+            int dlen;
+            int darr;
+            int nsig;
+            if (!parse_fptr_decl(pet[np], ppl[np], pst[np],
+                                 pfs[np], dummy, &dlen, &darr,
+                                 &nsig))
+                return 0;
+            if (darr >= 0) {
+                errmsg = "関数ポインタの配列は引数にできません";
+                return 0;
+            }
+            pet[np] = 8;
+            ppl[np] = 0;
+            pst[np] = -1;
+            pfs[np] = nsig + 1;
+        } else if (is_ident_start(*cur)) {
+            /* 引数の名前は捨てる */
+            if (!parse_ident())
+                return 0;
+        }
+        np++;
+        skip_spaces();
+        if (*cur == ',') {
+            cur++;
+            continue;
+        }
+        break;
+    }
+    if (!expect_char(')', "引数の後には ) が必要です"))
+        return 0;
+    {
+        for (int i = 0; i < np; i++) {
+            sig_scr_pet[i] = pet[i];
+            sig_scr_ppl[i] = ppl[i];
+            sig_scr_pst[i] = pst[i];
+            sig_scr_pfs[i] = pfs[i];
+        }
+        int s = sig_intern(ret_et, ret_pl, ret_st, ret_fs, np);
+        if (s < 0)
+            return 0;
+        *sig_out = s;
+    }
+    return 1;
+}
+
+/* 宣言で * の後ろに来た修飾子を読む (v64):
+ * int * volatile p の形。修飾子でなければ
+ * カーソルを戻す。生ビット (1 = static、
+ * 2 = const、4 = volatile) で返す */
+int scan_trailing_quals(void) {
+    int q = 0;
+    for (;;) {
+        skip_spaces();
+        if (!is_ident_start(*cur))
+            break;
+        char *save = cur;
+        if (!parse_ident())
+            break;
+        if (ident_is("static"))
+            q |= 1;
+        else if (ident_is("const"))
+            q |= 2;
+        else if (ident_is("volatile"))
+            q |= 4;
+        else {
+            cur = save;
+            break;
+        }
+    }
+    return q;
+}
+
+/* 宣言の変数を名簿に載せる (v64): 関数内
+ * static なら実体を大域に作って対応表に
+ * 登録する。通常は define_var_full そのまま。
+ * 失敗したら -1。初期化子つきの宣言かは
+ * quals の bit5 (32) で運ぶ (引数は8つまで
+ * なので、fsig の +1 と同じ畳み方をする。
+ * ビットは名簿に残さない) */
+static int decl_define_var(char *name, int len, int bsize,
+                           int plevel, int etype, int strct,
+                           int nslots, int quals) {
+    int with_init = (quals & 32) != 0;
+    quals = quals & 31;
+    if ((quals & 1) && parse_cur_func >= 0) {
+        int found = sl_lookup(parse_cur_func, name, len, 0);
+        if (found >= 0) {
+            if (with_init) {
+                errmsg = "初期値は一つだけです";
+                return -1;
+            }
+            return found;
+        }
+        char mname[32];
+        int mlen = sl_mangle(mname, parse_cur_func, name, len);
+        int save_cf = parse_cur_func;
+        parse_cur_func = -1;
+        int var = define_var_full(mname, mlen, bsize, plevel, 1,
+                                  etype, strct, nslots);
+        parse_cur_func = save_cf;
+        if (var < 0)
+            return -1;
+        var_qual[var] = (char)quals;
+        if (sl_register(save_cf, name, len, var, 0) < 0)
+            return -1;
+        return var;
+    }
+    int before = nvar;
+    int var = define_var_full(name, len, bsize, plevel, 1,
+                              etype, strct, nslots);
+    if (var >= 0 && nvar > before)
+        var_qual[var] = (char)quals;  /* 修飾子は最初の
+                             * 宣言のものが勝つ (合併した
+                             * 宣言では付け替えない、v64) */
+    return var;
+}
+
+/* 関数内 static な配列の初期化 (v64): 実体を
+ * 大域として作るため、parse_cur_func を外して
+ * から通常の初期化の経路を呼ぶ */
+static int decl_static_array_init(char *name, int len, int size,
+                                  int cols, int esize, int eet,
+                                  int strct, int plevel) {
+    if (sl_lookup(parse_cur_func, name, len, 1) >= 0) {
+        errmsg = "初期値は一つだけです";
+        return -1;
+    }
+    char mname[32];
+    int mlen = sl_mangle(mname, parse_cur_func, name, len);
+    int save_cf = parse_cur_func;
+    parse_cur_func = -1;
+    int nd = parse_array_init(mname, mlen, size, cols, esize,
+                              eet, strct, plevel);
+    parse_cur_func = save_cf;
+    if (nd < 0)
+        return -1;
+    if (sl_register(save_cf, name, len, node_val[nd], 1) < 0)
+        return -1;
+    return nd;
+}
+
+/* 関数内 static な関数ポインタ配列の初期化
+ * (v64): decl_static_array_init の fsig 版。
+ * 引数8つの上限のため2つに分けた */
+static int decl_static_fptr_array_init(char *name, int len,
+                                       int size, int cols,
+                                       int fsig) {
+    if (sl_lookup(parse_cur_func, name, len, 1) >= 0) {
+        errmsg = "初期値は一つだけです";
+        return -1;
+    }
+    char mname[32];
+    int mlen = sl_mangle(mname, parse_cur_func, name, len);
+    int save_cf = parse_cur_func;
+    parse_cur_func = -1;
+    int nd = parse_funcptr_array_init(mname, mlen, size, cols,
+                                      fsig - 1);
+    parse_cur_func = save_cf;
+    if (nd < 0)
+        return -1;
+    if (sl_register(save_cf, name, len, node_val[nd], 1) < 0)
+        return -1;
+    return nd;
+}
+
 static int parse_decl_stmt(void) {
     if (!parse_type()) {
         errmsg = "宣言は 型 名前 の形で書きます";
@@ -1620,6 +1994,10 @@ static int parse_decl_stmt(void) {
     int etype = parse_type_etype;
     int strct = parse_type_struct;
     int fsig = parse_type_fsig;
+    int rawq = parse_type_quals;
+    int trailq = scan_trailing_quals();
+    int quals = qual_resolve(rawq, trailq, plevel);
+    int is_static_local = (quals & 1) && parse_cur_func >= 0;
     skip_spaces();
     if (*cur == '(') {
         /* 関数ポインタの宣言 (v44):
@@ -1637,6 +2015,11 @@ static int parse_decl_stmt(void) {
             errmsg = "宣言には名前が必要です";
             return -1;
         }
+        if ((qual_resolve(rawq, trailq, 0) & 1) &&
+            parse_cur_func >= 0) {
+            errmsg = "関数ポインタの static 局所変数はまだできません";
+            return -1;
+        }
         if (darr >= 0) {
             skip_spaces();
             if (*cur == '=') {
@@ -1645,16 +2028,24 @@ static int parse_decl_stmt(void) {
                     errmsg = "関数の中の配列初期化はまだできません";
                     return -1;
                 }
-                return parse_funcptr_array_init(dname, dlen,
-                                                darr, 0, dsig);
+                int narr_before = narr;
+                int nd = parse_funcptr_array_init(dname, dlen,
+                                                  darr, 0, dsig);
+                if (nd >= 0 && narr > narr_before)
+                    arr_qual[node_val[nd]] =
+                        (char)qual_resolve(rawq, trailq, 0);
+                return nd;
             }
             if (!expect_char(';', "配列の宣言の終わりには ; が必要です"))
                 return -1;
+            int narr_before = narr;
             int a = define_array_s(dname, dlen, darr, 0,
                                    8, 8, -1, 0);
             if (a < 0)
                 return -1;
             arr_fsig[a] = (char)(dsig + 1);
+            if (narr > narr_before)
+                arr_qual[a] = (char)qual_resolve(rawq, trailq, 0);
             return new_node(NODE_DECL, a, 0, 0);
         }
         skip_spaces();
@@ -1663,11 +2054,14 @@ static int parse_decl_stmt(void) {
             int expr = parse_expr();
             if (expr < 0)
                 return -1;
+            int nvar_before = nvar;
             int var = define_var_full(dname, dlen, 8, 0, 1,
                                       8, -1, 1);
             if (var < 0)
                 return -1;
             var_fsig[var] = (char)(dsig + 1);
+            if (nvar > nvar_before)
+                var_qual[var] = (char)qual_resolve(rawq, trailq, 0);
             if (!expect_char(';', "宣言の終わりには ; が必要です"))
                 return -1;
             if (parse_cur_func < 0) {
@@ -1697,15 +2091,23 @@ static int parse_decl_stmt(void) {
                 has_var_inits = 1;
                 return new_node(NODE_VDECL, var, 0, 0);
             }
-            return new_node(NODE_ASSIGN, var, expr, 0);
+            {
+                int nd = new_node(NODE_ASSIGN, var, expr, 0);
+                if (nd >= 0)
+                    decl_init_mark(nd);  /* 宣言の初期化 (v64) */
+                return nd;
+            }
         }
         if (*cur == ';') {
             cur++;
+            int nvar_before = nvar;
             int var = define_var_full(dname, dlen, 8, 0, 1,
                                       8, -1, 1);
             if (var < 0)
                 return -1;
             var_fsig[var] = (char)(dsig + 1);
+            if (nvar > nvar_before)
+                var_qual[var] = (char)qual_resolve(rawq, trailq, 0);
             return new_node(NODE_VDECL, var, 0, 0);
         }
         errmsg = "宣言は 型 (*名前) (引数) ; の形です";
@@ -1767,16 +2169,30 @@ static int parse_decl_stmt(void) {
             /* 配列の初期化子 (v40、設計は doc/array-init.md)。
              * 値は実行コードではなくデータで運ぶので、
              * 置けるのはファイル範囲の、ポインタでも
-             * 構造体でもない要素の配列だけ */
+             * 構造体でもない要素の配列だけ。関数内
+             * static (v64) は実体がファイル範囲なので
+             * 同じ経路で運べる */
             cur++;
-            if (parse_cur_func >= 0) {
+            if (parse_cur_func >= 0 && !is_static_local) {
                 errmsg = "関数の中の配列初期化はまだできません";
                 return -1;
             }
             if (fsig > 0) {
                 /* 関数ポインタの配列の初期化子 (v44) */
-                return parse_funcptr_array_init(name_buf, name_len,
-                                                size, cols, fsig - 1);
+                if (is_static_local) {
+                    int nd = decl_static_fptr_array_init(
+                        name_buf, name_len, size, cols, fsig);
+                    if (nd >= 0)
+                        arr_qual[node_val[nd]] = (char)quals;
+                    return nd;
+                }
+                int narr_before = narr;
+                int nd = parse_funcptr_array_init(name_buf, name_len,
+                                                  size, cols,
+                                                  fsig - 1);
+                if (nd >= 0 && narr > narr_before)
+                    arr_qual[node_val[nd]] = (char)quals;
+                return nd;
             }
             if (plevel >= 1) {
                 errmsg = "ポインタの配列の初期化はまだできません";
@@ -1786,8 +2202,23 @@ static int parse_decl_stmt(void) {
                 errmsg = "構造体の配列の初期化はまだできません";
                 return -1;
             }
-            return parse_array_init(name_buf, name_len, size, cols,
-                                    esize, eet, strct, plevel);
+            if (is_static_local) {
+                int nd = decl_static_array_init(
+                    name_buf, name_len, size, cols, esize, eet,
+                    strct, plevel);
+                if (nd >= 0)
+                    arr_qual[node_val[nd]] = (char)quals;
+                return nd;
+            }
+            {
+                int narr_before = narr;
+                int nd = parse_array_init(name_buf, name_len, size,
+                                          cols, esize, eet, strct,
+                                          plevel);
+                if (nd >= 0 && narr > narr_before)
+                    arr_qual[node_val[nd]] = (char)quals;
+                return nd;
+            }
         }
         if (size < 0) {
             errmsg = "配列の大きさが必要です (省略できるのは初期化子があるときだけです)";
@@ -1795,11 +2226,35 @@ static int parse_decl_stmt(void) {
         }
         if (!expect_char(';', "配列の宣言の終わりには ; が必要です"))
             return -1;
+        if (is_static_local) {
+            int found = sl_lookup(parse_cur_func, name_buf,
+                                  name_len, 1);
+            if (found >= 0)
+                return new_node(NODE_DECL, found, 0, 0);
+            char mname[32];
+            int mlen = sl_mangle(mname, parse_cur_func, name_buf,
+                                 name_len);
+            int save_cf = parse_cur_func;
+            parse_cur_func = -1;
+            int a = define_array_s(mname, mlen, size, cols, esize,
+                                   eet, strct, plevel);
+            parse_cur_func = save_cf;
+            if (a < 0)
+                return -1;
+            arr_fsig[a] = (char)fsig;
+            arr_qual[a] = (char)quals;
+            if (sl_register(save_cf, name_buf, name_len, a, 1) < 0)
+                return -1;
+            return new_node(NODE_DECL, a, 0, 0);
+        }
+        int narr_before = narr;
         int a = define_array_s(name_buf, name_len, size, cols,
                                esize, eet, strct, plevel);
         if (a < 0)
             return -1;
         arr_fsig[a] = (char)fsig;
+        if (narr > narr_before)
+            arr_qual[a] = (char)quals;  /* 最初の宣言が勝つ */
         return new_node(NODE_DECL, a, 0, 0);
     }
     if (*cur == '=') {
@@ -1815,13 +2270,20 @@ static int parse_decl_stmt(void) {
                 errmsg = "ファイル範囲の構造体の初期化はまだできません";
                 return -1;
             }
+            if (is_static_local) {
+                errmsg = "static な構造体の初期化はまだできません";
+                return -1;
+            }
             int nslots = (stag_size[strct] + 7) / 8;
+            int nvar_before = nvar;
             int var = define_var_full(name_buf, name_len, bsize,
                                       plevel, 1, etype, strct,
                                       nslots);
             if (var < 0)
                 return -1;
             var_fsig[var] = (char)fsig;
+            if (nvar > nvar_before)
+                var_qual[var] = (char)quals;
             int head = new_node(NODE_VDECL, var, 0, 0);
             if (head < 0)
                 return -1;
@@ -1849,14 +2311,14 @@ static int parse_decl_stmt(void) {
         int nslots = 1;
         if (strct >= 0 && plevel == 0)
             nslots = (stag_size[strct] + 7) / 8;
-        int var = define_var_full(name_buf, name_len, bsize, plevel, 1,
-                                  etype, strct, nslots);
+        int var = decl_define_var(name_buf, name_len, bsize, plevel,
+                                  etype, strct, nslots, quals | 32);
         if (var < 0)
             return -1;
         var_fsig[var] = (char)fsig;
         if (!expect_char(';', "宣言の終わりには ; が必要です"))
             return -1;
-        if (parse_cur_func < 0) {
+        if (parse_cur_func < 0 || is_static_local) {
             /* ファイル範囲の初期化 (v24): 値は実行コード
              * ではなく、静的領域の初期イメージに埋める。
              * 埋められるのは定数だけ (C の作法と同じ)。
@@ -1906,7 +2368,14 @@ static int parse_decl_stmt(void) {
             has_var_inits = 1;
             return new_node(NODE_VDECL, var, 0, 0);
         }
-        return new_node(NODE_ASSIGN, var, expr, 0);
+        {
+            int nd = new_node(NODE_ASSIGN, var, expr, 0);
+            if (nd >= 0)
+                decl_init_mark(nd);  /* 宣言の初期化 (v64):
+                                     * const の代入検査の
+                                     * 対象外にする印 */
+            return nd;
+        }
     }
     if (*cur == ';') {
         cur++;
@@ -1914,8 +2383,8 @@ static int parse_decl_stmt(void) {
         int nslots = 1;
         if (strct >= 0 && plevel == 0)
             nslots = (stag_size[strct] + 7) / 8;
-        int var = define_var_full(name_buf, name_len, bsize, plevel, 1,
-                                  etype, strct, nslots);
+        int var = decl_define_var(name_buf, name_len, bsize, plevel,
+                                  etype, strct, nslots, quals);
         if (var < 0)
             return -1;
         var_fsig[var] = (char)fsig;

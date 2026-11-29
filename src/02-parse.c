@@ -175,7 +175,28 @@ static int node_rhs[12288];
 static int node_next[12288]; /* 文の並び用: 次の文ノード (-1 で終わり)。
                             * 式のノードでは使わない */
 static int node_etype[12288]; /* 式の型タグ (生成時に付ける、v35) */
+static char node_qual_bits[1536]; /* 宣言の初期化で作られた
+                               * 代入ノードの印 (v64)。ノード
+                               * 番号でビットを立て、const 検査の
+                               * 対象外を示す。ビット列にして
+                               * 置き場を 1/8 にした (断片
+                               * プロファイルの 1MB 枠のため) */
 static int nnode;  /* 作ったノードの数 */
+
+/* 宣言の初期化の印 (v64): node_qual_bits の読み書き */
+void decl_init_mark(int node) {
+    node_qual_bits[node >> 3] =
+        node_qual_bits[node >> 3] | (1 << (node & 7));
+}
+
+int decl_init_marked(int node) {
+    return (node_qual_bits[node >> 3] >> (node & 7)) & 1;
+}
+
+static void decl_init_clear(int node) {
+    node_qual_bits[node >> 3] =
+        node_qual_bits[node >> 3] & ~(1 << (node & 7));
+}
 
 /* --- 変数の名簿 (記号表) ---
  * 変数は「名前 → 番号」の対応表で管理する。v21 から変数は
@@ -217,6 +238,11 @@ static char var_struct[1280];  /* 構造体番号 + 1 (v37、0 = 構造体で
 static int var_plevel[1280];
 static char var_fsig[1280];  /* 関数ポインタなら署名番号 + 1、
                              * そうでなければ 0 (v44) */
+static char var_qual[1280];  /* 修飾子ビット (v64、設計は
+                             * doc/qualifiers.md): 1 = static、
+                             * 2 = const (対象)、4 = volatile
+                             * (対象)、8 = volatile (指す先)、
+                             * 16 = const (指す先) */
 /* グローバル変数の初期値 (v24): ファイル範囲の宣言の
  * 初期化子を定数として記録し、静的領域の初期イメージ
  * としてバイナリに埋めるための情報。
@@ -248,6 +274,9 @@ static int tdef_plevel[64];
 static char tdef_struct[64];  /* 構造体番号 + 1 (v37、0 = なし) */
 static char tdef_fsig[64];    /* 関数ポインタの typedef なら
                              * 署名番号 + 1 (v44、0 = なし) */
+static char tdef_qual[64];    /* typedef に付けられた修飾子
+                             * (v64、生のビット: 1 = static、
+                             * 2 = const、4 = volatile) */
 static int ntdef;
 
 /* 名前の一致だけを見る小物 */
@@ -260,8 +289,13 @@ static int var_name_eq(int i, char *name, int len) {
     return j == len;
 }
 
+/* 関数内 static の対応表を引く (本体は宣言の節、v64。
+ * find_var / find_array が使うので先に宣言だけ置く) */
+int sl_lookup(int func, char *name, int len, int is_array);
+
 /* 今見えている範囲で名前を探す: まず解析中の関数の
- * ローカル、次にグローバル。あれば番号、無ければ -1 */
+ * ローカル、次に static の対応表、最後にグローバル。
+ * あれば番号、無ければ -1 */
 static int find_var(char *name, int len) {
     if (parse_cur_func >= 0) {
         for (int i = 0; i < nvar; i++) {
@@ -269,6 +303,9 @@ static int find_var(char *name, int len) {
                 var_name_eq(i, name, len))
                 return i;
         }
+        int s = sl_lookup(parse_cur_func, name, len, 0);
+        if (s >= 0)
+            return s;
     }
     for (int i = 0; i < nvar; i++) {
         if (var_owner[i] == -1 && var_name_eq(i, name, len))
@@ -367,6 +404,7 @@ static int define_var_full(char *name, int len, int bsize,
     var_etype[i] = etype;
     var_struct[i] = strct + 1;
     var_plevel[i] = plevel;
+    var_qual[i] = 0;  /* 修飾子は宣言側が後で付ける (v64) */
     var_init_kind[i] = 0;  /* 初期値は宣言側が後で付ける */
     if (parse_cur_func >= 0) {
         var_slot[i] = func_nlocals[parse_cur_func];
@@ -444,6 +482,8 @@ static int func_has_body[288];
  * 限る (分割コンパイルと一括で生成が食い違わない
  * ようにするため) */
 static char func_file[288];
+static char func_static[288]; /* ファイル範囲 static な関数
+                             * なら 1 (v64) */
 /* parse_file_idx は var_file の所で宣言した */
 static int func_called[288];
 static int func_sig[288];     /* その関数の署名番号 (v44) */
@@ -567,6 +607,8 @@ static char arr_struct[192];  /* 要素の構造体番号 + 1 (v37、0 = なし)
 static char arr_plevel[192];  /* 要素のポインタ段数 (v37) */
 static char arr_fsig[192];    /* 要素が関数ポインタなら
                              * 署名番号 + 1 (v44、0 = なし) */
+static char arr_qual[192];    /* 修飾子ビット (v64、var_qual と
+                             * 同じ符号化) */
 static int arr_owner[192];
 static int arr_off[192];
 static int arr_foff[192];
@@ -625,6 +667,9 @@ static int find_array(char *name, int len) {
                 arr_name_eq(i, name, len))
                 return i;
         }
+        int s = sl_lookup(parse_cur_func, name, len, 1);
+        if (s >= 0)
+            return s;
     }
     for (int i = 0; i < narr; i++) {
         if (arr_owner[i] == -1 && arr_name_eq(i, name, len))
@@ -790,6 +835,7 @@ static int define_array_s(char *name, int len, int rows, int cols,
     arr_etype[i] = etype;
     arr_struct[i] = strct + 1;
     arr_plevel[i] = plevel;
+    arr_qual[i] = 0;  /* 修飾子は宣言側が後で付ける (v64) */
     arr_owner[i] = parse_cur_func;
     if (parse_cur_func < 0) {
         /* グローバル配列の先頭は 8 バイト境界に
@@ -858,6 +904,7 @@ static int new_node(int kind, int val, int lhs, int rhs) {
     node_lhs[i] = lhs;
     node_rhs[i] = rhs;
     node_next[i] = -1;
+    decl_init_clear(i);
     return i;
 }
 
@@ -1241,6 +1288,9 @@ static int parse_type(void);  /* キャストの判定で先に使う (v25) */
 static int parse_type_etype;   /* 型タグ (本体は型の節、v35) */
 static int parse_type_plevel;  /* ポインタの段数 (同上) */
 static int parse_type_struct;  /* 構造体番号 (同上、v37) */
+static int parse_type_quals;   /* 修飾子の生ビット (v64:
+                               * 1 = static、2 = const、
+                               * 4 = volatile) */
 static int parse_rel_expr(void);  /* eq の段から呼ばれる (v11) */
 static int parse_unary_expr(void); /* 単項の段 (v19)。文からも使う */
 static int expect_char(char c, char *msg);
@@ -2563,6 +2613,14 @@ static int eval_const(int node, long *out);  /* 定数式の評価
                              * (本体は宣言の節。switch の
                              * case ラベルで使うため、v43 で
                              * 先行宣言を追加) */
+int qual_resolve(int raw, int trailing, int plevel);
+                             /* 修飾子の解決 (本体は宣言の節、v64) */
+int scan_trailing_quals(void);  /* 宣言で * の後ろの修飾子 (同上) */
+int parse_fptr_decl(int ret_et, int ret_pl, int ret_st,
+                    int ret_fs, char *name_out, int *len_out,
+                    int *arr_out, int *sig_out);
+                             /* 関数ポインタの宣言子 (同上) */
+void sl_reset(void);  /* static 対応表の初期化 (同上) */
 
 /* parse の状態 (v20): break / continue が許される深さと、
  * return が許される場所を parse の時点で確かめるために持つ */
@@ -2579,8 +2637,10 @@ static int is_ptr_ahead(void) {
     return *p == '*';
 }
 
-/* 型を1つ読む: [ const ] 型の言葉 { 型の言葉 } { * }
- * 型は今は読み捨てるので、形だけ確かめて進む。
+/* 型を1つ読む: { 修飾子 } 型の言葉 { 型の言葉 } { * }
+ * 型の言葉そのものは従来どおり読み捨てるが、修飾子
+ * (static / const / volatile) は v64 から意味を
+ * 持つので parse_type_quals に残す。
  * 単語が型でなければ 0 を返す */
 /* 型を表す言葉かどうか (v16 で語彙を増やした: long /
  * unsigned / signed / short。型そのものは従来どおり
@@ -2625,15 +2685,26 @@ static int parse_type_fsig;    /* 型そのものが関数ポインタなら
 static int parse_type(void) {
     parse_type_struct = -1;
     parse_type_fsig = 0;
+    parse_type_quals = 0;
     if (!is_ident_start(*cur))
         return 0;
     if (!parse_ident())
         return 0;
-    if (ident_is("const") || ident_is("static")) {
-        /* 修飾子 (v25 で static を追加): どちらも型の
-         * 意味には影響しないので、読み捨てて次へ進む。
-         * iwac 自身のソースは static を多用する */
+    /* 修飾子の並び (v64、設計は doc/qualifiers.md):
+     * static / const / volatile を複数・順不同で
+     * 読み、生ビットを parse_type_quals に残す
+     * (v25〜v63 は1つだけ読み捨てていた) */
+    while (ident_is("const") || ident_is("static") ||
+           ident_is("volatile")) {
+        if (ident_is("static"))
+            parse_type_quals |= 1;
+        else if (ident_is("const"))
+            parse_type_quals |= 2;
+        else
+            parse_type_quals |= 4;
         skip_spaces();
+        if (!is_ident_start(*cur))
+            return 0;
         if (!parse_ident())
             return 0;
     }
@@ -2702,6 +2773,8 @@ static int parse_type(void) {
             cur++;
             skip_spaces();
         }
+        parse_type_quals |= tdef_qual[td];  /* typedef に
+                             * 付いた修飾子を引き継ぐ (v64) */
         parse_type_etype = tdef_etype[td];
         parse_type_bsize = tdef_bsize[td];
         parse_type_plevel = tdef_plevel[td] + stars;
@@ -2778,156 +2851,7 @@ static int parse_type(void) {
 
 /* 関数ポインタの引数の並びを読む (v44)。本体は
  * 宣言子の後ろに置く (互いに呼び合うため先行宣言) */
-static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
-                             int ret_fs, int *sig_out);
 
-/* 関数ポインタの宣言子を読む (v44、設計は
- * doc/funcptr.md): カーソルは '(' の位置。
- *   ( * [名前] [ [大きさ] ] ) ( 引数の型の並び )
- * 名前は name_out / *len_out へ (無ければ *len_out = 0)、
- * [大きさ] があれば *arr_out へ (無ければ -1)、署名は
- * *sig_out へ。ret_* は戻り値の型 (parse_type の結果)。
- * 成功したら 1、失敗は 0 */
-static int parse_fptr_decl(int ret_et, int ret_pl, int ret_st,
-                           int ret_fs, char *name_out,
-                           int *len_out, int *arr_out,
-                           int *sig_out) {
-    *len_out = 0;
-    *arr_out = -1;
-    if (!expect_char('(', "関数ポインタの宣言は (*名前) (引数) の形です"))
-        return 0;
-    skip_spaces();
-    if (*cur != '*') {
-        errmsg = "関数ポインタの宣言は (*名前) (引数) の形です";
-        return 0;
-    }
-    cur++;
-    skip_spaces();
-    if (is_ident_start(*cur)) {
-        if (!parse_ident())
-            return 0;
-        *len_out = ident_len;
-        for (int i = 0; i < ident_len; i++)
-            name_out[i] = ident_buf[i];
-        skip_spaces();
-    }
-    if (*cur == '[') {
-        /* (*名前[N]) の形: 関数ポインタの配列 */
-        cur++;
-        skip_spaces();
-        int size = parse_const_value();
-        if (size < 1 || size > 1048576) {
-            errmsg = "配列の大きさは 1 から 1048576 までです";
-            return 0;
-        }
-        if (!expect_char(']', "配列の大きさの後には ] が必要です"))
-            return 0;
-        *arr_out = size;
-        skip_spaces();
-    }
-    if (!expect_char(')', "関数ポインタの宣言子の後には ) が必要です"))
-        return 0;
-    return parse_fptr_params(ret_et, ret_pl, ret_st, ret_fs,
-                             sig_out);
-}
-
-/* 関数ポインタの引数の型の並びを読む (v44): カーソルは
- * 引数の '(' の位置。(void) は引数なし、() だけの形
- * (型を書かない宣言) は断る。引数の名前はあっても
- * 捨てる。署名を引いて *sig_out に入れる */
-static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
-                             int ret_fs, int *sig_out) {
-    int pet[8];
-    int ppl[8];
-    int pst[8];
-    int pfs[8];
-    int np = 0;
-    if (!expect_char('(', "関数ポインタの引数は ( で始めます"))
-        return 0;
-    skip_spaces();
-    if (*cur == ')') {
-        errmsg = "関数ポインタの引数は型を書きます ((void) は引数なし)";
-        return 0;
-    }
-    {
-        /* (void) の先読み (parse_funcdef と同じやり方) */
-        char *save_v = cur;
-        if (parse_ident() && ident_is("void") && !is_ptr_ahead()) {
-            skip_spaces();
-            if (*cur == ')') {
-                cur++;
-                int s = sig_intern(ret_et, ret_pl, ret_st,
-                                   ret_fs, 0);
-                if (s < 0)
-                    return 0;
-                *sig_out = s;
-                return 1;
-            }
-        }
-        cur = save_v;
-    }
-    for (;;) {
-        if (np >= 8) {
-            errmsg = "引数は8つまでです";
-            return 0;
-        }
-        skip_spaces();
-        if (!parse_type()) {
-            errmsg = "引数は 型 の形で書きます";
-            return 0;
-        }
-        pet[np] = parse_type_etype;
-        ppl[np] = parse_type_plevel;
-        pst[np] = parse_type_struct;
-        pfs[np] = parse_type_fsig;
-        skip_spaces();
-        if (*cur == '(') {
-            /* 入れ子の関数ポインタ引数 (int (*)(...) の形) */
-            char dummy[32];
-            int dlen;
-            int darr;
-            int nsig;
-            if (!parse_fptr_decl(pet[np], ppl[np], pst[np],
-                                 pfs[np], dummy, &dlen, &darr,
-                                 &nsig))
-                return 0;
-            if (darr >= 0) {
-                errmsg = "関数ポインタの配列は引数にできません";
-                return 0;
-            }
-            pet[np] = 8;
-            ppl[np] = 0;
-            pst[np] = -1;
-            pfs[np] = nsig + 1;
-        } else if (is_ident_start(*cur)) {
-            /* 引数の名前は捨てる */
-            if (!parse_ident())
-                return 0;
-        }
-        np++;
-        skip_spaces();
-        if (*cur == ',') {
-            cur++;
-            continue;
-        }
-        break;
-    }
-    if (!expect_char(')', "引数の後には ) が必要です"))
-        return 0;
-    {
-        for (int i = 0; i < np; i++) {
-            sig_scr_pet[i] = pet[i];
-            sig_scr_ppl[i] = ppl[i];
-            sig_scr_pst[i] = pst[i];
-            sig_scr_pfs[i] = pfs[i];
-        }
-        int s = sig_intern(ret_et, ret_pl, ret_st, ret_fs, np);
-        if (s < 0)
-            return 0;
-        *sig_out = s;
-    }
-    return 1;
-}
 
 /* 関数定義、またはプロトタイプ (宣言) を読む:
  *   型 名前 ( [引数の並び] ) { 文の並び }   定義
@@ -2975,6 +2899,12 @@ static int parse_funcdef(void) {
         func_file[f] = (char)parse_file_idx;
         func_called[f] = 0;
     }
+    if (is_new && (parse_type_quals & 1))
+        func_static[f] = 1;  /* ファイル範囲 static (v64)。
+                              * 先に宣言があるときは、そちらの
+                              * リンケージが勝つ (C の作法。
+                              * decls.c の宣言と断片の static
+                              * 定義の合併がこれに当たる) */
     func_ret_etype[f] = parse_type_etype;  /* 戻り値の型 (v35) */
     int ret_pl = parse_type_plevel;   /* 署名用に控える (v44) */
     int ret_st = parse_type_struct;
@@ -2994,6 +2924,7 @@ static int parse_funcdef(void) {
     int ppl[8];
     int pst[8];   /* 引数の構造体番号 (v37) */
     int pfs[8];   /* 引数の関数ポインタ署名 + 1 (v44) */
+    int pqu[8];   /* 引数の修飾子 (v64、qual_resolve 済み) */
     int np = 0;
     int params_done = 0;  /* (void) は引数なしと同義 (v25) */
     skip_spaces();
@@ -3035,6 +2966,9 @@ static int parse_funcdef(void) {
             ppl[np] = parse_type_plevel;
             pst[np] = parse_type_struct;
             pfs[np] = parse_type_fsig;
+            pqu[np] = qual_resolve(parse_type_quals,
+                                   scan_trailing_quals(),
+                                   parse_type_plevel);
             /* 構造体の引数は値渡し (v45 で解禁) */
             plens[np] = 0;
             skip_spaces();
@@ -3123,6 +3057,7 @@ static int parse_funcdef(void) {
         if (var < 0)
             return 0;
         var_fsig[var] = (char)pfs[k];
+        var_qual[var] = (char)pqu[k];
         func_param_var[f][k] = var;
     }
     /* main という名前の関数は特別扱い (v12): プログラムの
@@ -3240,7 +3175,7 @@ static int parse_stmt(void) {
          * parse_stmt_list がそちらへ振り分ける) */
         char *tsave = cur;
         if (parse_ident() &&
-            (is_type_word() || ident_is("const") || ident_is("static") ||
+            (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") ||
              is_typedef_name() || ident_is("struct") ||
              ident_is("union") || ident_is("enum"))) {
             cur = tsave;
@@ -3390,7 +3325,7 @@ static int parse_stmt(void) {
              * v21 で対応)。それ以外は普通の文 (代入文など) */
             char *save = cur;
             int is_decl = is_ident_start(*cur) && parse_ident() &&
-                          (is_type_word() || ident_is("const") || ident_is("static"));
+                          (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile"));
             cur = save;
             if (is_decl) {
                 init = parse_decl_stmt();  /* ';' まで読む */
@@ -3927,6 +3862,7 @@ static int parse_program(char *program) {
     nstr = 0;
     str_used = 0;
     nfunc = 0;
+    sl_reset();  /* 関数内 static の対応表も数え直す (v64) */
     narr = 0;
     arr_used = 0;
     arr_init_used = 0;
