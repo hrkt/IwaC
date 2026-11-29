@@ -48,6 +48,64 @@ static void stats_line(char *name, int n) {
     print_str(2, "\n");
 }
 
+static int alloc_rest_tables(void);
+
+/* 表の確保・段1 (v65)。プリセットを cap に展開し、
+ * 入力と前処理の表を malloc する。明示指定 (--caps)
+ * でなければ、失敗したら巻き戻して小さいプリセット
+ * へ一段ずつ落として再試行する (自動適合: 小さい
+ * 環境では小さい制限でそのまま動く)。解析・生成の
+ * 表は、前処理が終わって一時領域を返してから
+ * alloc_rest_tables で確保する (ピークの削減)。
+ * 自動適合の判定には段2も含める: 一時領域を先に
+ * 返した状態で段2を試しに確保し、入らなければ
+ * そのプリセットは「段1だけ入って段2で失敗する」
+ * 形になるので、一段落として選び直す。試しの確保は
+ * すぐ返し、一時領域を確保し直してから本番へ進む
+ * (ピークは本番の流れと一致する)。各層の alloc
+ * 関数は表を持つファイル側に置く */
+static int setup_tables(int want, int explicit) {
+    int p = want;
+    for (;;) {
+        caps_apply(p);
+        int mark0 = xalloc_mark();
+        if (alloc_preproc_perm() && alloc_preproc_tables() &&
+            alloc_input_tables()) {
+            xalloc_release(tmp_mark);
+            int mark1 = xalloc_mark();
+            int fits = alloc_rest_tables();
+            xalloc_release(mark1);
+            if (fits && alloc_preproc_tables() &&
+                alloc_input_tables())
+                return 1;
+        }
+        xalloc_release(mark0);
+        if (explicit || p == PRESET_SHIRASU)
+            return 0;
+        p--;
+    }
+}
+
+/* 表の確保・段2 (v65): 解析・宣言・生成の表 */
+static int alloc_rest_tables(void) {
+    return alloc_parse_tables() && alloc_decl_tables() &&
+           alloc_gen_tables() && alloc_inl_tables() &&
+           alloc_genstmt_tables();
+}
+
+/* プリセット名 → 番号。なければ -1 */
+static int preset_by_name(char *s) {
+    if (str_eq(s, "shirasu"))
+        return PRESET_SHIRASU;
+    if (str_eq(s, "frag"))
+        return PRESET_FRAG;
+    if (str_eq(s, "std"))
+        return PRESET_STD;
+    if (str_eq(s, "big"))
+        return PRESET_BIG;
+    return -1;
+}
+
 static void print_stats(int src_len) {
     stats_line("src", src_len);
     stats_line("exp", exp_len);
@@ -113,6 +171,19 @@ int main(int argc, char **argv) {
         stats_mode = 1;
         argi++;
     }
+    /* --caps <名前>: 上限のプリセット (v65)。
+     * 無ければ std から自動適合する */
+    int want_preset = PRESET_STD;
+    int caps_explicit = 0;
+    if (argc >= argi + 2 && str_eq(argv[argi], "--caps")) {
+        want_preset = preset_by_name(argv[argi + 1]);
+        if (want_preset < 0) {
+            print_str(2, "iwac: --caps は shirasu / frag / std / big のどれかです\n");
+            return 1;
+        }
+        caps_explicit = 1;
+        argi += 2;
+    }
     if (obj_mode && !target_kosaba) {
         print_str(2, "iwac: --asari / --elf は --kosaba と一緒に使います\n");
         return 1;
@@ -123,6 +194,12 @@ int main(int argc, char **argv) {
     }
     if (target_kosaba)
         LOAD_BASE = 0x40000000u;  /* OS のユーザー領域の先頭 */
+
+    /* 表の確保 (v65): 入力を読む前に済ませる */
+    if (!setup_tables(want_preset, caps_explicit)) {
+        print_str(2, "iwac: 表のメモリが確保できませんでした\n");
+        return 1;
+    }
 
     /* 入力の決定: 引数が2つ以上なら全部ファイルとして
      * つないで読む (v17)。1つだけなら従来どおり:
@@ -208,6 +285,14 @@ int main(int argc, char **argv) {
         return 1;
     }
     src = exp_buf;
+
+    /* 一時領域 (ソース・取り込み・#define の表) を
+     * 返し、解析・生成の表を確保する (v65) */
+    xalloc_release(tmp_mark);
+    if (!alloc_rest_tables()) {
+        print_str(2, "iwac: 表のメモリが確保できませんでした\n");
+        return 1;
+    }
 
     if (!parse_program(src)) {
         print_str(2, "iwac: ");

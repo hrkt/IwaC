@@ -40,11 +40,11 @@
  *   は var_table_full で別に守る
  * ================================================================ */
 
-static int inl_node[288];   /* 展開する呼び出しノード */
-static int inl_base[288];   /* 複製変数の先頭 (引数・
+static int *inl_node;   /* 展開する呼び出しノード */
+static int *inl_base;   /* 複製変数の先頭 (引数・
                              * ローカルをスロット順) */
-static int inl_result[288]; /* 戻り値変数の番号 */
-static int inl_body[288];   /* 複製した本体の先頭 */
+static int *inl_result; /* 戻り値変数の番号 */
+static int *inl_body;   /* 複製した本体の先頭 */
 static int inl_ninst;       /* 展開の数 */
 /* 展開の上限はファイルごと (呼び出し側の定義
  * ファイル): 一括コンパイルで前のファイルが
@@ -69,7 +69,7 @@ static int inl_bind_inst[128]; /* 引数の直結: 展開の番号 */
 static char inl_bind_idx[128]; /* 直結した引数の番号 */
 static int inl_bind_var[128];  /* 直結先の変数 */
 static int inl_nbind;         /* 直結の数 */
-static char inl_pwrite[288];  /* 関数ごとに、書き換え
+static char *inl_pwrite;  /* 関数ごとに、書き換え
                              * られる引数の印 (ビット) */
 static int inl_m_func;      /* 計測中の関数 */
 static char inl_bind_mask;  /* 次の展開の引数直結の印 */
@@ -78,18 +78,43 @@ static int inl_next_override; /* 次の展開の戻り値変数の
                              * 上書き (-1 で通常) */
 static int inl_cur_result[3]; /* 深さごとの、複製中の
                              * 展開の戻り値変数 */
-static char inl_ok[288];    /* 被呼び側の適格: 0 未判定、
+static char *inl_ok;    /* 被呼び側の適格: 0 未判定、
                              * 1 不可、2 可 */
-static char inl_done[288];  /* 呼び出し側の計画済み */
-static char inl_cyclic[288]; /* 再帰: 0 未判定、1 非、2 環 */
-static char inl_snap[288];  /* ローカル枠数の控え済み */
-static int inl_orig_nlocals[288]; /* 計画前のローカル枠数 */
-static char inl_bnodes[288]; /* 本体のノード数 (255 飽和) */
-static char inl_seen[288];  /* 再帰判定の訪問印 */
+static char *inl_done;  /* 呼び出し側の計画済み */
+static char *inl_cyclic; /* 再帰: 0 未判定、1 非、2 環 */
+
+static char *inl_snap;  /* ローカル枠数の控え済み */
+static int *inl_orig_nlocals; /* 計画前のローカル枠数 */
+static char *inl_bnodes; /* 本体のノード数 (255 飽和) */
+static char *inl_seen;  /* 再帰判定の訪問印 */
 static int inl_caller;      /* 計画中の呼び出し側 */
 static int inl_used;        /* 呼び出し側ごとの複製ノード数 */
-static int inl_usedarr[288]; /* 呼び出し側ごとの複製
+static int *inl_usedarr; /* 呼び出し側ごとの複製
                              * ノード数 (2段階の計画で引き継ぐ) */
+
+/* インライン層の表の確保 (v65)。main の setup_tables
+ * から。展開の表は cap_inls、関数ごとの印は cap_funcs */
+static int alloc_inl_tables(void) {
+    inl_node = (int *)xalloc((long)cap_inls * 4);
+    inl_base = (int *)xalloc((long)cap_inls * 4);
+    inl_result = (int *)xalloc((long)cap_inls * 4);
+    inl_body = (int *)xalloc((long)cap_inls * 4);
+    inl_snap = xalloc(cap_funcs);
+    inl_orig_nlocals = (int *)xalloc((long)cap_funcs * 4);
+    inl_bnodes = xalloc(cap_funcs);
+    inl_seen = xalloc(cap_funcs);
+    inl_usedarr = (int *)xalloc((long)cap_funcs * 4);
+    inl_pwrite = xalloc(cap_funcs);
+    inl_ok = xalloc(cap_funcs);
+    inl_done = xalloc(cap_funcs);
+    inl_cyclic = xalloc(cap_funcs);
+    if (!inl_node || !inl_base || !inl_result || !inl_body ||
+        !inl_snap || !inl_orig_nlocals || !inl_bnodes ||
+        !inl_seen || !inl_usedarr ||
+        !inl_pwrite || !inl_ok || !inl_done || !inl_cyclic)
+        return 0;
+    return 1;
+}
 static int inl_phase;       /* 計画の段階: 1 ループの中の
                              * 呼び出し先行、2 残り */
 static int inl_ldepth;      /* 歩行中: ループの深さ */
@@ -317,7 +342,7 @@ static int inl_eligible(int g) {
     if (ok) {
         /* 引数: 関数ポインタ・double・構造体の値は不可 */
         for (int k = 0; k < func_nparams[g]; k++) {
-            int v = func_param_var[g][k];
+            int v = func_param_var[g * 8 + k];
             if (var_fsig[v] != 0 || (var_etype[v] & 64) ||
                 (var_struct[v] > 0 && var_plevel[v] == 0))
                 ok = 0;
@@ -380,7 +405,7 @@ static int inl_add_var(int src, int ret_et, int ret_pl) {
     int i = nvar++;
     if (src >= 0) {
         for (int j = 0; j < 32; j++)
-            var_names[i][j] = var_names[src][j];
+            var_names[i * 32 + j] = var_names[src * 32 + j];
         var_name_len[i] = var_name_len[src];
         var_bsize[i] = var_bsize[src];
         var_etype[i] = var_etype[src];
@@ -389,11 +414,11 @@ static int inl_add_var(int src, int ret_et, int ret_pl) {
         var_fsig[i] = var_fsig[src];
         var_addrtaken[i] = var_addrtaken[src];
     } else {
-        var_names[i][0] = 'i';
-        var_names[i][1] = 'n';
-        var_names[i][2] = 'l';
+        var_names[i * 32 + 0] = 'i';
+        var_names[i * 32 + 1] = 'n';
+        var_names[i * 32 + 2] = 'l';
         for (int j = 3; j < 32; j++)
-            var_names[i][j] = 0;
+            var_names[i * 32 + j] = 0;
         var_name_len[i] = 3;
         if ((ret_et & 15) == 1)
             var_bsize[i] = 1;
@@ -534,7 +559,7 @@ static int clone_node(int n, int depth) {
                 if (node_kind[a] == NODE_VAR &&
                     !(inl_pwrite[g] & (1 << ai)) &&
                     var_etype[node_val[a]] ==
-                        var_etype[func_param_var[g][ai]]) {
+                        var_etype[func_param_var[g * 8 + ai]]) {
                     inl_bind_mask |= 1 << ai;
                     inl_bind_vars[ai] = node_val[a];
                 }
@@ -583,7 +608,7 @@ static int inl_create(int node, int g, int depth,
         return -1;
     if (inl_file_insts[func_file[inl_caller]] >= 160)
         return -1;
-    if (inl_ninst >= 288)
+    if (inl_ninst >= cap_inls)
         return -1;
     char bmask = inl_bind_mask;
     int bvars[8];

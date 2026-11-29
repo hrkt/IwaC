@@ -616,6 +616,21 @@ typedef が直接乗り、構造体が C の移植の
     保持の対象外で毎回メモリへ。const は
     直接の書き込みをエラーにする。
     設計は doc/qualifiers.md）
+31. **上限の malloc 化とプリセット**（済み、v65、
+    2026-11-30、branch `v65-malloc-caps`:
+    表の大きさを決める上限をコンパイル時
+    定数から実行時の cap 変数にし、表は
+    起動時に malloc する。プリセット
+    (shirasu / frag / std / big) を --caps で
+    選び、無指定なら入る大きさへ自動で
+    落ちる (段2 の確保まで含めて判定)。
+    build-frag / build-shirasu の sed
+    書き換えは廃止し、実機側は kosaba_lib の
+    アリーナ malloc が供給する。SQLite の
+    実測 (amalgamation 9.28MB 対上限) が
+    動機で、big ではサイズの壁を越えて
+    プリプロセッサの壁まで届く。
+    設計は doc/malloc-caps.md）
 28. **レジスタ圧の緩和**（済み、v62、
     2026-11-24、branch `v62`: 割り付けが
     11 本を使い切ったループで、本体で

@@ -703,7 +703,7 @@ static void obj_hex(unsigned char *p, long n) {
  * 置き方は obj_hex と同じ) */
 static void obj_arr_init(int a) {
     obj_str("ainit ");
-    obj_str(arr_names[a]);
+    obj_str(arr_names + (a) * 32);
     obj_str(" ");
     obj_num((long)arr_init_cnt[a] * arr_esize[a]);
     obj_str("\n");
@@ -866,7 +866,7 @@ static void write_asari(void) {
             obj_str("call ");
             obj_num(i);
             obj_str(" ");
-            obj_str(func_names[-asm_imm[i] - 1]);
+            obj_str(func_names + (-asm_imm[i] - 1) * 32);
             obj_str("\n");
         }
     }
@@ -882,19 +882,19 @@ static void write_asari(void) {
             obj_str("addr ");
             obj_num(obj_reloc_site[r]);
             obj_str(" var ");
-            obj_str(var_names[obj_reloc_idx[r]]);
+            obj_str(var_names + (obj_reloc_idx[r]) * 32);
             obj_str("\n");
         } else if (obj_reloc_kind[r] == RLOC_FUNC) {
             obj_str("addr ");
             obj_num(obj_reloc_site[r]);
             obj_str(" func ");
-            obj_str(func_names[obj_reloc_idx[r]]);
+            obj_str(func_names + (obj_reloc_idx[r]) * 32);
             obj_str("\n");
         } else {
             obj_str("addr ");
             obj_num(obj_reloc_site[r]);
             obj_str(" arr ");
-            obj_str(arr_names[obj_reloc_idx[r]]);
+            obj_str(arr_names + (obj_reloc_idx[r]) * 32);
             obj_str("\n");
         }
     }
@@ -924,7 +924,7 @@ static void write_asari(void) {
                 }
             }
             obj_str(func_static[f] ? "funcl " : "func ");
-            obj_str(func_names[f]);
+            obj_str(func_names + (f) * 32);
             obj_str(" ");
             obj_num(func_entry[f]);
             obj_str(" ");
@@ -932,7 +932,7 @@ static void write_asari(void) {
             obj_str("\n");
         } else {
             obj_str(func_static[f] ? "decll " : "decl ");
-            obj_str(func_names[f]);
+            obj_str(func_names + (f) * 32);
             obj_str("\n");
         }
     }
@@ -951,7 +951,7 @@ static void write_asari(void) {
                 obj_str(var_init_kind[v] != 0 ? "varl " : "varcl ");
             else
                 obj_str(var_init_kind[v] != 0 ? "var " : "varc ");
-            obj_str(var_names[v]);
+            obj_str(var_names + (v) * 32);
             obj_str(" ");
             obj_num(ns);
             obj_str("\n");
@@ -970,7 +970,7 @@ static void write_asari(void) {
                 bytes = (long)arr_off[b] - (long)arr_off[a];
         }
         obj_str((arr_qual[a] & 1) ? "arrl " : "arr ");
-        obj_str(arr_names[a]);
+        obj_str(arr_names + (a) * 32);
         obj_str(" ");
         obj_num(arr_off[a]);
         obj_str(" ");
@@ -989,11 +989,11 @@ static void write_asari(void) {
                 arr_fref_off[i] >= arr_init_off[a] + arr_init_cnt[a])
                 continue;
             obj_str("afref ");
-            obj_str(arr_names[a]);
+            obj_str(arr_names + (a) * 32);
             obj_str(" ");
             obj_num(fref_byte_off(arr_fref_off[i]));
             obj_str(" ");
-            obj_str(func_names[arr_fref_func[i]]);
+            obj_str(func_names + (arr_fref_func[i]) * 32);
             obj_str("\n");
         }
     }
@@ -1003,21 +1003,21 @@ static void write_asari(void) {
                 continue;
             if (var_init_kind[v] == 1) {
                 obj_str("init ");
-                obj_str(var_names[v]);
+                obj_str(var_names + (v) * 32);
                 obj_str(" ");
                 obj_num(var_init_val[v]);
                 obj_str("\n");
             } else if (var_init_kind[v] == 2) {
                 obj_str("iptr ");
-                obj_str(var_names[v]);
+                obj_str(var_names + (v) * 32);
                 obj_str(" str ");
                 obj_num(str_off[var_init_val[v]]);
                 obj_str("\n");
             } else if (var_init_kind[v] == 3) {
                 obj_str("fptr ");
-                obj_str(var_names[v]);
+                obj_str(var_names + (v) * 32);
                 obj_str(" func ");
-                obj_str(func_names[var_init_val[v]]);
+                obj_str(func_names + (var_init_val[v]) * 32);
                 obj_str("\n");
             }
             break;
@@ -1026,7 +1026,7 @@ static void write_asari(void) {
     for (int f = 0; f < nfunc; f++) {
         if (func_called[f] && !func_has_body[f]) {
             obj_str("undef ");
-            obj_str(func_names[f]);
+            obj_str(func_names + (f) * 32);
             obj_str("\n");
         }
     }
@@ -1158,7 +1158,7 @@ static int elf_is_flush(int f) {
     if (func_name_len[f] != 12)
         return 0;
     for (int k = 0; k < 12; k++)
-        if (func_names[f][k] != want[k])
+        if (func_names[f * 32 + k] != want[k])
             return 0;
     return 1;
 }
@@ -1207,7 +1207,7 @@ static void elf_describe_global(int g, int has_entry, int start,
     }
     if (g < off0 + nfunc) {
         int f = g - off0;
-        elf_d_name = func_names[f];
+        elf_d_name = func_names + (f) * 32;
         if (func_has_body[f]) {
             long size = (long)(nasm - func_entry[f]);
             for (int h = f + 1; h < nfunc; h++) {
@@ -1251,7 +1251,7 @@ static void elf_describe_global(int g, int has_entry, int start,
                 break;
             }
         }
-        elf_d_name = var_names[v];
+        elf_d_name = var_names + (v) * 32;
         /* ファイル範囲 static と関数内 static の
          * 実体は LOCAL の bind (v64) */
         elf_d_info = (var_qual[v] & 1) ? 0x01 : 0x11;
@@ -1278,7 +1278,7 @@ static void elf_describe_global(int g, int has_entry, int start,
                 break;
             }
         }
-        elf_d_name = arr_names[a];
+        elf_d_name = arr_names + (a) * 32;
         elf_d_info = (arr_qual[a] & 1) ? 0x01 : 0x11;
         elf_d_shndx = ELF_SEC_ARRAYS;
         elf_d_value = arr_off[a];

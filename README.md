@@ -17,7 +17,25 @@ OS上のシェルからコンパイラを実行して Hello World をコンパ�
 [`doc/riscv-basics.md`](doc/riscv-basics.md) にまとめた
 （命令の区画、即値で値を運ぶ仕組み、レジスタに乗る値）。
 
-## 現在地: v64（修飾子 static / volatile / const）を main に追加
+## 現在地: v65（上限の malloc 化とプリセット）を main に追加
+
+表の大きさを決める上限を、コンパイル時定数から
+実行時の cap 変数に変え、表は起動時に malloc
+するようになった（設計は doc/malloc-caps.md）。
+上限はプリセット（shirasu / frag / std / big）
+として src/01-head.c に置き、`--caps` で選ぶ。
+無指定なら std から始めて、メモリに入る大きさへ
+自動で落ちる（解析・生成の表の確保まで含めて
+判定する）。実機（KosabaOS）側の供給は
+kosaba_lib のアリーナ malloc で、ビルド時の
+ソース書き換え（build-frag / build-shirasu の
+sed）は廃止した: ホストで小さいプリセットで
+動くバイナリが、そのまま実機のビルドになる。
+動機は SQLite の実測で、`--caps big` では
+amalgamation（9.28MB）がサイズの壁を越えて
+プリプロセッサの壁まで届く。
+
+v64（修飾子 static / volatile / const）は main にマージ済み:
 
 読み捨てていた修飾子に意味を持たせた（設計は
 doc/qualifiers.md）。関数内 static は

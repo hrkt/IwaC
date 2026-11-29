@@ -5,12 +5,58 @@
  * (開けなければエラー)。それ以外でも、同名のファイルが
  * 開けるならその中身を、開けないなら引数そのものを
  * プログラムとして読む (従来の使い方もそのまま残す)。
- * 読み込んだソースは src_buf に置く。上限は約464KB。
+ * 読み込んだソースは src_buf に置く。上限は cap_src
+ * (v65、プリセットで変わる。std で約464KB)。
  * v41: 行継続 (バックスラッシュ+改行) を入力層で消す。
  * 設計は doc/splice.md
  * ================================================================ */
 
-static char src_buf[475136];
+static char *src_buf;  /* 起動時に cap_src バイト確保 (v65) */
+
+/* 「大きすぎます」の文面 (上限は実行時なので、確保時に
+ * cap から組み立てる)。約の KB 数は (cap + 512) / 1024 */
+static char file_big_msg[80];
+static char prog_big_msg[80];
+
+static void build_big_msg(char *dst, char *prefix) {
+    int kb = (cap_src + 512) / 1024;
+    int i = 0;
+    while (prefix[i] != '\0') {
+        dst[i] = prefix[i];
+        i++;
+    }
+    char dig[8];
+    int nd = 0;
+    if (kb == 0)
+        dig[nd++] = '0';
+    while (kb > 0) {
+        dig[nd++] = (char)('0' + kb % 10);
+        kb = kb / 10;
+    }
+    while (nd > 0) {
+        nd--;
+        dst[i] = dig[nd];
+        i++;
+    }
+    char *tail = "KBまで)";
+    int j = 0;
+    while (tail[j] != '\0') {
+        dst[i] = tail[j];
+        i++;
+        j++;
+    }
+    dst[i] = '\0';
+}
+
+/* 入力層の表の確保 (v65)。main の setup_tables から */
+static int alloc_input_tables(void) {
+    src_buf = xalloc(cap_src);
+    if (!src_buf)
+        return 0;
+    build_big_msg(file_big_msg, "ファイルが大きすぎます (約");
+    build_big_msg(prog_big_msg, "プログラムが大きすぎます (約");
+    return 1;
+}
 
 /* 行継続 (v41): buf の中のバックスラッシュ+改行を
  * 消す (C の翻訳フェーズ2)。前へ詰めながら書き換える。
@@ -64,12 +110,12 @@ static int append_file(char *path, int *used_io) {
         return 0;
     int used = *used_io;
     for (;;) {
-        if (used >= 475135) {
+        if (used >= cap_src - 1) {
             close(fd);
-            errmsg = "ファイルが大きすぎます (約464KBまで)";
+            errmsg = file_big_msg;
             return -1;
         }
-        long n = read(fd, src_buf + used, 475135 - used);
+        long n = read(fd, src_buf + used, cap_src - 1 - used);
         if (n < 0) {
             close(fd);
             /* ディレクトリなど、開けても読めないものは
@@ -108,8 +154,8 @@ static int load_files(char **paths, int count) {
     load_failed_name = 0;
     for (int i = 0; i < count; i++) {
         if (used > 0) {
-            if (used >= 475120) {
-                errmsg = "ファイルが大きすぎます (約464KBまで)";
+            if (used >= cap_src - 16) {
+                errmsg = file_big_msg;
                 return -1;
             }
             /* 境目には改行と、ファイル番号を進める
@@ -139,8 +185,8 @@ static int load_files(char **paths, int count) {
 int load_text(char *text) {
     int used = 0;
     while (text[used] != '\0') {
-        if (used >= 475135) {
-            errmsg = "プログラムが大きすぎます (約464KBまで)";
+        if (used >= cap_src - 1) {
+            errmsg = prog_big_msg;
             return -1;
         }
         src_buf[used] = text[used];

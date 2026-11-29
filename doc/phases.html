@@ -2350,6 +2350,42 @@ iwac2.elf と iwac3.elf がバイト単位で一致 ＝ 固定点！</pre>
   消せます。</p></div>
 </section>
 
+<!-- ================= v65 ================= -->
+<section class="phase" id="v65">
+  <div class="head"><span class="badge b-v4">v65</span><h2>上限の malloc 化 — プリセットで大きさを選ぶ</h2></div>
+  <p class="goal-line">目標：<b>表の大きさをコンパイル時定数から実行時の選択に変え、小さい環境では小さい制限のまま、大きい入力には big で応えられるようにする。</b></p>
+  <p>きっかけは SQLite の実測でした。amalgamation は
+  9.28MB あり、ソース上限 475,136 バイトと include の
+  置き場 131,072 バイトの両方に当たります。上限を
+  ただ引き上げると、今度は K210 の 1MB のデータ領域に
+  入らなくなります。v65 は上限を cap 変数にし、
+  shirasu / frag / std / big のプリセットを
+  <code>--caps</code> で選べるようにしました。表は
+  起動時に malloc で確保します。無指定なら std から
+  始めて、メモリに入る大きさへ自動で落ちます。</p>
+  <p>確保は 2 相です。前処理の一時領域
+  (ソース・#define 表・取り込み置き場) を返してから
+  解析・生成の表を確保するので、ピークは合計でなく
+  大きい方で収まります。自動適合の判定は段 2 の
+  試し確保まで含みます。実機側の供給は kosaba_lib の
+  アリーナ malloc で、build-frag / build-shirasu が
+  していたソースの書き換え (sed) は廃止しました。
+  ホストで小さいプリセットで動くバイナリが、
+  そのまま実機のビルドです。</p>
+  <div>
+    <span class="chip">上限は実行時の cap 変数</span><span class="chip">プリセット 4 つ + 自動適合</span><span class="chip">2 相確保でピークを抑える</span><span class="chip">sed 書き換えを廃止</span>
+  </div>
+  <div class="learn"><p><b class="title">ここでの学び：</b>
+  棚卸しでは「その数字は、どの表の大きさか」を
+  1 つずつ確かめる必要がありました。evict_is_hot の
+  境界 1280 は変数表ではなくビット列 (160 バイト) の
+  大きさで、cap 化すると小さいプリセットだけ生成が
+  割れます。もう 1 件、命令表のあふれは peephole で
+  命令が減ると見えなくなる判定の穴があり、
+  超えた分が静かに落ちていました。あふれた事実
+  そのものを印に残す形に直しました。</p></div>
+</section>
+
 <!-- ================= v64 ================= -->
 <section class="phase" id="v64">
   <div class="head"><span class="badge b-v4">v64</span><h2>修飾子 — static / volatile / const に意味を持たせる</h2></div>

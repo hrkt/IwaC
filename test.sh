@@ -832,7 +832,8 @@ if [ -x "$TMP/nori" ]; then
         "$IWAC" --kosaba --elf "src/decls.c" "src/$f.c" > "$TMP/v33-$f.eo" || fail "v33: 断片 $f のオブジェクト化に失敗"
     done
     "$IWAC" --kosaba --elf kosaba/kosaba_rt.c > "$TMP/v33-rt.eo" || fail "v33: rt のオブジェクト化に失敗"
-    "$TMP/nori" "$TMP/v33-01-head.eo" "$TMP/v33-02-parse.eo" "$TMP/v33-02b-decl.eo" "$TMP/v33-02c-fpconv.eo" "$TMP/v33-03-gen.eo" "$TMP/v33-03-geninl.eo" "$TMP/v33-03-genstmt.eo" "$TMP/v33-03b-genfp.eo" "$TMP/v33-04-encode.eo" "$TMP/v33-05-input.eo" "$TMP/v33-06-preproc.eo" "$TMP/v33-07-main.eo" "$TMP/v33-rt.eo" > "$TMP/v33split.elf" || fail "v33: 分割リンクに失敗"
+    "$IWAC" --kosaba --elf kosaba/kosaba_malloc.c > "$TMP/v33-malloc.eo" || fail "v33: malloc のオブジェクト化に失敗"
+    "$TMP/nori" "$TMP/v33-01-head.eo" "$TMP/v33-02-parse.eo" "$TMP/v33-02b-decl.eo" "$TMP/v33-02c-fpconv.eo" "$TMP/v33-03-gen.eo" "$TMP/v33-03-geninl.eo" "$TMP/v33-03-genstmt.eo" "$TMP/v33-03b-genfp.eo" "$TMP/v33-04-encode.eo" "$TMP/v33-05-input.eo" "$TMP/v33-06-preproc.eo" "$TMP/v33-07-main.eo" "$TMP/v33-rt.eo" "$TMP/v33-malloc.eo" > "$TMP/v33split.elf" || fail "v33: 分割リンクに失敗"
     size=$(wc -c < "$TMP/v33split.elf")
     [ "$size" -gt 100000 ] || fail "v33: 分割セルフホストの出力が小さすぎる ($size バイト)"
     [ "$size" -lt 1000000 ] || fail "v33: 分割セルフホストの出力が大きすぎる ($size バイト)"
@@ -1009,7 +1010,8 @@ for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-ge
     V39_OBJS_EO="$V39_OBJS_EO $TMP/v39-$f.eo"
 done
 "$IWAC" --kosaba --elf kosaba/kosaba_rt.c > "$TMP/v39-rt.eo" || fail "v39: rt の ELF 出力に失敗"
-"$TMP/nori" $V39_OBJS_EO "$TMP/v39-rt.eo" > "$TMP/v39full-b.elf" || fail "v39: 全断片の ELF リンクに失敗"
+"$IWAC" --kosaba --elf kosaba/kosaba_malloc.c > "$TMP/v39-malloc.eo" || fail "v39: malloc の ELF 出力に失敗"
+"$TMP/nori" $V39_OBJS_EO "$TMP/v39-rt.eo" "$TMP/v39-malloc.eo" > "$TMP/v39full-b.elf" || fail "v39: 全断片の ELF リンクに失敗"
 cmp -s "$TMP/iwac2.elf" "$TMP/v39full-b.elf" || fail "v39: 全断片のリンク結果が v33 の iwac2 と違う"
 echo "ok: v39: ELF オブジェクト (hello・全断片) のリンクが一致"
 elf_check nori nori/nori.c libdashi/libdashi.c
@@ -3728,6 +3730,36 @@ DASHIEXPECT
 else
     echo "skip: libdashi (cc が無いため)"
 fi
+
+# --- v65: 上限のプリセット (--caps) ---
+# 同じ入力への出力はプリセットに依らないことと、
+# 小さいプリセットに入らない入力がクリーンに
+# 失敗することを確かめる
+cat > "$TMP/caps.c" <<'CAPSTEST'
+int main(void) {
+    int s = 0;
+    for (int i = 0; i < 10; i++)
+        s += i;
+    return s;
+}
+CAPSTEST
+"$IWAC" "$TMP/caps.c" > "$TMP/caps-std.bin" || fail "v65: std でコンパイルできない"
+for p in shirasu frag big; do
+    "$IWAC" --caps $p "$TMP/caps.c" > "$TMP/caps-$p.bin" || fail "v65: --caps $p でコンパイルできない"
+    cmp -s "$TMP/caps-std.bin" "$TMP/caps-$p.bin" || fail "v65: --caps $p の出力が std と違う"
+done
+echo "ok: v65: --caps (shirasu / frag / big) の出力が std と一致"
+# shirasu のソース上限 (約32KB) を超える入力は失敗する
+{ echo 'int main(void) { return 0; }'; for i in $(seq 1 3000); do echo '/* 0123456789 */'; done; } > "$TMP/caps-big.c"
+"$IWAC" "$TMP/caps-big.c" > /dev/null || fail "v65: 大きいソースが std でコンパイルできない"
+if "$IWAC" --caps shirasu "$TMP/caps-big.c" > /dev/null 2>&1; then
+    fail "v65: 大きいソースが --caps shirasu で通ってしまった"
+fi
+echo "ok: v65: --caps shirasu では上限を超えるソースが失敗する"
+if "$IWAC" --caps nosuch "$TMP/caps.c" > /dev/null 2>&1; then
+    fail "v65: 存在しないプリセット名が通ってしまった"
+fi
+echo "ok: v65: 存在しないプリセット名はエラー"
 
 # --- 段6: 断片プロファイル (小メモリでのセルフホスト) ---
 # iwac 本体と nori を「断片1つ分の容量」に絞ったプロファイルで

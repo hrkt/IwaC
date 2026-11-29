@@ -1106,6 +1106,160 @@ long write(int fd, char *buf, long len);
 int open(char *path, int flags);
 long read(int fd, char *buf, long len);
 int close(int fd);
+void *malloc(long n);
+void free(void *p);
+
+/* ----------------------------------------------------------------
+ * 上限 (cap) と表の確保 (v65、設計は doc/malloc-caps.md)
+ *
+ * コンパイラの表は、大きさをリテラルで固定した静的配列
+ * ではなく、起動時に malloc で確保する。上限は変数に
+ * 持ち、名前つきプリセット (shirasu / frag / std / big)
+ * で実行時に選ぶ。小さい制限を既定とし、環境に合わせて
+ * 上げる。言語仕様由来の上限 (typedef の数、引数 8 つ
+ * まで等) はここでは扱わない (静的配列のまま)。
+ * 確保は xalloc がゼロ初期化して返す (今のコードは
+ * 静的配列のゼロ初期化に依存しているため)。
+ * cap はエラーチェックにのみ効く: 同じ入力への出力は、
+ * 入力が cap に収まる限り cap の値に依らない。
+ * ---------------------------------------------------------------- */
+
+static int cap_src;     /* ソースと展開後ソース (バイト) */
+static int cap_inc;     /* #include の置き場 (バイト) */
+static int cap_nodes;   /* 構文木のノード数 */
+static int cap_vars;    /* 変数の数 */
+static int cap_funcs;   /* 関数の数 */
+static int cap_sigs;    /* 署名の数 */
+static int cap_arrs;    /* 配列の数 */
+static int cap_arrpool; /* 配列の初期化子の置き場 (要素数) */
+static int cap_fref;    /* 配列から関数への参照の数 */
+static int cap_fpbits;  /* 浮動小数点リテラルの数 */
+static int cap_econ;    /* enum 定数の数 */
+static int cap_sl;      /* 関数内 static の数 */
+static int cap_defs;    /* #define の枠 (使えるのは -2) */
+static int cap_strpool; /* 文字列の置き場 (バイト) */
+static int cap_strs;    /* 文字列の数 */
+static int cap_insts;   /* 命令の数 */
+static int cap_relocs;  /* オブジェクトの再配置の数 */
+static int cap_dfaddr;  /* データ側の関数住所の数 */
+static int cap_inls;    /* インライン展開の数 */
+static int cap_xloops;  /* 最適化: ループの数 */
+static int cap_xptrs;   /* 最適化: ポインタの数 */
+static int cap_xmods;   /* 最適化: 変更箇所の数 */
+
+static int PRESET_SHIRASU = 0;
+static int PRESET_FRAG = 1;
+static int PRESET_STD = 2;
+static int PRESET_BIG = 3;
+static int caps_preset = 2;  /* 効いているプリセット */
+
+/* 確保の帳簿: xalloc の戻り値を全部記録する。
+ * 自動適合の再試行と一時領域の解放を、後ろ向き
+ * (LIFO) の free で巻き戻すため (doc/malloc-caps.md)。
+ * 一時領域は「入力と前処理だけが使う表」(ソース、
+ * 取り込みの置き場、#define の表) で、前処理が
+ * 終わったら返し、解析・生成の表と置き場を取り合わ
+ * ないようにする (ピークの削減) */
+static char *alloc_list[256];
+static int alloc_n;
+static int tmp_mark;  /* 一時領域の始まりの印 */
+
+/* ゼロ初期化して返す malloc の包み。失敗は 0 */
+static char *xalloc(long n) {
+    char *p = (char *)malloc(n);
+    if (!p)
+        return 0;
+    for (long i = 0; i < n; i++)
+        p[i] = 0;
+    if (alloc_n < 256)
+        alloc_list[alloc_n++] = p;
+    return p;
+}
+
+/* 「前置き + 10進数 + 後置き」の文面を組み立てる
+ * (上限入りのエラー表示用。上限は実行時なので、
+ * 静的な文字列にできない) */
+static void msg_num(char *dst, char *pre, int n, char *post) {
+    int i = 0;
+    while (pre[i] != '\0') {
+        dst[i] = pre[i];
+        i++;
+    }
+    char dig[12];
+    int nd = 0;
+    if (n == 0)
+        dig[nd++] = '0';
+    while (n > 0) {
+        dig[nd++] = (char)('0' + n % 10);
+        n = n / 10;
+    }
+    while (nd > 0) {
+        nd--;
+        dst[i] = dig[nd];
+        i++;
+    }
+    int j = 0;
+    while (post[j] != '\0') {
+        dst[i] = post[j];
+        i++;
+        j++;
+    }
+    dst[i] = '\0';
+}
+
+/* 今の帳簿の位置 (印) */
+static int xalloc_mark(void) {
+    return alloc_n;
+}
+
+/* 印の位置まで、逆順に解放して巻き戻す */
+static void xalloc_release(int mark) {
+    while (alloc_n > mark) {
+        alloc_n--;
+        free(alloc_list[alloc_n]);
+    }
+}
+
+/* プリセットを cap に展開する。shirasu / frag の値は
+ * 旧 build-shirasu.sh / build-frag.sh の書き換え値
+ * (実績値)、std は従来の標準値、big は SQLite
+ * プローブの特注ビルドで実証した値 */
+static void caps_apply(int preset) {
+    caps_preset = preset;
+    if (preset == PRESET_SHIRASU) {
+        cap_src = 32768; cap_inc = 16384; cap_nodes = 2048;
+        cap_vars = 256; cap_funcs = 384; cap_sigs = 128;
+        cap_arrs = 192; cap_arrpool = 1024; cap_fref = 256;
+        cap_fpbits = 256; cap_econ = 256; cap_sl = 32;
+        cap_defs = 18; cap_strpool = 4096; cap_strs = 768;
+        cap_insts = 4096; cap_relocs = 6144; cap_dfaddr = 1024; cap_inls = 288; cap_xloops = 256;
+        cap_xptrs = 512; cap_xmods = 1024;
+    } else if (preset == PRESET_FRAG) {
+        cap_src = 184320; cap_inc = 2048; cap_nodes = 10240;
+        cap_vars = 768; cap_funcs = 384; cap_sigs = 128;
+        cap_arrs = 192; cap_arrpool = 1024; cap_fref = 512;
+        cap_fpbits = 512; cap_econ = 32; cap_sl = 64;
+        cap_defs = 18; cap_strpool = 8192; cap_strs = 256;
+        cap_insts = 22528; cap_relocs = 2304; cap_dfaddr = 1024; cap_inls = 288; cap_xloops = 64;
+        cap_xptrs = 128; cap_xmods = 64;
+    } else if (preset == PRESET_BIG) {
+        cap_src = 16777216; cap_inc = 4194304;
+        cap_nodes = 262144; cap_vars = 8192; cap_funcs = 4096;
+        cap_sigs = 1024; cap_arrs = 1024; cap_arrpool = 262144;
+        cap_fref = 8192; cap_fpbits = 8192; cap_econ = 1024;
+        cap_sl = 1024; cap_defs = 4096; cap_strpool = 1048576;
+        cap_strs = 8192; cap_insts = 524288; cap_relocs = 65536; cap_dfaddr = 8192; cap_inls = 4096;
+        cap_xloops = 256; cap_xptrs = 512; cap_xmods = 1024;
+    } else {
+        cap_src = 475136; cap_inc = 131072; cap_nodes = 12288;
+        cap_vars = 1280; cap_funcs = 384; cap_sigs = 128;
+        cap_arrs = 192; cap_arrpool = 49152; cap_fref = 1024;
+        cap_fpbits = 1024; cap_econ = 256; cap_sl = 256;
+        cap_defs = 66; cap_strpool = 24576; cap_strs = 768;
+        cap_insts = 24576; cap_relocs = 6144; cap_dfaddr = 1024; cap_inls = 288; cap_xloops = 256;
+        cap_xptrs = 512; cap_xmods = 1024;
+    }
+}
 
 /* ----------------------------------------------------------------
  * 道具: ホストへの出力と、エラー処理

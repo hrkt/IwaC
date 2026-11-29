@@ -17,6 +17,10 @@
  * 失敗したら -2 を返す (エラー理由は errmsg)。
  * プログラムの頭 (in_brace=0) では、最後の式に出会ったら
  * prog_final / prog_has_final に置いて終わる */
+/* 上限入りのエラー文面 (確保時に cap から組み立てる) */
+static char econ_big_msg[64];
+static char arrpool_big_msg[80];
+
 static int parse_stmt_list(int in_brace) {
     int head = -1;
     int tail = -1;
@@ -901,7 +905,7 @@ static int parse_enum_def(void) {
                 return -1;
             }
             int j = 0;
-            while (j < elen && econ_names[ei][j] == ename[j])
+            while (j < elen && econ_names[ei * 32 + j] == ename[j])
                 j++;
             if (j != elen) {
                 errmsg = "enum が違う構成で再定義されています";
@@ -913,14 +917,14 @@ static int parse_enum_def(void) {
                 errmsg = "列挙子が違う値で再定義されています";
                 return -1;
             }
-            if (necon >= 256) {
-                errmsg = "列挙子は256個までです";
+            if (necon >= cap_econ) {
+                errmsg = econ_big_msg;
                 return -1;
             }
             int ei = necon++;
             for (int i = 0; i < elen; i++)
-                econ_names[ei][i] = ename[i];
-            econ_names[ei][elen] = '\0';
+                econ_names[ei * 32 + i] = ename[i];
+            econ_names[ei * 32 + elen] = '\0';
             econ_name_len[ei] = elen;
             econ_val[ei] = (int)val;
         }
@@ -1088,8 +1092,8 @@ static int parse_init_values(void) {
             long v;
             if (!parse_init_const(&v))
                 return -1;
-            if (arr_init_used >= 49152) {
-                errmsg = "配列の初期化子が多すぎます (合計49152要素まで)";
+            if (arr_init_used >= cap_arrpool) {
+                errmsg = arrpool_big_msg;
                 return -1;
             }
             arr_init_pool[arr_init_used] = v;
@@ -1147,8 +1151,8 @@ static int parse_array_init(char *name, int len, int rows, int cols,
         if (rows < 0 || rows > slen)
             count = slen + 1;
         for (int i = 0; i < count; i++) {
-            if (arr_init_used >= 49152) {
-                errmsg = "配列の初期化子が多すぎます (合計49152要素まで)";
+            if (arr_init_used >= cap_arrpool) {
+                errmsg = arrpool_big_msg;
                 return -1;
             }
             if (i < slen)
@@ -1243,8 +1247,8 @@ static int parse_funcptr_array_init(char *name, int len,
     }
     for (;;) {
         skip_spaces();
-        if (arr_init_used >= 49152) {
-            errmsg = "配列の初期化子が多すぎます (合計49152要素まで)";
+        if (arr_init_used >= cap_arrpool) {
+            errmsg = arrpool_big_msg;
             return -1;
         }
         if (is_ident_start(*cur)) {
@@ -1259,7 +1263,7 @@ static int parse_funcptr_array_init(char *name, int len,
                 errmsg = "関数ポインタの型 (署名) が合いません";
                 return -1;
             }
-            if (arr_nfref >= 1024) {
+            if (arr_nfref >= cap_fref) {
                 errmsg = "関数ポインタの初期化子が多すぎます";
                 return -1;
             }
@@ -1630,7 +1634,7 @@ static int sl_mangle(char *out, int func, char *name, int len) {
     if (fl + 1 + len <= 31) {
         int n = 0;
         for (int i = 0; i < fl; i++)
-            out[n++] = func_names[func][i];
+            out[n++] = func_names[func * 32 + i];
         out[n++] = 1;
         for (int i = 0; i < len; i++)
             out[n++] = name[i];
@@ -1650,11 +1654,27 @@ static int sl_mangle(char *out, int func, char *name, int len) {
 /* 関数内 static の対応表 (v64、設計は doc/qualifiers.md):
  * 実体は大域の置き場に置くので、「どの関数の・どの
  * 名前か」から実体の番号を引く表が要る */
-static int sl_func[256];
-static char sl_name[256][32];
-static int sl_len[256];
-static int sl_idx[256];
-static char sl_arr[256];  /* 1 = 配列の実体 */
+static int *sl_func;
+static char *sl_name;  /* cap_sl 行 x 32 (平らに確保、v65) */
+static int *sl_len;
+static int *sl_idx;
+static char *sl_arr;  /* 1 = 配列の実体 */
+
+
+/* 宣言層の表の確保 (v65)。main の setup_tables から */
+static int alloc_decl_tables(void) {
+    msg_num(econ_big_msg, "列挙子は", cap_econ, "個までです");
+    msg_num(arrpool_big_msg, "配列の初期化子が多すぎます (合計",
+            cap_arrpool, "要素まで)");
+    sl_func = (int *)xalloc((long)cap_sl * 4);
+    sl_name = xalloc((long)cap_sl * 32);
+    sl_len = (int *)xalloc((long)cap_sl * 4);
+    sl_idx = (int *)xalloc((long)cap_sl * 4);
+    sl_arr = xalloc(cap_sl);
+    if (!sl_func || !sl_name || !sl_len || !sl_idx || !sl_arr)
+        return 0;
+    return 1;
+}
 static int nsl;
 
 int sl_lookup(int func, char *name, int len, int is_array) {
@@ -1663,7 +1683,7 @@ int sl_lookup(int func, char *name, int len, int is_array) {
             sl_len[i] != len)
             continue;
         int j = 0;
-        while (j < len && sl_name[i][j] == name[j])
+        while (j < len && sl_name[i * 32 + j] == name[j])
             j++;
         if (j == len)
             return sl_idx[i];
@@ -1673,14 +1693,14 @@ int sl_lookup(int func, char *name, int len, int is_array) {
 
 int sl_register(int func, char *name, int len, int idx,
                 int is_array) {
-    if (nsl >= 256) {
+    if (nsl >= cap_sl) {
         errmsg = "static な局所変数が多すぎます";
         return -1;
     }
     int i = nsl++;
     sl_func[i] = func;
     for (int j = 0; j < len; j++)
-        sl_name[i][j] = name[j];
+        sl_name[i * 32 + j] = name[j];
     sl_len[i] = len;
     sl_idx[i] = idx;
     sl_arr[i] = (char)is_array;

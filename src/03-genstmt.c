@@ -32,7 +32,15 @@ static int ctrl_depth;          /* 制御構造 (ループと switch) の
                                  * 入れ子の深さ。break が最も内側の
                                  * どちらを抜けるかを決める (v43) */
 static char ctrl_is_switch[65]; /* 深さごとの種別: 1 なら switch */
-static int patch_next[24576];
+static int *patch_next;  /* cap_insts 個 (v65) */
+
+/* 文生成層の表の確保 (v65)。main の setup_tables から */
+static int alloc_genstmt_tables(void) {
+    patch_next = (int *)xalloc((long)cap_insts * 4);
+    if (!patch_next)
+        return 0;
+    return 1;
+}
 
 /* 関数の return の飛び先 (出口は関数の生成の最後まで
  * 分からない) も同じ道具で積む */
@@ -1165,12 +1173,12 @@ static int gen_func(int f) {
         int sig = func_sig[f];
         int slot = sig_ret_struct[sig] > 0 ? 1 : 0;
         for (int k = 0; k < func_nparams[f]; k++) {
-            int var = func_param_var[f][k];
-            if (sig_pstruct[sig][k] > 0 &&
-                sig_pplevel[sig][k] == 0) {
+            int var = func_param_var[f * 8 + k];
+            if (sig_pstruct[sig * 8 + k] > 0 &&
+                sig_pplevel[sig * 8 + k] == 0) {
                 /* 構造体: 引数領域 (16バイト間隔) から
                  * 枠 (8バイト間隔) へスロットごとに写す */
-                int ns = struct_slots(sig_pstruct[sig][k]);
+                int ns = struct_slots(sig_pstruct[sig * 8 + k]);
                 for (int j = 0; j < ns; j++)
                     emit_copy_fp(var_frame_off(var) + j * 8,
                                  (slot + j) * 16);
@@ -1188,7 +1196,7 @@ static int gen_func(int f) {
          * レジスタ割り付けの引数 (v56) は枠でなく
          * レジスタへ移す */
         for (int k = 0; k < func_nparams[f]; k++) {
-            int var = func_param_var[f][k];
+            int var = func_param_var[f * 8 + k];
             if (var_reg[var] != 0)
                 asm_push(OP_ADDI, var_reg[var],
                          REG_A0 + k, 0, 0);
@@ -1670,6 +1678,7 @@ static void peep_run(void) {
  * 書き直す。失敗したら 0 */
 static int gen_all(void) {
     nasm = 0;
+    asm_overflow = 0;  /* あふれの印も数え直す (v65) */
     obj_nreloc = 0;    /* 穴の控えも数え直す (v31) */
     obj_nabs = 0;
     dfaddr_n = 0;      /* 関数の住所の控えも同じく (v44) */
@@ -1760,18 +1769,18 @@ static int gen_all(void) {
                 /* "kosaba_flush" と1文字ずつ比べる
                  * (文字列リテラルの添字は iwac の言語に
                  * 無いので、この形で書く) */
-                if (func_names[f][0] == 'k' &&
-                    func_names[f][1] == 'o' &&
-                    func_names[f][2] == 's' &&
-                    func_names[f][3] == 'a' &&
-                    func_names[f][4] == 'b' &&
-                    func_names[f][5] == 'a' &&
-                    func_names[f][6] == '_' &&
-                    func_names[f][7] == 'f' &&
-                    func_names[f][8] == 'l' &&
-                    func_names[f][9] == 'u' &&
-                    func_names[f][10] == 's' &&
-                    func_names[f][11] == 'h') {
+                if (func_names[f * 32 + 0] == 'k' &&
+                    func_names[f * 32 + 1] == 'o' &&
+                    func_names[f * 32 + 2] == 's' &&
+                    func_names[f * 32 + 3] == 'a' &&
+                    func_names[f * 32 + 4] == 'b' &&
+                    func_names[f * 32 + 5] == 'a' &&
+                    func_names[f * 32 + 6] == '_' &&
+                    func_names[f * 32 + 7] == 'f' &&
+                    func_names[f * 32 + 8] == 'l' &&
+                    func_names[f * 32 + 9] == 'u' &&
+                    func_names[f * 32 + 10] == 's' &&
+                    func_names[f * 32 + 11] == 'h') {
                     flush_f = f;
                     break;
                 }
@@ -1790,7 +1799,7 @@ static int gen_all(void) {
                         continue;
                     int same = 1;
                     for (int k = 0; k < 12; k++)
-                        if (func_names[f][k] != want[k])
+                        if (func_names[f * 32 + k] != want[k])
                             same = 0;
                     if (same)
                         flush_decl = f;
@@ -1921,7 +1930,7 @@ static int gen_program(void) {
      * 伸ばす。伸ばすと別の分岐が届かなくなることがある
      * ので、印が増えなくなるまで1回目の生成を繰り返す
      * (emit_beq_t1z の説明参照) */
-    for (int i = 0; i < 24576; i++)
+    for (int i = 0; i < cap_insts; i++)
         branch_long[i] = 0;
     for (;;) {
         if (!gen_all())
@@ -1929,8 +1938,10 @@ static int gen_program(void) {
         if (!relax_scan())
             break;
     }
-    if (nasm >= 24576) {
-        /* asm_push が上限で止めた分 (v39) */
+    if (asm_overflow || nasm >= cap_insts) {
+        /* asm_push が上限で止めた分 (v39)。v65 からは
+         * peephole で減った後の nasm でなく、あふれた
+         * 事実そのもの (asm_overflow) で判定する */
         errmsg = "命令が多すぎます";
         return 0;
     }

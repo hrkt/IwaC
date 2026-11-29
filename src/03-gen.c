@@ -169,19 +169,25 @@ static int OP_SRAIW = 73;     /* sraiw (v60): funct3 は 5、
  * gen_program にある)。op / rd / rs1 / rs2 は
  * 小さい値しか入らないので char にして、増量の
  * 対価 (imm と patch_next の増分) を払った */
-static char asm_op[24576];
-static char asm_rd[24576];
-static char asm_rs1[24576];
-static char asm_rs2[24576];
-static int asm_imm[24576];
+static char *asm_op;
+static char *asm_rd;
+static char *asm_rs1;
+static char *asm_rs2;
+static int *asm_imm;
 static int nasm;  /* 並べた命令の数 */
+/* asm_push が上限で命令を落としたら立つ印 (v65)。
+ * nasm は上限で止まるため、peephole で命令が減ると
+ * あふれが見えなくなる。gen_program がこの印を見て
+ * 失敗にする (落としたまま出力を出さない) */
+static int asm_overflow;
 
 /* 命令を1つ、命令列の末尾に積む */
 static void asm_push(int op, int rd, int rs1, int rs2, int imm) {
-    if (nasm >= 24576) {
+    if (nasm >= cap_insts) {
         /* 上限あふれ: 表の外へは書かない (v39)。
          * 生成は最後まで回るが、gen_program が
-         * nasm を見て失敗にする */
+         * asm_overflow を見て失敗にする (v65) */
+        asm_overflow = 1;
         return;
     }
     int i = nasm++;
@@ -209,7 +215,7 @@ static void asm_push(int op, int rd, int rs1, int rs2, int imm) {
  * 指す。届く分岐は従来どおり beq 1命令のままなので、
  * 今まで正しく作れていたプログラムの出力は変わらない */
 static int branch_ord;         /* 条件分岐の通し番号 */
-static char branch_long[24576]; /* 伸ばす分岐の印 */
+static char *branch_long; /* 伸ばす分岐の印 */
 
 /* 条件分岐の命令か (飛び先は asm_imm の命令番号) */
 static int is_cbranch(int op) {
@@ -319,21 +325,21 @@ static int var_value_etype(int var);  /* 定義は下 (v56 の
  * フレームは退避する s レジスタの分だけ広がり、退避場所は
  * fp-24 から下向き (ra と fp の退避場所の下)。
  * ================================================================ */
-static char var_reg[1280];       /* 変数 → レジスタ番号。
+static char *var_reg;       /* 変数 → レジスタ番号。
                                   * 0 は割り付けなし。
                                   * 番号は 27 までなので
                                   * char に収まる (置き場の
                                   * 節約。断片プロファイルの
                                   * 1MB 枠が逼迫している) */
-static char func_saved_regs[288]; /* 関数 → 割り付けた数
+static char *func_saved_regs; /* 関数 → 割り付けた数
                                   * (= 退避する s の本数。
                                   * 最大11なので char) */
-static char reg_plan_done[288];  /* 計画済みの印 */
-static char var_refcount[1280];  /* 計画専用の数え置き場。
+static char *reg_plan_done;  /* 計画済みの印 */
+static char *var_refcount;  /* 計画専用の数え置き場。
                                   * 127 で飽和させる (順位付け
                                   * に要るのは大きな方の
                                   * 桁だけなので、char で足りる) */
-static char var_addrtaken[1280]; /* 計画専用: & を取られた印 */
+static char *var_addrtaken; /* 計画専用: & を取られた印 */
 
 /* 割り付け順 i (0〜10) に対応するレジスタ番号:
  * s1 (x9)、s2〜s11 (x18〜x27) */
@@ -461,16 +467,16 @@ static int reg_eligible(int v, int f) {
  * 記録はループが無効になっても残す (事実としては
  * 正しく、ポインタが無い変数では使われない)。
  * ================================================================ */
-static int xform_loop_node[256];  /* ループのノード */
-static int xform_loop_first[256]; /* ポインタ表の先頭 */
-static char xform_loop_cnt[256];  /* ポインタの数 */
+static int *xform_loop_node;  /* ループのノード */
+static int *xform_loop_first; /* ポインタ表の先頭 */
+static char *xform_loop_cnt;  /* ポインタの数 */
 static int xform_nloops;
-static int xform_ptr_base[512];   /* 基底 (配列番号か
+static int *xform_ptr_base;   /* 基底 (配列番号か
                                    * ポインタ変数の番号) */
-static char xform_ptr_kind[512];  /* 0 = 配列、1 = 変数 */
-static int xform_ptr_ind[512];    /* 帰納変数 */
-static char xform_ptr_esz[512];   /* 要素の大きさ */
-static char xform_ptr_slot[512];  /* ポインタの割り付け順
+static char *xform_ptr_kind;  /* 0 = 配列、1 = 変数 */
+static int *xform_ptr_ind;    /* 帰納変数 */
+static char *xform_ptr_esz;   /* 要素の大きさ */
+static char *xform_ptr_slot;  /* ポインタの割り付け順
                                    * (v62: 末尾の空き席と
                                    * 貸し出し席が混ざる
                                    * ので、ポインタごとに
@@ -481,13 +487,13 @@ static int xform_nptrs;
  * 本体で使われていない割り付け済み変数を入口で
  * 自分の置き場所へ退避し、その席をポインタに貸す。
  * 被害変数はループごとに貯める */
-static int xform_loop_vfirst[256]; /* 被害変数表の先頭 */
-static char xform_loop_vcnt[256];  /* 被害変数の数 */
-static int xform_vict_var[256];    /* 被害変数の番号 */
+static int *xform_loop_vfirst; /* 被害変数表の先頭 */
+static char *xform_loop_vcnt;  /* 被害変数の数 */
+static int *xform_vict_var;    /* 被害変数の番号 */
 static int xform_nvict;
-static int xform_mod_node[1024];  /* 変更箇所のノード */
-static int xform_mod_var[1024];   /* 帰納変数 */
-static int xform_mod_delta[1024]; /* 値の変化量 */
+static int *xform_mod_node;  /* 変更箇所のノード */
+static int *xform_mod_var;   /* 帰納変数 */
+static int *xform_mod_delta; /* 値の変化量 */
 static int xform_nmods;
 
 /* 要素の大きさ (本体は後ろにある) */
@@ -519,6 +525,9 @@ static int scan_mark_hot;
 static int scan_mark_pindex;
 
 static int evict_is_hot(int v) {
+    /* 1280 は evict_hot_bits (160 バイト = 1280 ビット)
+     * の大きさであって、cap_vars ではない。変数番号が
+     * これ以上なら「熱くない」として安全側に倒す */
     if (v < 0 || v >= 1280)
         return 0;
     return (evict_hot_bits[v >> 3] >> (v & 7)) & 1;
@@ -779,7 +788,7 @@ static int loop_plan_one(int node) {
         if (scan_bad || scan_nmod == 0 ||
             scan_nbase == 0)
             continue;
-        if (xform_nmods + scan_nmod > 1024)
+        if (xform_nmods + scan_nmod > cap_xmods)
             continue;  /* 記録が入り切らない候補は
                         * 諦める (安全側) */
         for (int m = 0; m < scan_nmod; m++) {
@@ -905,8 +914,8 @@ static void loop_plan_visit(int head, int enclosing,
                     add_tail = np;
                 }
             } else if (np > 0 &&
-                xform_nloops < 256 &&
-                xform_nptrs + np <= 512) {
+                xform_nloops < cap_xloops &&
+                xform_nptrs + np <= cap_xptrs) {
                 /* レジスタ圧の緩和 (v62): 末尾の空き席
                  * で足りなければ、本体で使われて
                  * いない割り付け済み変数を最大3個
@@ -955,7 +964,7 @@ static void loop_plan_visit(int head, int enclosing,
                             (1 << reg_slot_index(
                                  var_reg[best]));
                     }
-                    if (xform_nvict + nvict > 256)
+                    if (xform_nvict + nvict > cap_xloops)
                         ok = 0;
                 }
                 if (ok) {
@@ -1244,9 +1253,9 @@ static int RLOC_STR = 1;
 static int RLOC_VAR = 2;
 static int RLOC_ARR = 3;
 static int RLOC_FUNC = 4;  /* 関数 (添字 = 関数番号、v44) */
-static int obj_reloc_site[6144];
-static int obj_reloc_kind[6144];
-static int obj_reloc_idx[6144];
+static int *obj_reloc_site;
+static int *obj_reloc_kind;
+static int *obj_reloc_idx;
 static int obj_nreloc;
 static int obj_abs_site[256];
 static int obj_abs_val[256];
@@ -1257,8 +1266,53 @@ static int obj_nabs;
  * (JAL の飛び先と同じ段階で) 即値を埋める。
  * dfaddr_site[i] = auipc の命令番号、dfaddr_func[i]
  * = 関数番号。溢れたら dfaddr_n が -1 になる */
-static int dfaddr_site[1024];
-static int dfaddr_func[1024];
+static int *dfaddr_site;
+static int *dfaddr_func;
+
+/* 生成層の表の確保 (v65)。main の setup_tables から */
+static int alloc_gen_tables(void) {
+    asm_op = xalloc(cap_insts);
+    asm_rd = xalloc(cap_insts);
+    asm_rs1 = xalloc(cap_insts);
+    asm_rs2 = xalloc(cap_insts);
+    asm_imm = (int *)xalloc((long)cap_insts * 4);
+    branch_long = xalloc(cap_insts);
+    var_reg = xalloc(cap_vars);
+    var_refcount = xalloc(cap_vars);
+    var_addrtaken = xalloc(cap_vars);
+    func_saved_regs = xalloc(cap_funcs);
+    reg_plan_done = xalloc(cap_funcs);
+    xform_loop_node = (int *)xalloc((long)cap_xloops * 4);
+    xform_loop_first = (int *)xalloc((long)cap_xloops * 4);
+    xform_loop_cnt = xalloc(cap_xloops);
+    xform_loop_vfirst = (int *)xalloc((long)cap_xloops * 4);
+    xform_loop_vcnt = xalloc(cap_xloops);
+    xform_vict_var = (int *)xalloc((long)cap_xloops * 4);
+    xform_ptr_base = (int *)xalloc((long)cap_xptrs * 4);
+    xform_ptr_kind = xalloc(cap_xptrs);
+    xform_ptr_ind = (int *)xalloc((long)cap_xptrs * 4);
+    xform_ptr_esz = xalloc(cap_xptrs);
+    xform_ptr_slot = xalloc(cap_xptrs);
+    xform_mod_node = (int *)xalloc((long)cap_xmods * 4);
+    xform_mod_var = (int *)xalloc((long)cap_xmods * 4);
+    xform_mod_delta = (int *)xalloc((long)cap_xmods * 4);
+    obj_reloc_site = (int *)xalloc((long)cap_relocs * 4);
+    obj_reloc_kind = (int *)xalloc((long)cap_relocs * 4);
+    obj_reloc_idx = (int *)xalloc((long)cap_relocs * 4);
+    dfaddr_site = (int *)xalloc((long)cap_dfaddr * 4);
+    dfaddr_func = (int *)xalloc((long)cap_dfaddr * 4);
+    if (!asm_op || !asm_rd || !asm_rs1 || !asm_rs2 || !asm_imm ||
+        !branch_long || !var_reg || !var_refcount || !var_addrtaken ||
+        !func_saved_regs || !reg_plan_done || !xform_loop_node ||
+        !xform_loop_first || !xform_loop_cnt || !xform_loop_vfirst ||
+        !xform_loop_vcnt || !xform_vict_var || !xform_ptr_base ||
+        !xform_ptr_kind || !xform_ptr_ind || !xform_ptr_esz ||
+        !xform_ptr_slot || !xform_mod_node || !xform_mod_var ||
+        !xform_mod_delta || !obj_reloc_site || !obj_reloc_kind ||
+        !obj_reloc_idx || !dfaddr_site || !dfaddr_func)
+        return 0;
+    return 1;
+}
 static int dfaddr_n;
 
 static void gen_load_addr(int reg, unsigned int addr) {
@@ -1297,7 +1351,7 @@ static void gen_load_addr_sym(int reg, int kind, int idx) {
             /* 関数の住所 (v44): コード側の住所は分岐
              * 緩和が落ち着くまで決まらないので、組だけ
              * 置いて控えに残し、最後に埋める */
-            if (dfaddr_n >= 0 && dfaddr_n < 1024) {
+            if (dfaddr_n >= 0 && dfaddr_n < cap_dfaddr) {
                 dfaddr_site[dfaddr_n] = nasm;
                 dfaddr_func[dfaddr_n] = idx;
                 dfaddr_n++;
@@ -1317,7 +1371,7 @@ static void gen_load_addr_sym(int reg, int kind, int idx) {
          * 付けてその場焼きに切り替える: peephole は
          * 丸ごと止まるので位置は動かず、焼いた値も
          * 控えの解決も正しいままになる */
-        if (obj_nreloc >= 0 && obj_nreloc < 6144) {
+        if (obj_nreloc >= 0 && obj_nreloc < cap_relocs) {
             obj_reloc_site[obj_nreloc] = nasm;
             obj_reloc_kind[obj_nreloc] = kind;
             obj_reloc_idx[obj_nreloc] = idx;
@@ -1338,7 +1392,7 @@ static void gen_load_addr_sym(int reg, int kind, int idx) {
             obj_nabs++;
         } else
             obj_nabs = -1;  /* あふれの印 (gen_program が止める) */
-    } else if (obj_nreloc < 6144) {
+    } else if (obj_nreloc < cap_relocs) {
         obj_reloc_site[obj_nreloc] = nasm;
         obj_reloc_kind[obj_nreloc] = kind;
         obj_reloc_idx[obj_nreloc] = idx;
@@ -2198,15 +2252,15 @@ static int call_b_mode(int sig) {
     if (sig_ret_struct[sig] > 0)
         return 1;
     for (int i = 0; i < sig_nparams[sig]; i++)
-        if (sig_pstruct[sig][i] > 0 && sig_pplevel[sig][i] == 0)
+        if (sig_pstruct[sig * 8 + i] > 0 && sig_pplevel[sig * 8 + i] == 0)
             return 1;
     return 0;
 }
 
 /* 引数 i が引数領域に占めるスロット数 (v45) */
 static int arg_slots(int sig, int i) {
-    if (sig_pstruct[sig][i] > 0 && sig_pplevel[sig][i] == 0)
-        return struct_slots(sig_pstruct[sig][i]);
+    if (sig_pstruct[sig * 8 + i] > 0 && sig_pplevel[sig * 8 + i] == 0)
+        return struct_slots(sig_pstruct[sig * 8 + i]);
     return 1;
 }
 
@@ -2397,7 +2451,7 @@ static int gen_expr(int node) {
              * 名簿に載っている) */
             int ai = 0;
             for (int a = node_lhs[node]; a != -1; a = node_next[a]) {
-                if (!check_fsig(var_fsig[func_param_var[node_val[node]][ai]], a))
+                if (!check_fsig(var_fsig[func_param_var[node_val[node] * 8 + ai]], a))
                     return 0;
                 ai++;
             }
@@ -2449,7 +2503,7 @@ static int gen_expr(int node) {
         {
             int ai = 0;
             for (int a = node_rhs[node]; a != -1; a = node_next[a]) {
-                if (!check_fsig(sig_pfsig[sig][ai], a))
+                if (!check_fsig(sig_pfsig[sig * 8 + ai], a))
                     return 0;
                 ai++;
             }
@@ -3161,9 +3215,9 @@ static int gen_call_args(int arg, int f, int sig) {
     call_args_idx = idx - 1;
     int pet;
     if (f >= 0 && func_has_body[f] && idx < func_nparams[f])
-        pet = var_etype[func_param_var[f][idx]];
+        pet = var_etype[func_param_var[f * 8 + idx]];
     else if (sig >= 0 && idx < sig_nparams[sig])
-        pet = sig_petype[sig][idx];
+        pet = sig_petype[sig * 8 + idx];
     else
         pet = node_etype[arg];  /* 型が分からなければ変換なし */
     if (!gen_value_as(arg, pet))
@@ -3533,9 +3587,9 @@ static int gen_push_args_b(int arg, int sig, int ai) {
         return 1;
     if (!gen_push_args_b(node_next[arg], sig, ai + 1))
         return 0;
-    if (sig_pstruct[sig][ai] > 0 && sig_pplevel[sig][ai] == 0) {
+    if (sig_pstruct[sig * 8 + ai] > 0 && sig_pplevel[sig * 8 + ai] == 0) {
         /* 構造体の値渡し */
-        if (!check_struct(sig_pstruct[sig][ai], arg))
+        if (!check_struct(sig_pstruct[sig * 8 + ai], arg))
             return 0;
         if (value_struct(arg) == 0) {
             errmsg = "構造体の引数には構造体の値を渡します";
@@ -3549,7 +3603,7 @@ static int gen_push_args_b(int arg, int sig, int ai) {
              * (8バイト間隔) 書かれるので、引数領域の
              * 並び (16バイト間隔) に合わせて後ろから
              * 広げ直す */
-            int n = struct_slots(sig_pstruct[sig][ai]);
+            int n = struct_slots(sig_pstruct[sig * 8 + ai]);
             asm_push(OP_ADDI, REG_SP, REG_SP, 0, -n * 16);
             if (!gen_b_call(arg, 1))
                 return 0;
@@ -3566,13 +3620,13 @@ static int gen_push_args_b(int arg, int sig, int ai) {
         errmsg = "構造体の値は構造体の引数にだけ渡せます";
         return 0;
     }
-    if (!check_fsig(sig_pfsig[sig][ai], arg))
+    if (!check_fsig(sig_pfsig[sig * 8 + ai], arg))
         return 0;
     /* 引数は受け側の型に合わせて変換する (v46。
      * double の引数はビットとして積む) */
-    if (!gen_value_as(arg, sig_petype[sig][ai]))
+    if (!gen_value_as(arg, sig_petype[sig * 8 + ai]))
         return 0;
-    if (sig_petype[sig][ai] & 64)
+    if (sig_petype[sig * 8 + ai] & 64)
         asm_push(OP_FMV_X_D, REG_T1, REG_FT0, 0, 0);
     asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
     asm_push(OP_SD, 0, REG_SP, REG_T1, 0);

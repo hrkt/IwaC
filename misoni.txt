@@ -17,3 +17,4 @@ obj 05-input.eo src/decls.c src/05-input.c
 obj 06-preproc.eo src/decls.c src/06-preproc.c
 obj 07-main.eo src/decls.c src/07-main.c
 obj rt.eo kosaba/kosaba_rt.c
+obj malloc.eo kosaba/kosaba_malloc.c

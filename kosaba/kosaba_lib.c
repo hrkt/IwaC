@@ -152,3 +152,41 @@ void *memmove(void *dst, const void *src, unsigned long n) {
     }
     return dst;
 }
+
+/* malloc (v65、設計は ../doc/malloc-caps.md): 静的な
+ * アリーナから切り分けるだけの単純な実装。各ブロック
+ * の先頭1語に大きさを記録する。free は、末尾の
+ * ブロックなら巻き戻す (iwac の解放は LIFO で、
+ * 一時領域の返却と自動適合の再試行がそれに当たる)。
+ * それ以外の free は何もしない (漏れるが、コンパイラ
+ * の表は1回の実行で使い捨てなので困らない)。
+ * アリーナの大きさはビルド側が -DARENA_BYTES で決める
+ * (build-frag.sh / build-shirasu.sh)。既定値は std
+ * プリセットのピーク (実測 約1.78MB) に余裕を見た値。
+ * 足りなければ NULL を返し、iwac 側が小さい
+ * プリセットへ自動適合する */
+#ifndef ARENA_BYTES
+#define ARENA_BYTES 1966080
+#endif
+static long malloc_arena[ARENA_BYTES / 8];
+static long malloc_used;
+
+void *malloc(long n) {
+    if (n <= 0)
+        return 0;
+    long words = (n + 7) / 8 + 1;  /* 先頭1語は記録用 */
+    if (malloc_used + words > ARENA_BYTES / 8)
+        return 0;
+    long *blk = &malloc_arena[malloc_used];
+    blk[0] = words;
+    malloc_used += words;
+    return (void *)(blk + 1);
+}
+
+void free(void *p) {
+    if (!p)
+        return;
+    long *blk = (long *)p - 1;
+    if (blk + blk[0] == &malloc_arena[malloc_used])
+        malloc_used = (long)(blk - malloc_arena);
+}

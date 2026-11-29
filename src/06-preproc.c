@@ -34,16 +34,75 @@
  * これは「コンパイルされる側のプログラム」のための機能。
  * ================================================================ */
 
-static char def_names[66][32];  /* 利用者分 64 + 定義済み 2 */
-static int def_name_len[66];
-static char def_text[66][128];
-static int def_text_len[66];
+static char *def_names;    /* cap_defs 行 x 32 (平らに確保、v65) */
+static int *def_name_len;
+static char *def_text;     /* cap_defs 行 x 128 (平らに確保、v65) */
+static int *def_text_len;
 static int ndef;
 static int ndef_base;  /* 定義済みマクロの分 (上限の数え方から外す) */
 
-static char exp_buf[475136];
+static char *exp_buf;  /* cap_src バイト (v65) */
+static char *inc_arena;  /* cap_inc バイト (v65)。宣言は
+                         * 確保関数より前に要るのでここに置く */
 static int exp_len;
 static int exp_failed;
+
+/* 「#define は N 個までです」の文面 (上限は実行時なので
+ * 確保時に cap から組み立てる) */
+static char def_big_msg[64];
+
+/* 前処理層の表の確保 (v65)。main の setup_tables から。
+ * exp_buf は解析まで生きるので常駐側として先に確保し
+ * (alloc_preproc_perm)、そこから上を一時領域とする
+ * (tmp_mark)。#define の表と取り込みの置き場は
+ * 前処理だけのものなので一時側 */
+static int alloc_preproc_perm(void) {
+    exp_buf = xalloc(cap_src);
+    if (!exp_buf)
+        return 0;
+    return 1;
+}
+
+static int alloc_preproc_tables(void) {
+    tmp_mark = xalloc_mark();
+    def_names = xalloc((long)cap_defs * 32);
+    def_name_len = (int *)xalloc((long)cap_defs * 4);
+    def_text = xalloc((long)cap_defs * 128);
+    def_text_len = (int *)xalloc((long)cap_defs * 4);
+    inc_arena = xalloc(cap_inc);
+    if (!def_names || !def_name_len || !def_text ||
+        !def_text_len || !inc_arena)
+        return 0;
+    int n = cap_defs - 2;
+    int i = 0;
+    char *pre = "#define は";
+    while (pre[i] != '\0') {
+        def_big_msg[i] = pre[i];
+        i++;
+    }
+    char dig[8];
+    int nd = 0;
+    if (n == 0)
+        dig[nd++] = '0';
+    while (n > 0) {
+        dig[nd++] = (char)('0' + n % 10);
+        n = n / 10;
+    }
+    while (nd > 0) {
+        nd--;
+        def_big_msg[i] = dig[nd];
+        i++;
+    }
+    char *tail = "個までです";
+    int j = 0;
+    while (tail[j] != '\0') {
+        def_big_msg[i] = tail[j];
+        i++;
+        j++;
+    }
+    def_big_msg[i] = '\0';
+    return 1;
+}
 
 /* 名前 (場所と長さで渡す) の define があればその番号、無ければ -1 */
 static int find_define(char *name, int len) {
@@ -51,7 +110,7 @@ static int find_define(char *name, int len) {
         if (def_name_len[i] != len)
             continue;
         int j = 0;
-        while (j < len && def_names[i][j] == name[j])
+        while (j < len && def_names[i * 32 + j] == name[j])
             j++;
         if (j == len)
             return i;
@@ -70,8 +129,8 @@ static int add_define(char *name, int nlen, char *text, int tlen) {
         errmsg = "#define の名前が重なっています";
         return 0;
     }
-    if (ndef - ndef_base >= 64) {
-        errmsg = "#define は64個までです";
+    if (ndef - ndef_base >= cap_defs - 2) {
+        errmsg = def_big_msg;
         return 0;
     }
     if (tlen > 127) {
@@ -80,10 +139,10 @@ static int add_define(char *name, int nlen, char *text, int tlen) {
     }
     int d = ndef++;
     for (int k = 0; k < nlen; k++)
-        def_names[d][k] = name[k];
+        def_names[d * 32 + k] = name[k];
     def_name_len[d] = nlen;
     for (int k = 0; k < tlen; k++)
-        def_text[d][k] = text[k];
+        def_text[d * 128 + k] = text[k];
     def_text_len[d] = tlen;
     return 1;
 }
@@ -111,7 +170,7 @@ static int cond_active(void) {
 
 /* 展開先へ1文字書く (あふれたら印だけ付ける) */
 static void exp_ch(char c) {
-    if (exp_len >= 475135) {
+    if (exp_len >= cap_src - 1) {
         exp_failed = 1;
         return;
     }
@@ -126,7 +185,6 @@ static void exp_str(char *s, int len) {
 /* #include (v51) の置き場と作業領域。置き場は入れ子の
  * 深さぶん重ねて使い (inc_used が積み位置)、兄弟の
  * 取り込みは同じ場所を使い回す */
-static char inc_arena[131072];
 static int inc_used;
 static char inc_path[256];
 static char inc_cand[512];
@@ -143,7 +201,7 @@ static int do_include(char *dir, int depth, int angled) {
         return 0;
     }
     int mark = inc_used;
-    int cap = (int)sizeof(inc_arena) - mark;
+    int cap = cap_inc - mark;
     int len = -1;
     char *used_path = inc_path;
     if (!angled && dir[0] != '\0') {
@@ -486,7 +544,7 @@ static int expand_text(char *src, char *dir, int depth) {
             int len = i - s;
             int d = find_define(src + s, len);
             if (d >= 0)
-                exp_str(def_text[d], def_text_len[d]);
+                exp_str(def_text + d * 128, def_text_len[d]);
             else
                 exp_str(src + s, len);
             sol = 0;

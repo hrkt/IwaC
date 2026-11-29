@@ -80,8 +80,8 @@ apply() {
 }
 
 # 名前表: まず登録順 (seq) を名指しで替えてから残りを一括
-apply nori.c 'seq_sym[4096]' 'seq_sym[3328]' 1
-apply nori.c 'MAX_SEQ = 4096' 'MAX_SEQ = 3328' 1
+apply nori.c 'seq_sym[4096]' 'seq_sym[3584]' 1
+apply nori.c 'MAX_SEQ = 4096' 'MAX_SEQ = 3584' 1
 apply nori.c '[4096]' '[896]' 17
 apply nori.c 'MAX_SYM = 4096' 'MAX_SYM = 896' 1
 # オブジェクト1つのシンボル表の鏡 (esym、v46 で穴の表と分離)
@@ -110,8 +110,8 @@ apply nori.c 'edata_val[256]' 'edata_val[80]' 1
 apply nori.c 'edata_hit[256]' 'edata_hit[80]' 1
 apply nori.c 'nedata >= 256' 'nedata >= 80' 1
 # 名前プール (文字列置き場はストリーミング化で消えた)
-apply nori.c 'name_pool[65536]' 'name_pool[10240]' 1
-apply nori.c 'name_used >= 65536' 'name_used >= 10240' 1
+apply nori.c 'name_pool[65536]' 'name_pool[12288]' 1
+apply nori.c 'name_used >= 65536' 'name_used >= 12288' 1
 
 # 標準の iwac (ホスト版) でオブジェクト一式を用意する
 cat ../src/0*.c > "$WORK/iwac_all.c"
@@ -124,6 +124,8 @@ for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-ge
 done
 "$WORK/iwac-std" --kosaba --elf ../kosaba/kosaba_rt.c > "$WORK/objs/rt.eo"
 OBJS="$OBJS objs/rt.eo"
+"$WORK/iwac-std" --kosaba --elf ../kosaba/kosaba_malloc.c > "$WORK/objs/malloc.eo"
+OBJS="$OBJS objs/malloc.eo"
 
 # 標準 nori と断片 nori (どちらもホスト版) でリンクして比べる
 "$HOSTCC" -std=c11 -Wall -Wextra -O2 -o "$WORK/nori-std" nori.c ../libdashi/libdashi.c

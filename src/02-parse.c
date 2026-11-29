@@ -168,14 +168,19 @@ static int NODE_STORE = 13; /* メモリ書き込み文。
                              * (変数 = ポインタ、数 = 絶対アドレス)、
                              * node_rhs = 書く値の式 */
 
-static char node_kind[12288];  /* 種類は 60 まで (v44 で char 化して容量を節約) */
-static int node_val[12288];
-static int node_lhs[12288];
-static int node_rhs[12288];
-static int node_next[12288]; /* 文の並び用: 次の文ノード (-1 で終わり)。
+static char *node_kind;
+/* 上限入りのエラー文面 (確保時に cap から組み立てる) */
+static char func_big_msg[64];
+static char arr_big_msg[64];
+static char sig_big_msg[64];
+  /* 種類は 60 まで (v44 で char 化して容量を節約) */
+static int *node_val;
+static int *node_lhs;
+static int *node_rhs;
+static int *node_next; /* 文の並び用: 次の文ノード (-1 で終わり)。
                             * 式のノードでは使わない */
-static int node_etype[12288]; /* 式の型タグ (生成時に付ける、v35) */
-static char node_qual_bits[1536]; /* 宣言の初期化で作られた
+static int *node_etype; /* 式の型タグ (生成時に付ける、v35) */
+static char *node_qual_bits; /* 宣言の初期化で作られた
                                * 代入ノードの印 (v64)。ノード
                                * 番号でビットを立て、const 検査の
                                * 対象外を示す。ビット列にして
@@ -212,33 +217,33 @@ static void decl_init_clear(int node) {
  * ローカルと、グローバルだけが見える。他の関数のローカルは
  * 見えない (同名でも別物)。ローカルが同名のグローバルを
  * 隠す (シャドーイング)。名前は最大31文字 */
-static char var_names[1280][32];
-static int var_name_len[1280];
-static int var_owner[1280];
+static char *var_names;
+static int *var_name_len;
+static int *var_owner;
 /* 変数が定義された入力ファイルの番号 (v58、
  * func_file と同じ印コメントの数え方)。
  * インライン化の変数予算をファイルごとに
  * 数えるために使う */
-static char var_file[1280];
+static char *var_file;
 /* 入力ファイルの番号 (v58): load_files が挟む
  * 印コメントを skip_spaces が数える */
 static int parse_file_idx;
-static int var_slot[1280];
-static int var_bsize[1280];
+static int *var_slot;
+static int *var_bsize;
 /* 型タグ (v35): 基本サイズ (1/2/4/8) に、符号なし
  * なら 16、幅つきの型なら 32 を足したもの。従来の
  * 型は char が 1、それ以外は 8 (印なし) */
-static int var_etype[1280];
-static char var_struct[1280];  /* 構造体番号 + 1 (v37、0 = 構造体で
+static int *var_etype;
+static char *var_struct;  /* 構造体番号 + 1 (v37、0 = 構造体で
                                * ない。char に詰めるための +1 符号化)。
                                * plevel 0 ならその構造体の値、
                                * 1 以上ならその構造体へのポインタ。
                                * 占めるスロット数は var_slot の差から
                                * 分かるので表は持たない) */
-static int var_plevel[1280];
-static char var_fsig[1280];  /* 関数ポインタなら署名番号 + 1、
+static int *var_plevel;
+static char *var_fsig;  /* 関数ポインタなら署名番号 + 1、
                              * そうでなければ 0 (v44) */
-static char var_qual[1280];  /* 修飾子ビット (v64、設計は
+static char *var_qual;  /* 修飾子ビット (v64、設計は
                              * doc/qualifiers.md): 1 = static、
                              * 2 = const (対象)、4 = volatile
                              * (対象)、8 = volatile (指す先)、
@@ -251,13 +256,13 @@ static char var_qual[1280];  /* 修飾子ビット (v64、設計は
  *                     3 = 関数 (値は関数番号、その住所に
  *                     なる。v44)
  *   var_init_val[i] : 数値そのもの、または文字列番号 */
-static int var_init_kind[1280];
-static long var_init_val[1280];
+static int *var_init_kind;
+static long *var_init_val;
 static int has_var_inits;  /* 初期値つきグローバルがあるか */
 static int nvar;       /* 登録された変数の数 (全スコープ合計) */
 static int var_nglobal;  /* グローバル変数の数 (静的領域の枠数) */
 static int parse_cur_func;  /* 解析中の関数 (-1 はトップレベル) */
-static int func_nlocals[288];  /* 関数ごとのフレーム枠数。
+static int *func_nlocals;  /* 関数ごとのフレーム枠数。
                              * 本体は関数の名簿の節で説明する */
 
 /* typedef の名簿 (v36): 型への別名。
@@ -284,7 +289,7 @@ static int var_name_eq(int i, char *name, int len) {
     if (var_name_len[i] != len)
         return 0;
     int j = 0;
-    while (j < len && var_names[i][j] == name[j])
+    while (j < len && var_names[i * 32 + j] == name[j])
         j++;
     return j == len;
 }
@@ -346,7 +351,7 @@ static int find_enum_const(char *name, int len);
  * ガードと同じで、プロファイルで一緒に書き換わる)。
  * 生成段が変数を足すときの安全弁 (v58) */
 int var_table_full(void) {
-    if (nvar >= 1280)
+    if (nvar >= cap_vars)
         return 1;
     return 0;
 }
@@ -390,13 +395,13 @@ static int define_var_full(char *name, int len, int bsize,
         if (found >= 0)
             return found;
     }
-    if (nvar >= 1280) {
+    if (nvar >= cap_vars) {
         errmsg = "変数が多すぎます";
         return -1;
     }
     int i = nvar++;
     for (int j = 0; j < len; j++)
-        var_names[i][j] = name[j];
+        var_names[i * 32 + j] = name[j];
     var_name_len[i] = len;
     var_owner[i] = parse_cur_func;
     var_file[i] = (char)parse_file_idx;
@@ -455,24 +460,28 @@ static int prog_main;
  * 関数は最大288個まで (v46 で 224 → 256:
  * 浮動小数点の補助関数が増えて 224 を超えた。
  * v57 で 256 → 288: ループ最適化の補助関数が
- * 増えて、03-gen の TU が 264 個に達した) */
-static char func_names[288][32];
-static int func_name_len[288];
-static int func_nparams[288];
-static int func_param_var[288][8];
-static int func_ret_etype[288]; /* 戻り値の型タグ (v35) */
-static char func_ret_struct[288]; /* 戻り値の構造体番号 + 1 (v37、
+ * 増えて、03-gen の TU が 264 個に達した。
+ * v65 で上限は実行時の cap_funcs になった
+ * (プリセットで 384: malloc や alloc 系の関数が
+ * 増えて、セルフコンパイルの TU が 294 個に
+ * 達したため 288 から引き上げた) */
+static char *func_names;
+static int *func_name_len;
+static int *func_nparams;
+static int *func_param_var;
+static int *func_ret_etype; /* 戻り値の型タグ (v35) */
+static char *func_ret_struct; /* 戻り値の構造体番号 + 1 (v37、
                              * 0 = なし。構造体を返す関数はポインタ
                              * でだけ返せるので、0 でなければ
                              * 「その構造体へのポインタを返す」) */
-static int func_body[288];
-static int func_entry[288];
+static int *func_body;
+static int *func_entry;
 /* プロトタイプ (v24): 宣言だけ先に書いて本体を後に置ける。
  *   func_has_body[i]: 本体まで読めたら 1
  *   func_called[i]  : 呼び出しが現れたら 1。最後まで
  *                     本体が無い関数が呼ばれていたら、
  *                     生成の入口でエラーにする */
-static int func_has_body[288];
+static int *func_has_body;
 /* 関数が定義された入力ファイルの番号 (v58)。
  * 複数ファイル入力は連結して読むため、境目には
  * load_files が iwac:file と書いた印コメントを
@@ -481,12 +490,12 @@ static int func_has_body[288];
  * インライン化は同じファイル内の呼び出しだけに
  * 限る (分割コンパイルと一括で生成が食い違わない
  * ようにするため) */
-static char func_file[288];
-static char func_static[288]; /* ファイル範囲 static な関数
+static char *func_file;
+static char *func_static; /* ファイル範囲 static な関数
                              * なら 1 (v64) */
 /* parse_file_idx は var_file の所で宣言した */
-static int func_called[288];
-static int func_sig[288];     /* その関数の署名番号 (v44) */
+static int *func_called;
+static int *func_sig;     /* その関数の署名番号 (v44) */
 /* func_nlocals[288] : フレームの枠数 (引数を含む、v21)。
  * 変数の名簿の節で宣言してある (define_var が使うため) */
 static int nfunc;
@@ -500,22 +509,22 @@ static int nfunc;
  *   sig_ret_fsig[s]  : 戻り値が関数ポインタなら、その
  *                      署名番号 + 1 (0 = なし)
  *   sig_nparams[s]   : 引数の数
- *   sig_petype[s][i] : 引数 i の型タグ
- *   sig_pplevel[s][i]: 引数 i のポインタ段数
- *   sig_pstruct[s][i]: 引数 i の構造体番号 + 1
- *   sig_pfsig[s][i]  : 引数 i が関数ポインタなら、その
+ *   sig_petype[s * 8 + i] : 引数 i の型タグ
+ *   sig_pplevel[s * 8 + i]: 引数 i のポインタ段数
+ *   sig_pstruct[s * 8 + i]: 引数 i の構造体番号 + 1
+ *   sig_pfsig[s * 8 + i]  : 引数 i が関数ポインタなら、その
  *                      署名番号 + 1 (0 = なし)
  * すべての関数も署名番号を持つ (func_sig)。関数ポインタ
  * の代入や受け渡しは、署名番号の一致で検査する */
-static int sig_ret_etype[128];
-static char sig_ret_plevel[128];
-static char sig_ret_struct[128];
-static char sig_ret_fsig[128];
-static char sig_nparams[128];
-static int sig_petype[128][8];
-static char sig_pplevel[128][8];
-static char sig_pstruct[128][8];
-static char sig_pfsig[128][8];
+static int *sig_ret_etype;
+static char *sig_ret_plevel;
+static char *sig_ret_struct;
+static char *sig_ret_fsig;
+static char *sig_nparams;
+static int *sig_petype;
+static char *sig_pplevel;
+static char *sig_pstruct;
+static char *sig_pfsig;
 static int nsig;
 
 /* sig_intern へ引数の型を渡す作業場。引数を並べると
@@ -542,17 +551,17 @@ static int sig_intern(int ret_et, int ret_pl, int ret_st,
             continue;
         int same = 1;
         for (int i = 0; i < np; i++) {
-            if (sig_petype[s][i] != sig_scr_pet[i] ||
-                sig_pplevel[s][i] != sig_scr_ppl[i] ||
-                sig_pstruct[s][i] != sig_scr_pst[i] + 1 ||
-                sig_pfsig[s][i] != sig_scr_pfs[i])
+            if (sig_petype[s * 8 + i] != sig_scr_pet[i] ||
+                sig_pplevel[s * 8 + i] != sig_scr_ppl[i] ||
+                sig_pstruct[s * 8 + i] != sig_scr_pst[i] + 1 ||
+                sig_pfsig[s * 8 + i] != sig_scr_pfs[i])
                 same = 0;
         }
         if (same)
             return s;
     }
-    if (nsig >= 128) {
-        errmsg = "関数の署名が多すぎます (128まで)";
+    if (nsig >= cap_sigs) {
+        errmsg = sig_big_msg;
         return -1;
     }
     int s = nsig++;
@@ -562,10 +571,10 @@ static int sig_intern(int ret_et, int ret_pl, int ret_st,
     sig_ret_fsig[s] = (char)ret_fs;
     sig_nparams[s] = (char)np;
     for (int i = 0; i < np; i++) {
-        sig_petype[s][i] = sig_scr_pet[i];
-        sig_pplevel[s][i] = (char)sig_scr_ppl[i];
-        sig_pstruct[s][i] = (char)(sig_scr_pst[i] + 1);
-        sig_pfsig[s][i] = (char)sig_scr_pfs[i];
+        sig_petype[s * 8 + i] = sig_scr_pet[i];
+        sig_pplevel[s * 8 + i] = (char)sig_scr_ppl[i];
+        sig_pstruct[s * 8 + i] = (char)(sig_scr_pst[i] + 1);
+        sig_pfsig[s * 8 + i] = (char)sig_scr_pfs[i];
     }
     return s;
 }
@@ -597,22 +606,22 @@ static int sig_intern(int ret_et, int ret_pl, int ret_st,
  *                 (第2層が決める。ローカルでは使わない)
  * 配列は最大128個、グローバルの合計 4MB まで
  * (v25 で実測に合わせて拡大) */
-static char arr_names[192][32];
-static int arr_name_len[192];
-static int arr_size[192];
-static int arr_cols[192];
-static int arr_esize[192];
-static int arr_etype[192];   /* 要素の型タグ (v35) */
-static char arr_struct[192];  /* 要素の構造体番号 + 1 (v37、0 = なし) */
-static char arr_plevel[192];  /* 要素のポインタ段数 (v37) */
-static char arr_fsig[192];    /* 要素が関数ポインタなら
+static char *arr_names;
+static int *arr_name_len;
+static int *arr_size;
+static int *arr_cols;
+static int *arr_esize;
+static int *arr_etype;   /* 要素の型タグ (v35) */
+static char *arr_struct;  /* 要素の構造体番号 + 1 (v37、0 = なし) */
+static char *arr_plevel;  /* 要素のポインタ段数 (v37) */
+static char *arr_fsig;    /* 要素が関数ポインタなら
                              * 署名番号 + 1 (v44、0 = なし) */
-static char arr_qual[192];    /* 修飾子ビット (v64、var_qual と
+static char *arr_qual;    /* 修飾子ビット (v64、var_qual と
                              * 同じ符号化) */
-static int arr_owner[192];
-static int arr_off[192];
-static int arr_foff[192];
-static unsigned int arr_addr[192];
+static int *arr_owner;
+static int *arr_off;
+static int *arr_foff;
+static unsigned int *arr_addr;
 static int narr;      /* 登録された配列の数 */
 static int arr_used;  /* グローバル配列領域の使用済みバイト数 */
 /* 配列の初期値 (v40、設計は doc/array-init.md):
@@ -621,17 +630,17 @@ static int arr_used;  /* グローバル配列領域の使用済みバイト数 
  *   arr_init_pool[]: 値そのもの (8バイト/要素で貯める)
  *   arr_init_end   : 初期値のバイトが届く末尾
  *                    (配列領域の中の位置。0 = 無し) */
-static int arr_init_off[192];
-static int arr_init_cnt[192];
-static long arr_init_pool[49152];
+static int *arr_init_off;
+static int *arr_init_cnt;
+static long *arr_init_pool;
 static int arr_init_used;
 static int arr_init_end;
 /* 配列初期化子の中の関数参照 (v44): 関数ポインタの
  * 配列の要素に関数名が書かれた場合、住所はリンク時に
  * しか決まらないので、池には 0 を置き、こちらに
  * 「池の位置 → 関数番号」を控える */
-static int arr_fref_off[1024];
-static int arr_fref_func[1024];
+static int *arr_fref_off;
+static int *arr_fref_func;
 static int arr_nfref;
 
 /* 池の位置 pool_idx に関数参照があれば関数番号、
@@ -645,14 +654,14 @@ static int fref_at(int pool_idx) {
 /* func_arr_bytes[f]: 関数 f のフレームに入るローカル
  * 配列の合計バイト数 (v26)。フレーム長の計算 (第2層の
  * func_frame_size) が使う */
-static int func_arr_bytes[288];
+static int *func_arr_bytes;
 
 /* 名前の一致だけを見る小物 (変数の var_name_eq と同じ) */
 static int arr_name_eq(int i, char *name, int len) {
     if (arr_name_len[i] != len)
         return 0;
     int j = 0;
-    while (j < len && arr_names[i][j] == name[j])
+    while (j < len && arr_names[i * 32 + j] == name[j])
         j++;
     return j == len;
 }
@@ -715,9 +724,9 @@ static int etag_name_len[32];
 static int etag_efirst[32];
 static int etag_ecount[32];
 static int netag;
-static char econ_names[256][32];
-static int econ_name_len[256];
-static int econ_val[256];
+static char *econ_names;
+static int *econ_name_len;
+static int *econ_val;
 static int necon;
 
 /* タグ名から構造体を探す。あれば番号、無ければ -1 */
@@ -771,7 +780,7 @@ static int find_enum_const(char *name, int len) {
         if (econ_name_len[i] != len)
             continue;
         int j = 0;
-        while (j < len && econ_names[i][j] == name[j])
+        while (j < len && econ_names[i * 32 + j] == name[j])
             j++;
         if (j == len)
             return i;
@@ -814,8 +823,8 @@ static int define_array_s(char *name, int len, int rows, int cols,
         errmsg = "その名前は既に使われています";
         return -1;
     }
-    if (narr >= 192) {
-        errmsg = "配列は192個までです";
+    if (narr >= cap_arrs) {
+        errmsg = arr_big_msg;
         return -1;
     }
     int elems = cols > 0 ? rows * cols : rows;
@@ -827,7 +836,7 @@ static int define_array_s(char *name, int len, int rows, int cols,
     }
     int i = narr++;
     for (int j = 0; j < len; j++)
-        arr_names[i][j] = name[j];
+        arr_names[i * 32 + j] = name[j];
     arr_name_len[i] = len;
     arr_size[i] = rows;
     arr_cols[i] = cols;
@@ -868,7 +877,7 @@ static int find_func(char *name, int len) {
         if (func_name_len[i] != len)
             continue;
         int j = 0;
-        while (j < len && func_names[i][j] == name[j])
+        while (j < len && func_names[i * 32 + j] == name[j])
             j++;
         if (j == len)
             return i;
@@ -885,16 +894,16 @@ static int find_func(char *name, int len) {
  * 実行時の住所 (str_addr) は第2層が決める (コードの後ろに
  * このプールをそのまま置くので、住所 = 読み込み先頭 +
  * コードのバイト数 + str_off[i]) */
-static char str_pool[24576];
-static int str_off[768];
-static int str_len[768];
+static char *str_pool;
+static int *str_off;
+static int *str_len;
 static int nstr;       /* 文字列の数 */
 static int str_used;   /* str_pool の使用済みバイト数 */
-static unsigned int str_addr[768];  /* 第2層が確定させる住所 */
+static unsigned int *str_addr;  /* 第2層が確定させる住所 */
 
 /* ノードを1つ作って、その番号を返す。失敗したら -1 */
 static int new_node(int kind, int val, int lhs, int rhs) {
-    if (nnode >= 12288) {
+    if (nnode >= cap_nodes) {
         errmsg = "プログラムが大きすぎます (ノード数上限)";
         return -1;
     }
@@ -1092,14 +1101,127 @@ static int hex_value(char c) {
 /* リテラルのビットパターンの置き場 (v46): 浮動小数点
  * リテラルのノード (NODE_NUMFP) は node_val にここの
  * 番号を持ち、生成がここからビットを取り出す。
- * 1つの翻訳単位で 1024 個まで */
-static long fp_bits[1024];
+ * 1つの翻訳単位で cap_fpbits 個まで (v65) */
+static long *fp_bits;
 static int fp_nbits;
 
 /* 多倍長の作業場 (32ビットずつ 128 語、リトルエンディアン) */
 static long fp_bn_a[128];
 static long fp_bn_b[128];
 static long fp_bn_c[128];
+
+static int alloc_parse_tables2(void);
+
+
+/* 解析層の表の確保 (v65)。main の setup_tables から。
+ * どれか1つでも失敗したら 0。名前の表は行を平らに
+ * 確保し、[i * 行幅 + j] で引く (doc/malloc-caps.md) */
+static int alloc_parse_tables(void) {
+    msg_num(func_big_msg, "関数は", cap_funcs, "個までです");
+    msg_num(arr_big_msg, "配列は", cap_arrs, "個までです");
+    msg_num(sig_big_msg, "関数の署名が多すぎます (", cap_sigs,
+            "まで)");
+    node_kind = xalloc(cap_nodes);
+    node_val = (int *)xalloc((long)cap_nodes * 4);
+    node_lhs = (int *)xalloc((long)cap_nodes * 4);
+    node_rhs = (int *)xalloc((long)cap_nodes * 4);
+    node_next = (int *)xalloc((long)cap_nodes * 4);
+    node_etype = (int *)xalloc((long)cap_nodes * 4);
+    node_qual_bits = xalloc(cap_nodes / 8);
+    var_names = xalloc((long)cap_vars * 32);
+    var_name_len = (int *)xalloc((long)cap_vars * 4);
+    var_owner = (int *)xalloc((long)cap_vars * 4);
+    var_file = xalloc(cap_vars);
+    var_slot = (int *)xalloc((long)cap_vars * 4);
+    var_bsize = (int *)xalloc((long)cap_vars * 4);
+    var_etype = (int *)xalloc((long)cap_vars * 4);
+    var_struct = xalloc(cap_vars);
+    var_plevel = (int *)xalloc((long)cap_vars * 4);
+    var_fsig = xalloc(cap_vars);
+    var_qual = xalloc(cap_vars);
+    var_init_kind = (int *)xalloc((long)cap_vars * 4);
+    var_init_val = (long *)xalloc((long)cap_vars * 8);
+    func_nlocals = (int *)xalloc((long)cap_funcs * 4);
+    func_names = xalloc((long)cap_funcs * 32);
+    func_name_len = (int *)xalloc((long)cap_funcs * 4);
+    func_nparams = (int *)xalloc((long)cap_funcs * 4);
+    func_param_var = (int *)xalloc((long)cap_funcs * 8 * 4);
+    func_ret_etype = (int *)xalloc((long)cap_funcs * 4);
+    func_ret_struct = xalloc(cap_funcs);
+    func_body = (int *)xalloc((long)cap_funcs * 4);
+    func_entry = (int *)xalloc((long)cap_funcs * 4);
+    func_has_body = (int *)xalloc((long)cap_funcs * 4);
+    func_file = xalloc(cap_funcs);
+    func_static = xalloc(cap_funcs);
+    func_called = (int *)xalloc((long)cap_funcs * 4);
+    func_sig = (int *)xalloc((long)cap_funcs * 4);
+    func_arr_bytes = (int *)xalloc((long)cap_funcs * 4);
+    sig_ret_etype = (int *)xalloc((long)cap_sigs * 4);
+    sig_ret_plevel = xalloc(cap_sigs);
+    sig_ret_struct = xalloc(cap_sigs);
+    sig_ret_fsig = xalloc(cap_sigs);
+    sig_nparams = xalloc(cap_sigs);
+    sig_petype = (int *)xalloc((long)cap_sigs * 8 * 4);
+    sig_pplevel = xalloc((long)cap_sigs * 8);
+    sig_pstruct = xalloc((long)cap_sigs * 8);
+    sig_pfsig = xalloc((long)cap_sigs * 8);
+    if (!node_kind || !node_val || !node_lhs || !node_rhs ||
+        !node_next || !node_etype || !node_qual_bits ||
+        !var_names || !var_name_len || !var_owner || !var_file ||
+        !var_slot || !var_bsize || !var_etype || !var_struct ||
+        !var_plevel || !var_fsig || !var_qual || !var_init_kind ||
+        !var_init_val || !func_nlocals || !func_names ||
+        !func_name_len || !func_nparams || !func_param_var ||
+        !func_ret_etype || !func_ret_struct || !func_body ||
+        !func_entry || !func_has_body || !func_file ||
+        !func_static || !func_called || !func_sig ||
+        !func_arr_bytes || !sig_ret_etype || !sig_ret_plevel ||
+        !sig_ret_struct || !sig_ret_fsig || !sig_nparams ||
+        !sig_petype || !sig_pplevel || !sig_pstruct || !sig_pfsig)
+        return 0;
+    return alloc_parse_tables2();
+}
+
+/* alloc_parse_tables の続き (配列・文字列・浮動小数点・
+ * enum の表) */
+static int alloc_parse_tables2(void) {
+    arr_names = xalloc((long)cap_arrs * 32);
+    arr_name_len = (int *)xalloc((long)cap_arrs * 4);
+    arr_size = (int *)xalloc((long)cap_arrs * 4);
+    arr_cols = (int *)xalloc((long)cap_arrs * 4);
+    arr_esize = (int *)xalloc((long)cap_arrs * 4);
+    arr_etype = (int *)xalloc((long)cap_arrs * 4);
+    arr_struct = xalloc(cap_arrs);
+    arr_plevel = xalloc(cap_arrs);
+    arr_fsig = xalloc(cap_arrs);
+    arr_qual = xalloc(cap_arrs);
+    arr_owner = (int *)xalloc((long)cap_arrs * 4);
+    arr_off = (int *)xalloc((long)cap_arrs * 4);
+    arr_foff = (int *)xalloc((long)cap_arrs * 4);
+    arr_addr = (unsigned int *)xalloc((long)cap_arrs * 4);
+    arr_init_off = (int *)xalloc((long)cap_arrs * 4);
+    arr_init_cnt = (int *)xalloc((long)cap_arrs * 4);
+    arr_init_pool = (long *)xalloc((long)cap_arrpool * 8);
+    arr_fref_off = (int *)xalloc((long)cap_fref * 4);
+    arr_fref_func = (int *)xalloc((long)cap_fref * 4);
+    str_pool = xalloc(cap_strpool);
+    str_off = (int *)xalloc((long)cap_strs * 4);
+    str_len = (int *)xalloc((long)cap_strs * 4);
+    str_addr = (unsigned int *)xalloc((long)cap_strs * 4);
+    fp_bits = (long *)xalloc((long)cap_fpbits * 8);
+    econ_names = xalloc((long)cap_econ * 32);
+    econ_name_len = (int *)xalloc((long)cap_econ * 4);
+    econ_val = (int *)xalloc((long)cap_econ * 4);
+    if (!arr_names || !arr_name_len || !arr_size || !arr_cols ||
+        !arr_esize || !arr_etype || !arr_struct || !arr_plevel ||
+        !arr_fsig || !arr_qual || !arr_owner || !arr_off ||
+        !arr_foff || !arr_addr || !arr_init_off || !arr_init_cnt ||
+        !arr_init_pool || !arr_fref_off || !arr_fref_func ||
+        !str_pool || !str_off || !str_len || !str_addr ||
+        !fp_bits || !econ_names || !econ_name_len || !econ_val)
+        return 0;
+    return 1;
+}
 
 /* 浮動小数点リテラルの変換器 (v46) の本体は新断片
  * src/02c-fpconv.c へ分けた (v37 で宣言まわりを
@@ -1175,7 +1297,7 @@ static int parse_number_node(void) {
             while (*cur == 'f' || *cur == 'F' || *cur == 'l' ||
                    *cur == 'L')
                 cur++;
-            if (fp_nbits >= 1024) {
+            if (fp_nbits >= cap_fpbits) {
                 errmsg = "浮動小数点リテラルが多すぎます";
                 return -1;
             }
@@ -1228,7 +1350,7 @@ static int parse_number_node(void) {
  * 閉じの '"' が無い、知らないエスケープ、長すぎる文字列は
  * エラー。成功したらノード番号、失敗したら -1 を返す */
 static int parse_string_node(void) {
-    if (nstr >= 768) {
+    if (nstr >= cap_strs) {
         errmsg = "文字列が多すぎます";
         return -1;
     }
@@ -1263,7 +1385,7 @@ static int parse_string_node(void) {
                 return -1;
             }
         }
-        if (str_used >= 24575) {
+        if (str_used >= cap_strpool - 1) {
             errmsg = "文字列が長すぎます";
             return -1;
         }
@@ -2882,14 +3004,14 @@ static int parse_funcdef(void) {
     int f = find_func(name_buf, name_len);
     int is_new = 0;
     if (f < 0) {
-        if (nfunc >= 288) {
-            errmsg = "関数は288個までです";
+        if (nfunc >= cap_funcs) {
+            errmsg = func_big_msg;
             return 0;
         }
         f = nfunc++;
         is_new = 1;
         for (int i = 0; i < name_len; i++)
-            func_names[f][i] = name_buf[i];
+            func_names[f * 32 + i] = name_buf[i];
         func_name_len[f] = name_len;
         func_nparams[f] = 0;
         func_body[f] = -1;
@@ -3058,7 +3180,7 @@ static int parse_funcdef(void) {
             return 0;
         var_fsig[var] = (char)pfs[k];
         var_qual[var] = (char)pqu[k];
-        func_param_var[f][k] = var;
+        func_param_var[f * 8 + k] = var;
     }
     /* main という名前の関数は特別扱い (v12): プログラムの
      * 入口になる。入口そのものの生成は gen_all が行う
