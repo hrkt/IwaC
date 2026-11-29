@@ -4039,4 +4039,29 @@ check_error 'const int a[2] = {1, 2}; int main() { a[0] = 3; return 0; }' "v64: 
 check_tail "$TMP/v64t.bin" 'B' "v64: typedef の修飾子 (const) が引き継がれる"
 check_error 'typedef static int sint; sint x;' "v64: typedef への static"
 
+
+# --- 比較の和のチェーン (2026-11-30 の調査の守り) ---
+# 括弧つき比較を + でつないだ和が、項の数と一致すること。
+# かつて「4 項で 3 になる」と記録されたが、残っていた
+# 当時のスクラッチ (d1〜d5) と 19 通りの形の再試行では
+# 再現しなかった (当時のテスト側の条件違いの可能性が
+# 高い)。形を固定して守る
+cat > "$TMP/cmpsum.c" <<'EOF'
+int count;
+int next(void) { static int count = 10; count = count + 1; return count; }
+int next2(void) { static int count = 100; count = count + 1; return count; }
+int main(void) {
+    int a = 11;
+    int b = 12;
+    int c = 101;
+    int d = 7;
+    putc(48 + ((a == 11) + (b == 12) + (c == 101) + (d == 7)));
+    int e = (next() == 11) + (next() == 12) + (next2() == 101) + (count == 0);
+    putc(48 + e);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/cmpsum.c" > "$TMP/cmpsum.bin"
+check_tail "$TMP/cmpsum.bin" '44' "比較の和のチェーン (4項・呼び出し込み)"
+
 echo "PASS"
