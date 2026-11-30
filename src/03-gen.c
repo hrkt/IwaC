@@ -387,7 +387,8 @@ static void reg_walk(int node) {
         k == NODE_CONTINUE || k == NODE_DECL ||
         k == NODE_VDECL || k == NODE_PREINC ||
         k == NODE_POSTINC || k == NODE_PREDEC ||
-        k == NODE_POSTDEC) {
+        k == NODE_POSTDEC || k == NODE_VA_START ||
+        k == NODE_VA_ARG || k == NODE_VA_END) {
         /* 葉と宣言: 子の欄は使われていない */
     } else if (k == NODE_DEREF || k == NODE_ASSIGN ||
                k == NODE_PUTC || k == NODE_CALL ||
@@ -662,6 +663,7 @@ static void loop_scan(int node) {
         (k == NODE_VAR || k == NODE_ASSIGN ||
          k == NODE_PREINC || k == NODE_POSTINC ||
          k == NODE_PREDEC || k == NODE_POSTDEC ||
+         k == NODE_VA_START || k == NODE_VA_ARG ||
          (k == NODE_PINDEX && scan_mark_pindex))) {
         /* 見回り中: この部分木 (= ループの中) で
          * 参照・変更される変数に印を付ける */
@@ -687,6 +689,15 @@ static void loop_scan(int node) {
             else
                 scan_add_mod(node, -1);
         }
+    }
+    if (k == NODE_VA_START || k == NODE_VA_ARG) {
+        /* va_* (v66): ap の書き換えは変更として数える
+         * (候補集めに載せ、帰納変数そのものが書き換わる
+         * 形は変換を落とす) */
+        if (scan_var < 0)
+            scan_add_cand(node_val[node]);
+        else if (node_val[node] == scan_var)
+            scan_bad = 1;
     }
     if (scan_var >= 0 && k == NODE_INDEX) {
         int off = 0;
@@ -714,7 +725,8 @@ static void loop_scan(int node) {
         k == NODE_CONTINUE || k == NODE_DECL ||
         k == NODE_VDECL || k == NODE_PREINC ||
         k == NODE_POSTINC || k == NODE_PREDEC ||
-        k == NODE_POSTDEC) {
+        k == NODE_POSTDEC || k == NODE_VA_START ||
+        k == NODE_VA_ARG || k == NODE_VA_END) {
         /* 葉と宣言: 子の欄は使われていない */
     } else if (k == NODE_DEREF || k == NODE_ASSIGN ||
                k == NODE_PUTC || k == NODE_CALL ||
@@ -2043,8 +2055,10 @@ static void type_node(int node) {
                k == NODE_DECL || k == NODE_VDECL ||
                k == NODE_BREAK || k == NODE_CONTINUE ||
                k == NODE_PREINC || k == NODE_PREDEC ||
-               k == NODE_POSTINC || k == NODE_POSTDEC) {
-        /* 葉: 子はない */
+               k == NODE_POSTINC || k == NODE_POSTDEC ||
+               k == NODE_VA_START || k == NODE_VA_ARG ||
+               k == NODE_VA_END) {
+        /* 葉: 子はない (va_* は欄が値そのもの、v66) */
     } else {
         /* 残りの種類は lhs (と rhs) が式 */
         type_node(node_lhs[node]);
@@ -2082,6 +2096,10 @@ static void type_node(int node) {
         et = 8;  /* 住所は8バイト */
     else if (k == NODE_CAST)
         et = node_val[node];
+    else if (k == NODE_VA_ARG)
+        et = node_lhs[node];  /* 読む型そのもの (v66) */
+    else if (k == NODE_VA_START || k == NODE_VA_END)
+        et = 8;
     else if (k == NODE_ADD || k == NODE_SUB || k == NODE_MUL ||
              k == NODE_DIV || k == NODE_MOD || k == NODE_AND ||
              k == NODE_OR || k == NODE_XOR) {
@@ -2249,6 +2267,8 @@ static int struct_slots(int tag) {
  * 構造体の戻り値が1つでもあれば B 方式。署名だけから
  * 決まるので、定義側と呼び出し側で必ず一致する */
 static int call_b_mode(int sig) {
+    if (sig_variadic[sig])
+        return 1;  /* 可変長 (v66) も引数領域で呼ぶ */
     if (sig_ret_struct[sig] > 0)
         return 1;
     for (int i = 0; i < sig_nparams[sig]; i++)
@@ -2408,6 +2428,49 @@ static int gen_expr(int node) {
         asm_push(OP_ADDI, REG_SP, REG_SP, 0, 64);
         asm_push(OP_ECALL, 0, 0, 0, 0);
         asm_push(OP_ADDI, REG_T1, REG_A0, 0, 0);
+        return 1;
+    }
+    if (node_kind[node] == NODE_VA_START) {
+        /* va_start (v66): 名前なし引数の先頭は
+         * fp + (名前つきのスロット数 × 16)。可変長
+         * 関数は構造体の引数を持たないので、名前つき
+         * は1スロットずつで数がそのままずれになる */
+        if (!check_const_var(node_val[node]))
+            return 0;
+        int nn = node_rhs[node];  /* 名前つきの数
+                                   * (解析時に焼き込み) */
+        asm_push(OP_ADDI, REG_T1, REG_FP, 0, nn * 16);
+        gen_store_var(node_val[node], REG_T1, 8);
+        return 1;
+    }
+    if (node_kind[node] == NODE_VA_ARG) {
+        /* va_arg (v66): ap の指すスロットを読み、
+         * ap を1スロット (16バイト) 進める。読む型は
+         * node_lhs (型タグ、ポインタなら 8)、段数は
+         * node_rhs。値は t1 (double なら ft0) へ */
+        if (!check_const_var(node_val[node]))
+            return 0;
+        int var = node_val[node];
+        if (var_reg[var] != 0) {
+            asm_push(OP_ADDI, REG_T3, var_reg[var], 0, 0);
+        } else {
+            gen_var_addr(REG_T2, var);
+            asm_push(OP_LD, REG_T3, REG_T2, 0, 0);
+        }
+        asm_push(OP_LD, REG_T1, REG_T3, 0, 0);
+        asm_push(OP_ADDI, REG_T3, REG_T3, 0, 16);
+        gen_store_var(var, REG_T3, 8);
+        if (node_rhs[node] == 0) {
+            if (node_lhs[node] & 64)
+                asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);
+            else if ((node_lhs[node] & 15) == 4)
+                emit_canon(node_lhs[node]);
+        }
+        return 1;
+    }
+    if (node_kind[node] == NODE_VA_END) {
+        /* va_end (v66): 何もしない。値は 0 */
+        asm_push(OP_ADDI, REG_T1, REG_ZERO, 0, 0);
         return 1;
     }
     if (node_kind[node] == NODE_CALL) {
@@ -3030,6 +3093,10 @@ static int subtree_has_call(int node) {
     int k = node_kind[node];
     if (k == NODE_CALL || k == NODE_ICALL)
         return 1;
+    if (k == NODE_VA_START || k == NODE_VA_ARG)
+        return 1;  /* va_* (v66): ap を書き換えるので
+                    * 呼び出しと同じ慎重さで扱う。欄は
+                    * 子ノードではないので辿らない */
     if (subtree_has_call(node_lhs[node]))
         return 1;
     if (subtree_has_call(node_rhs[node]))
@@ -3587,6 +3654,28 @@ static int gen_push_args_b(int arg, int sig, int ai) {
         return 1;
     if (!gen_push_args_b(node_next[arg], sig, ai + 1))
         return 0;
+    if (ai >= sig_nparams[sig]) {
+        /* 名前なし引数 (v66、可変長の呼び出しだけが
+         * ここへ来る): 既定の格上げをして1スロット
+         * 積む。整数とポインタは8バイト幅に揃えて積み
+         * (読み側の va_arg が型に合わせて正規形へ
+         * 直す)、double はビットのまま積む */
+        if (value_struct(arg) > 0) {
+            errmsg = "構造体の値は可変長引数に渡せません";
+            return 0;
+        }
+        if (node_etype[arg] & 64) {
+            if (!gen_value_as(arg, 8 + 64))
+                return 0;
+            asm_push(OP_FMV_X_D, REG_T1, REG_FT0, 0, 0);
+        } else {
+            if (!gen_value_as(arg, 8))
+                return 0;
+        }
+        asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
+        asm_push(OP_SD, 0, REG_SP, REG_T1, 0);
+        return 1;
+    }
     if (sig_pstruct[sig * 8 + ai] > 0 && sig_pplevel[sig * 8 + ai] == 0) {
         /* 構造体の値渡し */
         if (!check_struct(sig_pstruct[sig * 8 + ai], arg))
@@ -3651,6 +3740,14 @@ static int gen_b_call(int node, int mode) {
     int sig = is_call ? func_sig[node_val[node]] : node_val[node];
     int args = is_call ? node_lhs[node] : node_rhs[node];
     int has_sret = sig_ret_struct[sig] > 0;
+    int total = call_total_slots(sig);
+    if (sig_variadic[sig]) {
+        /* 可変長 (v66): スロット数は実際の引数の数
+         * (名前つき・名前なしとも1スロットずつ) */
+        total = 0;
+        for (int a = args; a != -1; a = node_next[a])
+            total++;
+    }
     if (has_sret && mode == 2) {
         errmsg = "内部エラー: 構造体の戻り値に置き場がありません";
         return 0;
@@ -3673,7 +3770,7 @@ static int gen_b_call(int node, int mode) {
          * 控えは引数の並びの上にある。間接呼び出しの
          * 呼び先の評価より先に積む (評価は引数領域の
          * 下でだけスタックを使うので、領域は壊れない) */
-        int abytes = (call_total_slots(sig) - 1) * 16;
+        int abytes = (total - 1) * 16;
         asm_push(OP_LD, REG_T1, REG_SP, 0, abytes);
         asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
         asm_push(OP_SD, 0, REG_SP, REG_T1, 0);
@@ -3688,7 +3785,7 @@ static int gen_b_call(int node, int mode) {
         asm_push(OP_JALR, REG_RA, REG_T1, 0, 0);
     }
     /* 引数領域と控えを戻す (sp は入口と同じになる) */
-    int rel = call_total_slots(sig) * 16;
+    int rel = total * 16;
     if (mode == 0)
         rel += 16;
     asm_push(OP_ADDI, REG_SP, REG_SP, 0, rel);

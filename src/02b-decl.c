@@ -1797,6 +1797,7 @@ static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
     int pst[8];
     int pfs[8];
     int np = 0;
+    int variadic = 0;  /* 可変長 (v66) */
     if (!expect_char('(', "関数ポインタの引数は ( で始めます"))
         return 0;
     skip_spaces();
@@ -1812,7 +1813,7 @@ static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
             if (*cur == ')') {
                 cur++;
                 int s = sig_intern(ret_et, ret_pl, ret_st,
-                                   ret_fs, 0);
+                                   ret_fs, 0, 0);
                 if (s < 0)
                     return 0;
                 *sig_out = s;
@@ -1827,6 +1828,17 @@ static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
             return 0;
         }
         skip_spaces();
+        if (cur[0] == '.' && cur[1] == '.' && cur[2] == '.') {
+            /* 可変長 (v66): ... は最後に1つだけ */
+            if (np == 0) {
+                errmsg = "... の前に名前つき引数が1つ以上必要です";
+                return 0;
+            }
+            cur += 3;
+            variadic = 1;
+            skip_spaces();
+            break;
+        }
         if (!parse_type()) {
             errmsg = "引数は 型 の形で書きます";
             return 0;
@@ -1869,6 +1881,18 @@ static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
     }
     if (!expect_char(')', "引数の後には ) が必要です"))
         return 0;
+    if (variadic && ((ret_st >= 0 && ret_pl == 0))) {
+        errmsg = "可変長関数は構造体を返せません";
+        return 0;
+    }
+    if (variadic) {
+        for (int i = 0; i < np; i++) {
+            if (pst[i] >= 0 && ppl[i] == 0) {
+                errmsg = "可変長関数に構造体の引数は使えません";
+                return 0;
+            }
+        }
+    }
     {
         for (int i = 0; i < np; i++) {
             sig_scr_pet[i] = pet[i];
@@ -1876,7 +1900,8 @@ static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
             sig_scr_pst[i] = pst[i];
             sig_scr_pfs[i] = pfs[i];
         }
-        int s = sig_intern(ret_et, ret_pl, ret_st, ret_fs, np);
+        int s = sig_intern(ret_et, ret_pl, ret_st, ret_fs, np,
+                           variadic);
         if (s < 0)
             return 0;
         *sig_out = s;
@@ -2412,4 +2437,268 @@ static int parse_decl_stmt(void) {
     }
     errmsg = "宣言は 型 名前 ; か 型 名前 = 式 ; の形です";
     return -1;
+}
+
+/* sizeof(式) のための型の見積もり (v48、設計は
+ * doc/dowhile-sizeof.md)。式の木を歩いて、型を
+ * (型タグ, ポインタ段数, 構造体番号) の3つ組で
+ * sot_* に返す。規則は生成の type_node に合わせる
+ * (二項演算: double があれば double、幅つきが
+ * あればその型 (両方なら左)、それ以外は 8)。
+ * 分からない形は 0 を返す */
+/* sot_* と size_type_of は v49 から生成 (03-gen.c) と
+ * 共有する (ポインタ演算のスケールが同じ型の規則を
+ * 使うため)。decls.c に宣言がある。
+ * v66: 02-parse.c の TU が断片プロファイルのソース
+ * 上限 (cap_src) を超えたため、size_type_of と
+ * expr_size は 02b-decl.c へ引っ越した (v64 で
+ * 修飾子ヘルパを移したのと同じ手当て) */
+int sot_etype;
+int sot_plevel;
+int sot_struct;
+
+int size_type_of(int node) {
+    int k = node_kind[node];
+    if (k == NODE_NUM || k == NODE_SYSCALL3) {
+        sot_etype = 8; sot_plevel = 0; sot_struct = -1;
+        return 1;
+    }
+    if (k == NODE_NUMFP) {
+        sot_etype = 8 + 64; sot_plevel = 0; sot_struct = -1;
+        return 1;
+    }
+    if (k == NODE_STR) {
+        /* 文字列は char へのポインタとして扱う
+         * (大きさそのものは expr_size の特別扱い) */
+        sot_etype = 1; sot_plevel = 1; sot_struct = -1;
+        return 1;
+    }
+    if (k == NODE_VAR) {
+        int v = node_val[node];
+        sot_etype = var_etype[v];
+        sot_plevel = var_plevel[v];
+        sot_struct = var_struct[v] - 1;
+        return 1;
+    }
+    if (k == NODE_ARRAY || k == NODE_ROWADDR) {
+        /* 配列名 (と2次元の行) は先頭要素への
+         * ポインタ (parse_postfix_expr と同じ) */
+        int a = node_val[node];
+        sot_etype = arr_etype[a];
+        sot_plevel = arr_plevel[a] + 1;
+        sot_struct = arr_struct[a] - 1;
+        return 1;
+    }
+    if (k == NODE_INDEX || k == NODE_INDEX2) {
+        int a = node_val[node];
+        sot_etype = arr_etype[a];
+        sot_plevel = arr_plevel[a];
+        sot_struct = arr_struct[a] - 1;
+        return 1;
+    }
+    if (k == NODE_PINDEX) {
+        int v = node_val[node];
+        sot_etype = var_etype[v];
+        sot_plevel = var_plevel[v] - 1;
+        sot_struct = var_struct[v] - 1;
+        return 1;
+    }
+    if (k == NODE_MEMBER || k == NODE_MELEM) {
+        int mi = node_val[node];
+        sot_etype = smem_etype[mi];
+        sot_plevel = smem_plevel[mi];
+        sot_struct = smem_struct[mi] - 1;
+        return 1;
+    }
+    if (k == NODE_CALL) {
+        int s = func_sig[node_val[node]];
+        sot_etype = sig_ret_etype[s];
+        sot_plevel = sig_ret_plevel[s];
+        sot_struct = sig_ret_struct[s] - 1;
+        return 1;
+    }
+    if (k == NODE_ICALL) {
+        int s = node_val[node];
+        sot_etype = sig_ret_etype[s];
+        sot_plevel = sig_ret_plevel[s];
+        sot_struct = sig_ret_struct[s] - 1;
+        return 1;
+    }
+    if (k == NODE_FADDR) {
+        sot_etype = 8; sot_plevel = 1; sot_struct = -1;
+        return 1;
+    }
+    if (k == NODE_VA_ARG) {
+        /* va_arg (v66): 読む型そのもの (node_lhs に
+         * 型タグ、node_rhs に段数が入っている) */
+        sot_etype = node_lhs[node];
+        sot_plevel = node_rhs[node];
+        sot_struct = -1;
+        return 1;
+    }
+    if (k == NODE_VA_START || k == NODE_VA_END) {
+        sot_etype = 8; sot_plevel = 0; sot_struct = -1;
+        return 1;
+    }
+    if (k == NODE_DEREF) {
+        int o = node_lhs[node];
+        if (node_kind[o] == NODE_NUM) {
+            /* 絶対アドレス読みは1バイト
+             * (生成の deref_etype の約束) */
+            sot_etype = 1; sot_plevel = 0; sot_struct = -1;
+            return 1;
+        }
+        if (!size_type_of(o))
+            return 0;
+        if (sot_plevel < 1)
+            return 0;
+        sot_plevel--;
+        return 1;
+    }
+    if (k == NODE_ADDR) {
+        if (!size_type_of(node_lhs[node]))
+            return 0;
+        sot_plevel++;
+        return 1;
+    }
+    if (k == NODE_ADD || k == NODE_SUB) {
+        int let; int lpl; int lst;
+        int ret; int rpl; int rst;
+        if (!size_type_of(node_lhs[node]))
+            return 0;
+        let = sot_etype; lpl = sot_plevel; lst = sot_struct;
+        if (!size_type_of(node_rhs[node]))
+            return 0;
+        ret = sot_etype; rpl = sot_plevel; rst = sot_struct;
+        if (lpl > 0 && rpl > 0) {
+            /* ポインタ同士の差は整数 */
+            sot_etype = 8; sot_plevel = 0; sot_struct = -1;
+        } else if (lpl > 0) {
+            sot_etype = let; sot_plevel = lpl; sot_struct = lst;
+        } else if (rpl > 0) {
+            sot_etype = ret; sot_plevel = rpl; sot_struct = rst;
+        } else if ((let & 64) || (ret & 64)) {
+            sot_etype = 8 + 64; sot_plevel = 0; sot_struct = -1;
+        } else {
+            sot_etype = (let & 32) ? let : (ret & 32) ? ret : 8;
+            sot_plevel = 0; sot_struct = -1;
+        }
+        return 1;
+    }
+    if (k == NODE_MUL || k == NODE_DIV || k == NODE_MOD ||
+        k == NODE_AND || k == NODE_OR || k == NODE_XOR) {
+        int let; int ret;
+        if (!size_type_of(node_lhs[node]))
+            return 0;
+        let = sot_etype;
+        if (!size_type_of(node_rhs[node]))
+            return 0;
+        ret = sot_etype;
+        if ((let & 64) || (ret & 64))
+            sot_etype = 8 + 64;
+        else
+            sot_etype = (let & 32) ? let : (ret & 32) ? ret : 8;
+        sot_plevel = 0; sot_struct = -1;
+        return 1;
+    }
+    if (k == NODE_SHL || k == NODE_SHR) {
+        if (!size_type_of(node_lhs[node]))
+            return 0;
+        if (sot_etype & 64)
+            sot_etype = 8 + 64;
+        else if (!(sot_etype & 32))
+            sot_etype = 8;
+        sot_plevel = 0; sot_struct = -1;
+        return 1;
+    }
+    if (k == NODE_EQ || k == NODE_NE || k == NODE_LT ||
+        k == NODE_GT || k == NODE_LE || k == NODE_GE ||
+        k == NODE_LAND || k == NODE_LOR || k == NODE_NOT) {
+        sot_etype = 8; sot_plevel = 0; sot_struct = -1;
+        return 1;
+    }
+    if (k == NODE_NEG || k == NODE_BITNOT) {
+        if (!size_type_of(node_lhs[node]))
+            return 0;
+        sot_plevel = 0; sot_struct = -1;
+        return 1;
+    }
+    if (k == NODE_CAST) {
+        sot_etype = node_val[node];
+        sot_plevel = 0; sot_struct = -1;
+        return 1;
+    }
+    if (k == NODE_ASSIGN || k == NODE_PREINC ||
+        k == NODE_PREDEC || k == NODE_POSTINC ||
+        k == NODE_POSTDEC) {
+        int v = node_val[node];
+        sot_etype = var_etype[v];
+        sot_plevel = var_plevel[v];
+        sot_struct = var_struct[v] - 1;
+        return 1;
+    }
+    if (k == NODE_EPRE || k == NODE_EPOST)
+        return size_type_of(node_lhs[node]);
+    if (k == NODE_COND) {
+        int tet; int tpl; int tst;
+        int eet; int epl; int est;
+        if (!size_type_of(node_val[node]))
+            return 0;
+        tet = sot_etype; tpl = sot_plevel; tst = sot_struct;
+        if (!size_type_of(node_rhs[node]))
+            return 0;
+        eet = sot_etype; epl = sot_plevel; est = sot_struct;
+        if ((tet & 64) || (eet & 64))
+            sot_etype = 8 + 64;
+        else
+            sot_etype = (tet & 32) ? tet : (eet & 32) ? eet : 8;
+        if (tpl == epl) {
+            sot_plevel = tpl;
+            sot_struct = (tst == est) ? tst : -1;
+        } else {
+            sot_plevel = 0; sot_struct = -1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* 式の値の大きさ (バイト数)。分からなければ -1。
+ * 配列名・2次元の行・文字列・配列メンバは「値の
+ * 型」ではなく対象そのものの大きさが要るので、
+ * ここで特別扱いする (C の sizeof と同じ) */
+int expr_size(int node) {
+    int k = node_kind[node];
+    if (k == NODE_ARRAY) {
+        int a = node_val[node];
+        int n = arr_size[a];
+        if (arr_cols[a] > 0)
+            n = n * arr_cols[a];
+        return arr_esize[a] * n;
+    }
+    if (k == NODE_ROWADDR) {
+        int a = node_val[node];
+        return arr_esize[a] * arr_cols[a];
+    }
+    if (k == NODE_STR)
+        return str_len[node_val[node]] + 1;
+    if (k == NODE_MEMBER && smem_count[node_val[node]] > 0) {
+        /* 配列メンバそのもの: 要素の大きさ × 個数 */
+        int mi = node_val[node];
+        int es;
+        if (smem_plevel[mi] > 0)
+            es = 8;
+        else if (smem_struct[mi] > 0)
+            es = stag_size[smem_struct[mi] - 1];
+        else
+            es = smem_etype[mi] & 15;
+        return es * smem_count[mi];
+    }
+    if (!size_type_of(node))
+        return -1;
+    if (sot_plevel > 0)
+        return 8;
+    if (sot_struct >= 0)
+        return stag_size[sot_struct];
+    return sot_etype & 15;
 }

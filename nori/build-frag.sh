@@ -27,9 +27,11 @@
 #   シンボル表の鏡 8192 → 3072 (esym。実測 2,853
 #     は 03-gen で、v58 でインライン化の名前と
 #     関数が増えた)
-#   共有バッファ   384KB → 288KB (最大の入力
+#   共有バッファ   384KB → 304KB (最大の入力
 #     オブジェクト1つの全文が入れば足りる。
-#     v57 で 224KB から引き上げ)
+#     v57 で 224KB から 288KB へ引き上げ、
+#     v66 で 304KB へ: 03-gen.eo が可変長
+#     引数の生成で 298,064 バイトに育った)
 #   名前プール     64KB → 10KB (実測 8,874、
 #     v58 で測定。以下は v55 時点の記録:
 #     実測 7,236、
@@ -89,9 +91,9 @@ apply nori.c 'esym_tag[8192]' 'esym_tag[3072]' 1
 apply nori.c 'esym_sym[8192]' 'esym_sym[3072]' 1
 apply nori.c 'nsym_e > 8192' 'nsym_e > 3072' 2
 # 共有バッファ (オブジェクト1つの全文) と読みのガード
-apply nori.c 'share_buf[393216]' 'share_buf[294912]' 1
-apply nori.c '393216 - in_len' '294912 - in_len' 1
-apply nori.c 'in_len >= 393216' 'in_len >= 294912' 1
+apply nori.c 'share_buf[393216]' 'share_buf[311296]' 1
+apply nori.c '393216 - in_len' '311296 - in_len' 1
+apply nori.c 'in_len >= 393216' 'in_len >= 311296' 1
 # 配列の初期値の置き場 (v40) と、その穴埋めの控え (afix)
 apply nori.c 'ainit_buf[262144]' 'ainit_buf[128]' 1
 apply nori.c 'MAX_AINIT = 262144' 'MAX_AINIT = 128' 1

@@ -2350,6 +2350,34 @@ iwac2.elf と iwac3.elf がバイト単位で一致 ＝ 固定点！</pre>
   消せます。</p></div>
 </section>
 
+<!-- ================= v66 ================= -->
+<section class="phase" id="v66">
+  <div class="head"><span class="badge b-v4">v66</span><h2>可変長引数 — printf 形式の関数を書く</h2></div>
+  <p class="goal-line">目標：<b><code>...</code> で終わる関数を書けるようにし、デバッグ印字と SQLite の印字系への道を開く。</b></p>
+  <p>可変長が本物の C で面倒なのは、名前なし引数が
+  レジスタとスタックに散る規約のせいです。iwac には
+  v45 の構造体呼び出し (B 方式) で「引数領域」の
+  前例があったので、そこへ寄せました。可変長関数の
+  呼び出しは全引数を 16 バイト間隔でスタックに積み、
+  <code>va_start</code> は名前なし引数の先頭の住所を、
+  <code>va_arg</code> はスロット読みと前進を、
+  組み込みとして出します。<code>va_list</code> は
+  ただのポインタです。名前なし引数には既定の
+  格上げがかかり、読めるのは int32 / int64 /
+  double / ポインタだけです。</p>
+  <div>
+    <span class="chip">呼び出しは B 方式の引数領域</span><span class="chip">va_* は組み込み</span><span class="chip">格上げは幅を揃えて積む</span><span class="chip">va_* を含む関数は展開しない</span>
+  </div>
+  <div class="learn"><p><b class="title">ここでの学び：</b>
+  va_list を受け取るだけのヘルパ関数をインライン
+  展開すると、複製された va_arg が元の関数の
+  ap の変数番号を持ったままになり、呼び出し側の
+  枠を読み書きして壊れました。ノードの欄に
+  「変数番号」のような文脈依存の値を持つ種類は、
+  複製のときに付け替えか、展開の対象外かの
+  どちらかが要ります。今回は対象外を選びました。</p></div>
+</section>
+
 <!-- ================= v65 ================= -->
 <section class="phase" id="v65">
   <div class="head"><span class="badge b-v4">v65</span><h2>上限の malloc 化 — プリセットで大きさを選ぶ</h2></div>

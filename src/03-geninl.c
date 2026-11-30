@@ -124,6 +124,7 @@ static int inl_mode;        /* 歩行の用途: 1 計測、2 呼び出し
 static int inl_m_nodes;     /* 計測: ノード数 */
 static int inl_m_stmts;     /* 計測: 文の数 */
 static int inl_m_icall;     /* 計測: ICALL を含むか */
+static int inl_m_va;        /* 計測: va_* を含むか (v66) */
 static int inl_target;      /* 再帰判定: 探す関数 */
 static int inl_found;       /* 再帰判定: 届いたか */
 static int clone_fail;      /* 複製が上限で止まった */
@@ -187,6 +188,11 @@ static void inl_walk(int n) {
             inl_m_stmts++;
         if (k == NODE_ICALL)
             inl_m_icall = 1;
+        if (k == NODE_VA_START || k == NODE_VA_ARG ||
+            k == NODE_VA_END)
+            inl_m_va = 1;  /* va_* を含む関数は展開しない
+                            * (v66: ap の変数番号と引数領域の
+                            * 前提が複製に付いて行かないため) */
         /* 書き換えられる引数の印 (引数の直結の
          * 可否に使う。住所を取られる場合も含む) */
         if ((k == NODE_ASSIGN || k == NODE_PREINC ||
@@ -376,6 +382,7 @@ static int inl_eligible(int g) {
         inl_m_nodes = 0;
         inl_m_stmts = 0;
         inl_m_icall = 0;
+        inl_m_va = 0;
         inl_pwrite[g] = 0;
         inl_walk_chain(func_body[g]);
         if (inl_m_nodes > 255)
@@ -383,7 +390,7 @@ static int inl_eligible(int g) {
         else
             inl_bnodes[g] = inl_m_nodes;
         if (inl_m_nodes > 64 || inl_m_stmts > 12 ||
-            inl_m_icall)
+            inl_m_icall || inl_m_va)
             ok = 0;
     }
     if (ok && inl_is_cyclic(g))

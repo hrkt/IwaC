@@ -191,7 +191,8 @@ static int subtree_has_sidefx(int node) {
         k == NODE_PREINC || k == NODE_POSTINC ||
         k == NODE_PREDEC || k == NODE_POSTDEC ||
         k == NODE_EPRE || k == NODE_EPOST ||
-        k == NODE_INDEX_STORE || k == NODE_STORE)
+        k == NODE_INDEX_STORE || k == NODE_STORE ||
+        k == NODE_VA_START || k == NODE_VA_ARG)
         return 1;
     if (subtree_has_sidefx(node_lhs[node]))
         return 1;
@@ -676,11 +677,12 @@ static int gen_stmt(int node) {
         }
     }
     if (kind == NODE_CALL || kind == NODE_SYSCALL3 ||
-        kind == NODE_ICALL) {
+        kind == NODE_ICALL || kind == NODE_VA_START ||
+        kind == NODE_VA_ARG || kind == NODE_VA_END) {
         /* 呼び出し文: 式として生成し、戻り値 (t1) は
          * 捨てる (v22 で呼び出しが式になったための形。
          * syscall3 の文も同じ、v27。間接呼び出しも
-         * 同じ、v44) */
+         * 同じ、v44。va_start / va_arg の文も同じ、v66) */
         return gen_expr(node);
     }
     if (kind == NODE_IF) {

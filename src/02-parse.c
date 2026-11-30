@@ -151,6 +151,21 @@ static int NODE_DOWHILE = 62; /* do-while 文 (v48)。
                              * node_lhs = 条件の式、
                              * node_rhs = 本体の文の並び
                              * (NODE_WHILE と同じ欄) */
+static int NODE_VA_START = 63; /* 組み込み va_start (v66)。
+                             * node_val = ap の変数番号、
+                             * node_rhs = 名前つき引数の数
+                             * (解析時に焼き込む)。子の式は
+                             * ない (名前なし引数の先頭の
+                             * 住所を ap に入れる) */
+static int NODE_VA_ARG = 64;  /* 組み込み va_arg (v66)。
+                             * node_val = ap の変数番号、
+                             * node_lhs = 読む型タグ (ポインタ
+                             * なら 8)、node_rhs = 読む型の
+                             * ポインタ段数。ap の指すスロット
+                             * を読み、ap を1スロット進める */
+static int NODE_VA_END = 65;  /* 組み込み va_end (v66)。
+                             * node_val = ap の変数番号。
+                             * 実行時は何もしない (値は 0) */
 static int NODE_ADDR = 44;    /* 単項 & (住所、v21)。
                              * node_lhs = 変数か配列のノード */
 static int NODE_INDEX_STORE = 20; /* 配列の要素への書き込み文。
@@ -521,6 +536,7 @@ static char *sig_ret_plevel;
 static char *sig_ret_struct;
 static char *sig_ret_fsig;
 static char *sig_nparams;
+static char *sig_variadic;  /* 可変長の印 (v66) */
 static int *sig_petype;
 static char *sig_pplevel;
 static char *sig_pstruct;
@@ -541,13 +557,14 @@ static int sig_scr_pfs[8];
  * (0 = なし)」の符号化で受ける。引数の型は作業場
  * sig_scr_* に置いてあること */
 static int sig_intern(int ret_et, int ret_pl, int ret_st,
-                      int ret_fs, int np) {
+                      int ret_fs, int np, int variadic) {
     for (int s = 0; s < nsig; s++) {
         if (sig_ret_etype[s] != ret_et ||
             sig_ret_plevel[s] != ret_pl ||
             sig_ret_struct[s] != ret_st + 1 ||
             sig_ret_fsig[s] != ret_fs ||
-            sig_nparams[s] != np)
+            sig_nparams[s] != np ||
+            sig_variadic[s] != variadic)
             continue;
         int same = 1;
         for (int i = 0; i < np; i++) {
@@ -570,6 +587,7 @@ static int sig_intern(int ret_et, int ret_pl, int ret_st,
     sig_ret_struct[s] = (char)(ret_st + 1);
     sig_ret_fsig[s] = (char)ret_fs;
     sig_nparams[s] = (char)np;
+    sig_variadic[s] = (char)variadic;
     for (int i = 0; i < np; i++) {
         sig_petype[s * 8 + i] = sig_scr_pet[i];
         sig_pplevel[s * 8 + i] = (char)sig_scr_ppl[i];
@@ -1037,6 +1055,9 @@ static int parse_number_value(void) {
 
 static int parse_sizeof_value(void);  /* sizeof の本体 (v48、
                                        * 定義は式の節) */
+int size_type_of(int node);  /* sizeof の型の見積もり
+                              * (02b-decl.c、v66 で移動) */
+int expr_size(int node);     /* sizeof の大きさ (同上) */
 
 /* 配列の大きさを読む (v47): 数字か、列挙子の名前か、
  * sizeof (v48)。どれでもなければカーソルを戻して
@@ -1161,6 +1182,7 @@ static int alloc_parse_tables(void) {
     sig_ret_struct = xalloc(cap_sigs);
     sig_ret_fsig = xalloc(cap_sigs);
     sig_nparams = xalloc(cap_sigs);
+    sig_variadic = xalloc(cap_sigs);
     sig_petype = (int *)xalloc((long)cap_sigs * 8 * 4);
     sig_pplevel = xalloc((long)cap_sigs * 8);
     sig_pstruct = xalloc((long)cap_sigs * 8);
@@ -1177,6 +1199,7 @@ static int alloc_parse_tables(void) {
         !func_static || !func_called || !func_sig ||
         !func_arr_bytes || !sig_ret_etype || !sig_ret_plevel ||
         !sig_ret_struct || !sig_ret_fsig || !sig_nparams ||
+        !sig_variadic ||
         !sig_petype || !sig_pplevel || !sig_pstruct || !sig_pfsig)
         return 0;
     return alloc_parse_tables2();
@@ -1430,7 +1453,8 @@ static int ident_is(char *word);  /* syscall3 の判定で先に使う (v27) */
  * 一般化): '(' は消費済み、')' までを読む。引数の数が
  * nparams と合わなければエラー。引数の並びの先頭を
  * *head_out に入れる (引数なしなら -1) */
-static int parse_call_list_n(int nparams, int *head_out) {
+static int parse_call_list_n(int nparams, int variadic,
+                             int *head_out) {
     int head = -1;
     int tail = -1;
     int n = 0;
@@ -1467,7 +1491,8 @@ static int parse_call_list_n(int nparams, int *head_out) {
     }
     if (!expect_char(')', "呼び出しの後には ) が必要です"))
         return 0;
-    if (n != nparams) {
+    if (variadic ? n < nparams : n != nparams) {
+        /* 可変長 (v66) では名前つきの数以上ならよい */
         errmsg = "引数の数が関数の定義と合いません";
         return 0;
     }
@@ -1478,7 +1503,8 @@ static int parse_call_list_n(int nparams, int *head_out) {
 /* 直接呼び出しの引数 (v22〜): 相手の関数の名簿で
  * 数の検査をして、呼ばれた印を付ける */
 static int parse_call_list(int f, int *head_out) {
-    if (!parse_call_list_n(func_nparams[f], head_out))
+    if (!parse_call_list_n(func_nparams[f],
+                           sig_variadic[func_sig[f]], head_out))
         return 0;
     func_called[f] = 1;  /* 呼ばれた印 (未定義検査用、v24) */
     return 1;
@@ -1532,254 +1558,6 @@ static int parse_char_node(void) {
     }
     cur++;
     return new_node(NODE_NUM, value, 0, 0);
-}
-
-/* sizeof(式) のための型の見積もり (v48、設計は
- * doc/dowhile-sizeof.md)。式の木を歩いて、型を
- * (型タグ, ポインタ段数, 構造体番号) の3つ組で
- * sot_* に返す。規則は生成の type_node に合わせる
- * (二項演算: double があれば double、幅つきが
- * あればその型 (両方なら左)、それ以外は 8)。
- * 分からない形は 0 を返す */
-/* sot_* と size_type_of は v49 から生成 (03-gen.c) と
- * 共有する (ポインタ演算のスケールが同じ型の規則を
- * 使うため)。decls.c に宣言がある */
-int sot_etype;
-int sot_plevel;
-int sot_struct;
-
-int size_type_of(int node) {
-    int k = node_kind[node];
-    if (k == NODE_NUM || k == NODE_SYSCALL3) {
-        sot_etype = 8; sot_plevel = 0; sot_struct = -1;
-        return 1;
-    }
-    if (k == NODE_NUMFP) {
-        sot_etype = 8 + 64; sot_plevel = 0; sot_struct = -1;
-        return 1;
-    }
-    if (k == NODE_STR) {
-        /* 文字列は char へのポインタとして扱う
-         * (大きさそのものは expr_size の特別扱い) */
-        sot_etype = 1; sot_plevel = 1; sot_struct = -1;
-        return 1;
-    }
-    if (k == NODE_VAR) {
-        int v = node_val[node];
-        sot_etype = var_etype[v];
-        sot_plevel = var_plevel[v];
-        sot_struct = var_struct[v] - 1;
-        return 1;
-    }
-    if (k == NODE_ARRAY || k == NODE_ROWADDR) {
-        /* 配列名 (と2次元の行) は先頭要素への
-         * ポインタ (parse_postfix_expr と同じ) */
-        int a = node_val[node];
-        sot_etype = arr_etype[a];
-        sot_plevel = arr_plevel[a] + 1;
-        sot_struct = arr_struct[a] - 1;
-        return 1;
-    }
-    if (k == NODE_INDEX || k == NODE_INDEX2) {
-        int a = node_val[node];
-        sot_etype = arr_etype[a];
-        sot_plevel = arr_plevel[a];
-        sot_struct = arr_struct[a] - 1;
-        return 1;
-    }
-    if (k == NODE_PINDEX) {
-        int v = node_val[node];
-        sot_etype = var_etype[v];
-        sot_plevel = var_plevel[v] - 1;
-        sot_struct = var_struct[v] - 1;
-        return 1;
-    }
-    if (k == NODE_MEMBER || k == NODE_MELEM) {
-        int mi = node_val[node];
-        sot_etype = smem_etype[mi];
-        sot_plevel = smem_plevel[mi];
-        sot_struct = smem_struct[mi] - 1;
-        return 1;
-    }
-    if (k == NODE_CALL) {
-        int s = func_sig[node_val[node]];
-        sot_etype = sig_ret_etype[s];
-        sot_plevel = sig_ret_plevel[s];
-        sot_struct = sig_ret_struct[s] - 1;
-        return 1;
-    }
-    if (k == NODE_ICALL) {
-        int s = node_val[node];
-        sot_etype = sig_ret_etype[s];
-        sot_plevel = sig_ret_plevel[s];
-        sot_struct = sig_ret_struct[s] - 1;
-        return 1;
-    }
-    if (k == NODE_FADDR) {
-        sot_etype = 8; sot_plevel = 1; sot_struct = -1;
-        return 1;
-    }
-    if (k == NODE_DEREF) {
-        int o = node_lhs[node];
-        if (node_kind[o] == NODE_NUM) {
-            /* 絶対アドレス読みは1バイト
-             * (生成の deref_etype の約束) */
-            sot_etype = 1; sot_plevel = 0; sot_struct = -1;
-            return 1;
-        }
-        if (!size_type_of(o))
-            return 0;
-        if (sot_plevel < 1)
-            return 0;
-        sot_plevel--;
-        return 1;
-    }
-    if (k == NODE_ADDR) {
-        if (!size_type_of(node_lhs[node]))
-            return 0;
-        sot_plevel++;
-        return 1;
-    }
-    if (k == NODE_ADD || k == NODE_SUB) {
-        int let; int lpl; int lst;
-        int ret; int rpl; int rst;
-        if (!size_type_of(node_lhs[node]))
-            return 0;
-        let = sot_etype; lpl = sot_plevel; lst = sot_struct;
-        if (!size_type_of(node_rhs[node]))
-            return 0;
-        ret = sot_etype; rpl = sot_plevel; rst = sot_struct;
-        if (lpl > 0 && rpl > 0) {
-            /* ポインタ同士の差は整数 */
-            sot_etype = 8; sot_plevel = 0; sot_struct = -1;
-        } else if (lpl > 0) {
-            sot_etype = let; sot_plevel = lpl; sot_struct = lst;
-        } else if (rpl > 0) {
-            sot_etype = ret; sot_plevel = rpl; sot_struct = rst;
-        } else if ((let & 64) || (ret & 64)) {
-            sot_etype = 8 + 64; sot_plevel = 0; sot_struct = -1;
-        } else {
-            sot_etype = (let & 32) ? let : (ret & 32) ? ret : 8;
-            sot_plevel = 0; sot_struct = -1;
-        }
-        return 1;
-    }
-    if (k == NODE_MUL || k == NODE_DIV || k == NODE_MOD ||
-        k == NODE_AND || k == NODE_OR || k == NODE_XOR) {
-        int let; int ret;
-        if (!size_type_of(node_lhs[node]))
-            return 0;
-        let = sot_etype;
-        if (!size_type_of(node_rhs[node]))
-            return 0;
-        ret = sot_etype;
-        if ((let & 64) || (ret & 64))
-            sot_etype = 8 + 64;
-        else
-            sot_etype = (let & 32) ? let : (ret & 32) ? ret : 8;
-        sot_plevel = 0; sot_struct = -1;
-        return 1;
-    }
-    if (k == NODE_SHL || k == NODE_SHR) {
-        if (!size_type_of(node_lhs[node]))
-            return 0;
-        if (sot_etype & 64)
-            sot_etype = 8 + 64;
-        else if (!(sot_etype & 32))
-            sot_etype = 8;
-        sot_plevel = 0; sot_struct = -1;
-        return 1;
-    }
-    if (k == NODE_EQ || k == NODE_NE || k == NODE_LT ||
-        k == NODE_GT || k == NODE_LE || k == NODE_GE ||
-        k == NODE_LAND || k == NODE_LOR || k == NODE_NOT) {
-        sot_etype = 8; sot_plevel = 0; sot_struct = -1;
-        return 1;
-    }
-    if (k == NODE_NEG || k == NODE_BITNOT) {
-        if (!size_type_of(node_lhs[node]))
-            return 0;
-        sot_plevel = 0; sot_struct = -1;
-        return 1;
-    }
-    if (k == NODE_CAST) {
-        sot_etype = node_val[node];
-        sot_plevel = 0; sot_struct = -1;
-        return 1;
-    }
-    if (k == NODE_ASSIGN || k == NODE_PREINC ||
-        k == NODE_PREDEC || k == NODE_POSTINC ||
-        k == NODE_POSTDEC) {
-        int v = node_val[node];
-        sot_etype = var_etype[v];
-        sot_plevel = var_plevel[v];
-        sot_struct = var_struct[v] - 1;
-        return 1;
-    }
-    if (k == NODE_EPRE || k == NODE_EPOST)
-        return size_type_of(node_lhs[node]);
-    if (k == NODE_COND) {
-        int tet; int tpl; int tst;
-        int eet; int epl; int est;
-        if (!size_type_of(node_val[node]))
-            return 0;
-        tet = sot_etype; tpl = sot_plevel; tst = sot_struct;
-        if (!size_type_of(node_rhs[node]))
-            return 0;
-        eet = sot_etype; epl = sot_plevel; est = sot_struct;
-        if ((tet & 64) || (eet & 64))
-            sot_etype = 8 + 64;
-        else
-            sot_etype = (tet & 32) ? tet : (eet & 32) ? eet : 8;
-        if (tpl == epl) {
-            sot_plevel = tpl;
-            sot_struct = (tst == est) ? tst : -1;
-        } else {
-            sot_plevel = 0; sot_struct = -1;
-        }
-        return 1;
-    }
-    return 0;
-}
-
-/* 式の値の大きさ (バイト数)。分からなければ -1。
- * 配列名・2次元の行・文字列・配列メンバは「値の
- * 型」ではなく対象そのものの大きさが要るので、
- * ここで特別扱いする (C の sizeof と同じ) */
-static int expr_size(int node) {
-    int k = node_kind[node];
-    if (k == NODE_ARRAY) {
-        int a = node_val[node];
-        int n = arr_size[a];
-        if (arr_cols[a] > 0)
-            n = n * arr_cols[a];
-        return arr_esize[a] * n;
-    }
-    if (k == NODE_ROWADDR) {
-        int a = node_val[node];
-        return arr_esize[a] * arr_cols[a];
-    }
-    if (k == NODE_STR)
-        return str_len[node_val[node]] + 1;
-    if (k == NODE_MEMBER && smem_count[node_val[node]] > 0) {
-        /* 配列メンバそのもの: 要素の大きさ × 個数 */
-        int mi = node_val[node];
-        int es;
-        if (smem_plevel[mi] > 0)
-            es = 8;
-        else if (smem_struct[mi] > 0)
-            es = stag_size[smem_struct[mi] - 1];
-        else
-            es = smem_etype[mi] & 15;
-        return es * smem_count[mi];
-    }
-    if (!size_type_of(node))
-        return -1;
-    if (sot_plevel > 0)
-        return 8;
-    if (sot_struct >= 0)
-        return stag_size[sot_struct];
-    return sot_etype & 15;
 }
 
 /* sizeof の本体 (v48): 「sizeof」の識別子の直後から
@@ -1886,6 +1664,101 @@ static int parse_primary_node(void) {
                 node_next[argnodes[i]] = argnodes[i + 1];
             node_next[argnodes[3]] = -1;
             return new_node(NODE_SYSCALL3, 0, argnodes[0], 0);
+        }
+        if (ident_is("va_start") || ident_is("va_arg") ||
+            ident_is("va_end")) {
+            /* 組み込み va_start / va_arg / va_end (v66、
+             * 設計は doc/varargs.md)。syscall3 と同じく
+             * ユーザーの関数より先に拾う予約の名前。
+             * va_list はただのポインタ変数として使う */
+            int which = ident_is("va_start") ? 1 :
+                        ident_is("va_arg") ? 2 : 3;
+            skip_spaces();
+            if (*cur != '(') {
+                errmsg = "va_start / va_arg / va_end の後には ( が必要です";
+                return -1;
+            }
+            cur++;
+            skip_spaces();
+            if (!parse_ident()) {
+                errmsg = "第1引数は va_list の変数名です";
+                return -1;
+            }
+            int ap = find_var(ident_buf, ident_len);
+            if (ap < 0) {
+                errmsg = "va_list の変数が見つかりません";
+                return -1;
+            }
+            if (var_plevel[ap] < 1) {
+                errmsg = "va_list はポインタ変数で宣言します (例: char *ap)";
+                return -1;
+            }
+            if (which == 3) {
+                /* va_end: 何もしない (置き場だけ用意) */
+                if (!expect_char(')', "va_end の後には ) が必要です"))
+                    return -1;
+                return new_node(NODE_VA_END, ap, 0, 0);
+            }
+            skip_spaces();
+            if (*cur != ',') {
+                errmsg = "va_start / va_arg の引数は2つです";
+                return -1;
+            }
+            cur++;
+            skip_spaces();
+            if (which == 1) {
+                /* va_start(ap, 最後の名前つき引数):
+                 * 囲みの関数が可変長で、第2引数がその
+                 * 最後の引数の名前であることを確かめる */
+                if (!parse_ident()) {
+                    errmsg = "va_start の第2引数は最後の名前つき引数の名前です";
+                    return -1;
+                }
+                if (parse_cur_func < 0 ||
+                    !sig_variadic[func_sig[parse_cur_func]]) {
+                    errmsg = "va_start は可変長関数の中で使います";
+                    return -1;
+                }
+                int np = func_nparams[parse_cur_func];
+                int lastvar =
+                    func_param_var[parse_cur_func * 8 + np - 1];
+                int same = ident_len == var_name_len[lastvar];
+                for (int i = 0; same && i < ident_len; i++)
+                    if (ident_buf[i] !=
+                        var_names[lastvar * 32 + i])
+                        same = 0;
+                if (!same) {
+                    errmsg = "va_start の第2引数は最後の名前つき引数の名前です";
+                    return -1;
+                }
+                if (!expect_char(')', "va_start の後には ) が必要です"))
+                    return -1;
+                /* 名前つきの数は解析時に焼き込む
+                 * (node_rhs。生成側はそれだけを見る) */
+                return new_node(NODE_VA_START, ap, 0, np);
+            }
+            /* va_arg(ap, 型): 第2引数は式でなく型。
+             * sizeof と同じ特殊形 (v48 の前例) */
+            if (!parse_type()) {
+                errmsg = "va_arg の第2引数は型です";
+                return -1;
+            }
+            int et = parse_type_etype;
+            int pl = parse_type_plevel;
+            if (parse_type_struct >= 0 && pl == 0) {
+                errmsg = "va_arg で構造体は読めません";
+                return -1;
+            }
+            if (pl == 0 && !(et & 64) && (et & 15) < 4) {
+                /* 既定の格上げで小さい型は int32 に
+                 * なっている (設計メモの決まり) */
+                errmsg = "小さい型は格上げされているので int で読んでください";
+                return -1;
+            }
+            if (!expect_char(')', "va_arg の後には ) が必要です"))
+                return -1;
+            return new_node(NODE_VA_ARG, ap, pl > 0 ? 8 : et,
+                            pl);
         }
         /* 関数の名前で、次が '(' なら呼び出し (v22 で式に
          * なった)。戻り値が式の材料になる。呼べるのは
@@ -2210,7 +2083,8 @@ static int parse_postfix_expr(void) {
             int sig = tf - 1;
             cur++;
             int args;
-            if (!parse_call_list_n(sig_nparams[sig], &args))
+            if (!parse_call_list_n(sig_nparams[sig],
+                                   sig_variadic[sig], &args))
                 return -1;
             node = new_node(NODE_ICALL, sig, node, args);
             if (node < 0)
@@ -3048,6 +2922,7 @@ static int parse_funcdef(void) {
     int pfs[8];   /* 引数の関数ポインタ署名 + 1 (v44) */
     int pqu[8];   /* 引数の修飾子 (v64、qual_resolve 済み) */
     int np = 0;
+    int variadic = 0;  /* 可変長 (v66) */
     int params_done = 0;  /* (void) は引数なしと同義 (v25) */
     skip_spaces();
     if (*cur == ')') {
@@ -3079,6 +2954,19 @@ static int parse_funcdef(void) {
             }
             skip_spaces();  /* カンマの後の空白 (parse_type は
                              * 空白を飛ばして始まらないため) */
+            if (cur[0] == '.' && cur[1] == '.' &&
+                cur[2] == '.') {
+                /* 可変長 (v66): ... は最後に1つだけ。
+                 * va_start のために名前つきが1つ以上要る */
+                if (np == 0) {
+                    errmsg = "... の前に名前つき引数が1つ以上必要です";
+                    return 0;
+                }
+                cur += 3;
+                variadic = 1;
+                skip_spaces();
+                break;
+            }
             if (!parse_type()) {
                 errmsg = "引数は 型 名前 の形で書きます";
                 return 0;
@@ -3134,6 +3022,22 @@ static int parse_funcdef(void) {
         errmsg = "宣言と定義で引数の数が合いません";
         return 0;
     }
+    if (!is_new && sig_variadic[func_sig[f]] != variadic) {
+        errmsg = "宣言と定義で可変長 (...) の有無が合いません";
+        return 0;
+    }
+    if (variadic && ret_st >= 0 && ret_pl == 0) {
+        errmsg = "可変長関数は構造体を返せません";
+        return 0;
+    }
+    if (variadic) {
+        for (int i = 0; i < np; i++) {
+            if (pst[i] >= 0 && ppl[i] == 0) {
+                errmsg = "可変長関数に構造体の引数は使えません";
+                return 0;
+            }
+        }
+    }
     func_nparams[f] = np;
     /* 署名を引く (v44): 関数ポインタとの照合に使う */
     for (int i = 0; i < np; i++) {
@@ -3143,7 +3047,7 @@ static int parse_funcdef(void) {
         sig_scr_pfs[i] = pfs[i];
     }
     func_sig[f] = sig_intern(func_ret_etype[f], ret_pl, ret_st,
-                             ret_fs, np);
+                             ret_fs, np, variadic);
     if (func_sig[f] < 0)
         return 0;
     skip_spaces();
@@ -3873,9 +3777,10 @@ static int parse_stmt(void) {
      * 文の位置では戻り値を捨てる。関数は定義済みのもの
      * だけ呼べる (「使う前に定義」の約束は関数も同じ) */
     if (*cur == '(') {
-        if (ident_is("syscall3")) {
-            /* 組み込みの呼び出し文 (v27): 式として
-             * 読み直して、戻り値は捨てる */
+        if (ident_is("syscall3") || ident_is("va_start") ||
+            ident_is("va_arg") || ident_is("va_end")) {
+            /* 組み込みの呼び出し文 (v27、va_* は v66):
+             * 式として読み直して、戻り値は捨てる */
             cur = stmt_name_start;
             int e = parse_primary_node();
             if (e < 0)

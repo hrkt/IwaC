@@ -4096,4 +4096,170 @@ EOF
 "$IWAC" "$TMP/cmpsum.c" > "$TMP/cmpsum.bin"
 check_tail "$TMP/cmpsum.bin" '44' "比較の和のチェーン (4項・呼び出し込み)"
 
+
+# --- v66: 可変長引数 (doc/varargs.md) ---
+# 呼び出しは B 方式の引数領域に寄せ、va_start /
+# va_arg / va_end は組み込み。名前なし引数は既定の
+# 格上げ (小さい型は int32、double はそのまま)
+cat > "$TMP/v66a.c" <<'EOF'
+int sum(int n, ...) {
+    char *ap;
+    int s;
+    int i;
+    s = 0;
+    va_start(ap, n);
+    for (i = 0; i < n; i++)
+        s = s + va_arg(ap, int);
+    va_end(ap);
+    return s;
+}
+int main() {
+    putc(48 + (sum(3, 10, 20, 30) == 60));
+    putc(48 + (sum(0) == 0));
+    putc(48 + (sum(1, 42) == 42));
+    putc(48 + (sum(4, 1, 2, 3, 4) == 10));
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v66a.c" > "$TMP/v66a.bin"
+check_tail "$TMP/v66a.bin" '1111' "v66: 可変長引数の基本 (0個〜複数個)"
+
+cat > "$TMP/v66b.c" <<'EOF'
+long mkbig() { long b; b = 1000000; b = b * 1000000 + 12345; return b; }
+long bits_of(double d) { return *(long *)&d; }
+int mix(int n, ...) {
+    char *ap;
+    int r;
+    va_start(ap, n);
+    r = 0;
+    if (va_arg(ap, int) == 200) r = r + 1;
+    if (va_arg(ap, int) == -5) r = r + 2;
+    if (va_arg(ap, long) == mkbig()) r = r + 4;
+    if (va_arg(ap, int) == -7) r = r + 8;
+    va_end(ap);
+    return r;
+}
+int withstr(int n, ...) {
+    char *ap;
+    char *s;
+    double d;
+    va_start(ap, n);
+    s = va_arg(ap, char *);
+    d = va_arg(ap, double);
+    va_end(ap);
+    if (s[0] != 'x') return 0;
+    if (bits_of(d) != bits_of(1.5)) return 0;
+    return 1;
+}
+int main() {
+    char c;
+    short h;
+    c = 200; h = -5;
+    putc(48 + (mix(4, c, h, mkbig(), -7) == 15));
+    putc(48 + withstr(2, "xyz", 1.5));
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v66b.c" > "$TMP/v66b.bin"
+check_tail "$TMP/v66b.bin" '11' "v66: 格上げ (char 200 / int16 -5) と long / ポインタ / double"
+
+cat > "$TMP/v66c.c" <<'EOF'
+int vput(char *ap) {
+    int a;
+    int b;
+    a = va_arg(ap, int);
+    b = va_arg(ap, int);
+    return a * 100 + b;
+}
+int fmt(int n, ...) {
+    char *ap;
+    int r;
+    va_start(ap, n);
+    r = vput(ap);
+    va_end(ap);
+    return r;
+}
+int first(int n, ...) {
+    char *ap;
+    int r;
+    va_start(ap, n);
+    r = va_arg(ap, int);
+    va_end(ap);
+    return r;
+}
+int main() {
+    int (*fp)(int, ...);
+    fp = fmt;
+    putc(48 + (fmt(2, 3, 25) == 325));
+    putc(48 + (fp(2, 7, 9) == 709));
+    putc(48 + (first(1, first(1, 55)) == 55));
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v66c.c" > "$TMP/v66c.bin"
+check_tail "$TMP/v66c.bin" '111' "v66: va_list を受け取るヘルパ、関数ポインタ経由、入れ子の呼び出し"
+
+cat > "$TMP/v66d.c" <<'EOF'
+void putnum(int v) {
+    if (v >= 10) putnum(v / 10);
+    putc(48 + v % 10);
+}
+void print(char *fmt, ...) {
+    char *ap;
+    int i;
+    va_start(ap, fmt);
+    for (i = 0; fmt[i]; i++) {
+        if (fmt[i] != '%') { putc(fmt[i]); continue; }
+        i++;
+        if (fmt[i] == 'd') putnum(va_arg(ap, int));
+        else if (fmt[i] == 's') {
+            char *s;
+            int j;
+            s = va_arg(ap, char *);
+            for (j = 0; s[j]; j++) putc(s[j]);
+        } else if (fmt[i] == 'c') putc(va_arg(ap, int));
+        else if (fmt[i] == '%') putc('%');
+    }
+    va_end(ap);
+}
+int main() {
+    print("[%d|%s|%c|%%]", 42, "hi", 65);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v66d.c" > "$TMP/v66d.bin"
+check_tail "$TMP/v66d.bin" '[42|hi|A|%]' "v66: printf もどき (%d %s %c %%)"
+
+# 分割コンパイル: 可変長関数の定義と呼び出しが別 TU
+cat > "$TMP/v66s.c" <<'EOF'
+int sum(int n, ...) {
+    char *ap;
+    int s;
+    int i;
+    s = 0;
+    va_start(ap, n);
+    for (i = 0; i < n; i++)
+        s = s + va_arg(ap, int);
+    va_end(ap);
+    return s;
+}
+EOF
+cat > "$TMP/v66m.c" <<'EOF'
+int sum(int n, ...);
+int main(void) { putc(48 + (sum(3, 10, 20, 30) == 60)); return 0; }
+EOF
+elf_check 可変長 "$TMP/v66s.c" "$TMP/v66m.c"
+echo "ok: v66: 可変長関数の ELF オブジェクトが一括と一致"
+
+check_error 'int f(int n, ...) { char *ap; va_start(ap, n); return va_arg(ap, char); } int main() { return f(1, 65); }' "v66: va_arg で小さい型"
+check_error 'int f(int n) { char *ap; va_start(ap, n); return n; } int main() { return f(1); }' "v66: va_start を非可変長関数で"
+check_error 'int f(int n, int m, ...) { char *ap; va_start(ap, n); return n; } int main() { return f(1, 2, 3); }' "v66: va_start の第2引数が最後の引数でない"
+check_error 'int f(int n, int m, ...) { return n + m; } int main() { return f(1); }' "v66: 名前つきより少ない呼び出し"
+check_error 'struct S { int a; int b; }; int f(struct S s, ...) { return s.a; } int main() { struct S s; return f(s, 1); }' "v66: 可変長関数に構造体の引数"
+check_error 'int f(...) { return 0; } int main() { return f(1); }' "v66: 名前つき無しの ..."
+check_error 'int f(int n, ...); int f(int n) { return n; } int main() { return f(1, 2); }' "v66: 宣言と定義で可変長の有無が違う"
+check_error 'struct S { int a; }; int f(int n, ...) { char *ap; va_start(ap, n); return va_arg(ap, int); } int main() { struct S s; s.a = 1; return f(1, s); }' "v66: 名前なし引数に構造体の値"
+check_error 'struct S { int a; }; int f(int n, ...) { char *ap; va_start(ap, n); return va_arg(ap, struct S).a; } int main() { return f(1, 2); }' "v66: va_arg で構造体"
+check_error 'int f(int n, ...) { long ap; va_start(ap, n); return n; } int main() { return f(1, 2); }' "v66: va_list がポインタでない"
+
 echo "PASS"

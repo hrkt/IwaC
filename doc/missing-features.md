@@ -47,6 +47,10 @@
    → **do-while と sizeof (式) は v48 で
    実装済み** (2026-11-19、設計は
    doc/dowhile-sizeof.md)
+   → **可変長引数は v66 で実装済み**
+   (2026-11-30、設計は doc/varargs.md)。
+   残るは goto、3 次元以上の配列、ローカル
+   配列の初期化子と、項目4のビットフィールド
 
 ## 修飾子 (static / const / volatile)
 
