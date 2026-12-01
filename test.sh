@@ -580,7 +580,7 @@ check_run "$TMP/v22g.bin" Q "v22: 戻り値を代入に使う"
 "$IWAC" 'int f() { return 66; } int main() { putc(f()); return 0; }' > "$TMP/v22h.bin"
 check_run "$TMP/v22h.bin" B "v22: 戻り値つき return (v20 ではエラーだった)"
 # 引数5つの定義は v25 で上限が8つになり意味を持つようになった (上の v25 で8つを確認)
-check_error 'int f(int a) { return a; } putc(f(1, 2));' "引数の数が合わない呼び出し"
+check_error 'int f(int a) { return a; } putc(f(1, 2));' "引数が多すぎる呼び出し"
 
 # --- v22/v29: KosabaOS 向けの main 引数 (argv) ---
 # v22 では決め打ち argv の置き場所 (48 バイト) が静的
