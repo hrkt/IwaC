@@ -658,6 +658,13 @@ static int parse_struct_def(void) {
     int offset = 0;
     int maxalign = 1;
     int mcount = 0;
+    /* ビットフィールドのユニットの状態 (v67、
+     * 設計は doc/bitfields.md): 開いている
+     * ユニットの型・位置・使ったビット数 */
+    int unit_open = 0;
+    int unit_et = 0;
+    int unit_off = 0;
+    int unit_used = 0;
     for (;;) {
         skip_spaces();
         if (*cur == '}') {
@@ -677,17 +684,17 @@ static int parse_struct_def(void) {
         int mst = parse_type_struct;
         int mfs = parse_type_fsig;
         skip_spaces();
-        if (!parse_ident()) {
-            errmsg = "メンバには名前が必要です";
-            return -1;
-        }
+        int named = parse_ident();
         char mname[32];
-        int mlen = ident_len;
-        for (int i = 0; i < mlen; i++)
-            mname[i] = ident_buf[i];
+        int mlen = 0;
+        if (named) {
+            mlen = ident_len;
+            for (int i = 0; i < mlen; i++)
+                mname[i] = ident_buf[i];
+        }
         int marr = 0;
         skip_spaces();
-        if (*cur == '[') {
+        if (named && *cur == '[') {
             cur++;
             skip_spaces();
             marr = parse_const_value();
@@ -699,8 +706,40 @@ static int parse_struct_def(void) {
                 return -1;
             skip_spaces();
         }
+        /* ビットフィールドの幅 (v67): 名前なしは
+         * 「型 : 幅 ;」の詰め物だけが許される */
+        int bitw = -1;
+        skip_spaces();
+        if (*cur == ':') {
+            cur++;
+            skip_spaces();
+            bitw = parse_const_value();
+            if (bitw < 0) {
+                errmsg = "ビットフィールドの幅が不正です";
+                return -1;
+            }
+            skip_spaces();
+        }
+        if (!named && bitw < 0) {
+            errmsg = "メンバには名前が必要です";
+            return -1;
+        }
         if (!expect_char(';', "メンバの終わりには ; が必要です"))
             return -1;
+        if (bitw >= 0) {
+            if (mpl >= 1 || mst >= 0 || (met & 64) || marr > 0) {
+                errmsg = "ビットフィールドは整数型のメンバにだけ付けられます";
+                return -1;
+            }
+            if (named && bitw == 0) {
+                errmsg = "名前つきメンバの幅 0 は使えません";
+                return -1;
+            }
+            if (bitw > (met & 15) * 8) {
+                errmsg = "ビットフィールドの幅が型より大きいです";
+                return -1;
+            }
+        }
         int esz;
         int eal;
         if (mpl >= 1) {
@@ -719,22 +758,62 @@ static int parse_struct_def(void) {
             if (eal > 8)
                 eal = 8;
         }
-        int msz = marr > 0 ? esz * marr : esz;
-        int moff;
-        if (is_union) {
-            /* union は全メンバがオフセット 0 で、
-             * 大きさは最大のメンバ (v47) */
-            moff = 0;
-            if (msz > offset)
-                offset = msz;
+        int moff = 0;
+        int mbitoff = 0;
+        if (bitw >= 0) {
+            /* ビットフィールドのレイアウト (v67):
+             * smem_off にはユニットの位置を入れる */
+            if (is_union) {
+                moff = 0;
+                if (esz > offset)
+                    offset = esz;
+                if (eal > maxalign)
+                    maxalign = eal;
+            } else if (bitw == 0) {
+                /* 名前なしの幅 0: 次のユニット
+                 * 境界まで詰める */
+                unit_open = 0;
+                if (offset % eal)
+                    offset += eal - (offset % eal);
+                if (eal > maxalign)
+                    maxalign = eal;
+            } else {
+                if (!unit_open || unit_et != met ||
+                    unit_used + bitw > esz * 8) {
+                    if (offset % eal)
+                        offset += eal - (offset % eal);
+                    unit_off = offset;
+                    offset += esz;
+                    unit_open = 1;
+                    unit_et = met;
+                    unit_used = 0;
+                    if (eal > maxalign)
+                        maxalign = eal;
+                }
+                moff = unit_off;
+                mbitoff = unit_used;
+                unit_used += bitw;
+            }
+            if (!named)
+                continue;  /* 詰め物は登録しない */
         } else {
-            if (offset % eal)
-                offset += eal - (offset % eal);
-            moff = offset;
-            offset += msz;
+            unit_open = 0;
+            int msz = marr > 0 ? esz * marr : esz;
+            if (is_union) {
+                /* union は全メンバがオフセット 0 で、
+                 * 大きさは最大のメンバ (v47) */
+                moff = 0;
+                if (msz > offset)
+                    offset = msz;
+            } else {
+                if (offset % eal)
+                    offset += eal - (offset % eal);
+                moff = offset;
+                offset += msz;
+            }
+            if (eal > maxalign)
+                maxalign = eal;
         }
-        if (eal > maxalign)
-            maxalign = eal;
         for (int i = mstart; i < nsmem; i++) {
             if (smem_name_len[i] == mlen) {
                 int j = 0;
@@ -761,6 +840,8 @@ static int parse_struct_def(void) {
         smem_struct[mi] = mst + 1;
         smem_fsig[mi] = (char)mfs;
         smem_count[mi] = marr;
+        smem_bitoff[mi] = mbitoff;
+        smem_bitw[mi] = bitw >= 0 ? bitw : 0;
         mcount++;
     }
     if (!expect_char(';', "構造体の定義の終わりには ; が必要です"))
@@ -789,7 +870,9 @@ static int parse_struct_def(void) {
                     smem_plevel[a] != smem_plevel[b] ||
                     smem_struct[a] != smem_struct[b] ||
                     smem_fsig[a] != smem_fsig[b] ||
-                    smem_count[a] != smem_count[b])
+                    smem_count[a] != smem_count[b] ||
+                    smem_bitoff[a] != smem_bitoff[b] ||
+                    smem_bitw[a] != smem_bitw[b])
                     same = 0;
                 if (same) {
                     int j = 0;

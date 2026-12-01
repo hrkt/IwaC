@@ -828,12 +828,12 @@ echo "ok: v33: 再宣言は合併し、初期値の二重は止まる"
 # TU 基準化で一括セルフコンパイルが上限超えになった
 # ため引退した
 if [ -x "$TMP/nori" ]; then
-    for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 04-encode 05-input 06-preproc 07-main; do
+    for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
         "$IWAC" --kosaba --elf "src/decls.c" "src/$f.c" > "$TMP/v33-$f.eo" || fail "v33: 断片 $f のオブジェクト化に失敗"
     done
     "$IWAC" --kosaba --elf kosaba/kosaba_rt.c > "$TMP/v33-rt.eo" || fail "v33: rt のオブジェクト化に失敗"
     "$IWAC" --kosaba --elf kosaba/kosaba_malloc.c > "$TMP/v33-malloc.eo" || fail "v33: malloc のオブジェクト化に失敗"
-    "$TMP/nori" "$TMP/v33-01-head.eo" "$TMP/v33-02-parse.eo" "$TMP/v33-02b-decl.eo" "$TMP/v33-02c-fpconv.eo" "$TMP/v33-03-gen.eo" "$TMP/v33-03-geninl.eo" "$TMP/v33-03-genstmt.eo" "$TMP/v33-03b-genfp.eo" "$TMP/v33-04-encode.eo" "$TMP/v33-05-input.eo" "$TMP/v33-06-preproc.eo" "$TMP/v33-07-main.eo" "$TMP/v33-rt.eo" "$TMP/v33-malloc.eo" > "$TMP/v33split.elf" || fail "v33: 分割リンクに失敗"
+    "$TMP/nori" "$TMP/v33-01-head.eo" "$TMP/v33-02-parse.eo" "$TMP/v33-02b-decl.eo" "$TMP/v33-02c-fpconv.eo" "$TMP/v33-03-gen.eo" "$TMP/v33-03-geninl.eo" "$TMP/v33-03-genstmt.eo" "$TMP/v33-03b-genfp.eo" "$TMP/v33-03c-regplan.eo" "$TMP/v33-04-encode.eo" "$TMP/v33-05-input.eo" "$TMP/v33-06-preproc.eo" "$TMP/v33-07-main.eo" "$TMP/v33-rt.eo" "$TMP/v33-malloc.eo" > "$TMP/v33split.elf" || fail "v33: 分割リンクに失敗"
     size=$(wc -c < "$TMP/v33split.elf")
     [ "$size" -gt 100000 ] || fail "v33: 分割セルフホストの出力が小さすぎる ($size バイト)"
     [ "$size" -lt 1000000 ] || fail "v33: 分割セルフホストの出力が大きすぎる ($size バイト)"
@@ -963,7 +963,7 @@ asari_check() {
     cmp -s "$TMP/v38.eo" "$TMP/v38a.eo" || fail "v38: Asari の出力が内部 encode と違う ($label)"
 }
 asari_check hello examples/hello-kosaba.c
-for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 04-encode 05-input 06-preproc 07-main; do
+for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
     asari_check "断片 $f" src/decls.c "src/$f.c"
 done
 echo "ok: v38: Asari が全断片で内部 encode とバイト一致"
@@ -1005,7 +1005,7 @@ elf_check() {
 elf_check hello examples/hello-kosaba.c
 # 全断片 (rt と組でリンクし、一括版と比べる)
 V39_OBJS_EO=""
-for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 04-encode 05-input 06-preproc 07-main; do
+for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
     "$IWAC" --kosaba --elf src/decls.c "src/$f.c" > "$TMP/v39-$f.eo" || fail "v39: 断片 $f の ELF 出力に失敗"
     V39_OBJS_EO="$V39_OBJS_EO $TMP/v39-$f.eo"
 done
@@ -3645,7 +3645,7 @@ fi
 # (段3で上限が TU 基準になり、iwac 自身の一括は上限
 # 超えになったため、一括側は nori 本体で代表する)
 "$IWAC" --kosaba --stats nori/nori.c libdashi/libdashi.c kosaba/kosaba_rt.c > /dev/null 2> "$TMP/cap-all.txt"
-for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 04-encode 05-input 06-preproc 07-main; do
+for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
     "$IWAC" --kosaba --elf --stats src/decls.c "src/$f.c" > /dev/null 2> "$TMP/cap-$f.txt"
 done
 capmax() {
@@ -4261,5 +4261,126 @@ check_error 'int f(int n, ...); int f(int n) { return n; } int main() { return f
 check_error 'struct S { int a; }; int f(int n, ...) { char *ap; va_start(ap, n); return va_arg(ap, int); } int main() { struct S s; s.a = 1; return f(1, s); }' "v66: 名前なし引数に構造体の値"
 check_error 'struct S { int a; }; int f(int n, ...) { char *ap; va_start(ap, n); return va_arg(ap, struct S).a; } int main() { return f(1, 2); }' "v66: va_arg で構造体"
 check_error 'int f(int n, ...) { long ap; va_start(ap, n); return n; } int main() { return f(1, 2); }' "v66: va_list がポインタでない"
+
+# --- v67: ビットフィールド (設計は doc/bitfields.md) ---
+cat > "$TMP/v67a.c" <<'EOF'
+struct E { unsigned : 4; unsigned a: 2; unsigned : 0; unsigned b: 2; };
+struct F { uint32 a: 30; uint32 b: 3; };
+struct G { uint32 a: 30; uint32 b: 2; };
+struct H { char a: 3; long big: 40; unsigned c: 4; };
+union  U { uint32 a: 5; char c; long l; };
+int main() {
+    putc(48 + (sizeof(struct E) == 16));
+    putc(48 + (sizeof(struct F) == 8));
+    putc(48 + (sizeof(struct G) == 4));
+    putc(48 + (sizeof(struct H) == 24));
+    putc(48 + (sizeof(union U) == 8));
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v67a.c" > "$TMP/v67a.bin"
+check_tail "$TMP/v67a.bin" '11111' "v67: レイアウト (共有・次のユニット・詰め物・union)"
+
+cat > "$TMP/v67b.c" <<'EOF'
+struct F { uint32 a: 5; uint32 b: 3; int32 s: 4; uint32 c: 20; };
+struct L { long big: 40; unsigned tail: 4; };
+int main() {
+    struct F f;
+    struct F g = { 17, 5, -3, 70000 };
+    struct L l;
+    int ok = 1;
+    f.a = 17; f.b = 5; f.s = -3; f.c = 70000;
+    if (f.a != 17 || f.b != 5 || f.s != -3 || f.c != 70000) ok = 0;
+    f.b = 9;
+    if (f.b != 1 || f.a != 17) ok = 0;
+    f.a = f.a + 2;
+    if (f.a != 19) ok = 0;
+    f.c++;
+    if (f.c != 70001) ok = 0;
+    if (++f.b != 2) ok = 0;
+    if (f.b-- != 2) ok = 0;
+    if (f.b != 1) ok = 0;
+    if (g.a != 17 || g.b != 5 || g.s != -3 || g.c != 70000) ok = 0;
+    l.big = 268435456; l.big = l.big * 4096 + 12345;
+    if (l.big != 12345) ok = 0;
+    l.tail = 15;
+    if (l.tail != 15 || l.big != 12345) ok = 0;
+    l.big = -1;
+    if (l.big != -1) ok = 0;
+    putc(ok ? 'Y' : 'N');
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v67b.c" > "$TMP/v67b.bin"
+check_tail "$TMP/v67b.bin" 'Y' "v67: 読み書き (隣・切断・符号・初期化子・40ビット)"
+
+cat > "$TMP/v67c.c" <<'EOF'
+struct F { uint32 a: 5; uint32 b: 3; };
+union X { struct F f; uint32 raw; };
+int main() {
+    union X u;
+    struct F arr[3];
+    struct F *p = &arr[1];
+    int ok = 1;
+    u.raw = 17 + 5 * 32;
+    if (u.f.a != 17 || u.f.b != 5) ok = 0;
+    u.f.a = 9;
+    if (u.raw != 9 + 5 * 32) ok = 0;
+    arr[0].a = 1; arr[1].a = 2; arr[2].a = 3;
+    arr[1].b = 7;
+    if (arr[0].a != 1 || arr[1].a != 2 || arr[2].a != 3) ok = 0;
+    if (arr[1].b != 7) ok = 0;
+    p->a = 20;
+    if (arr[1].a != 20) ok = 0;
+    p->b++;
+    if (p->b != 0) ok = 0;
+    putc(ok ? 'Y' : 'N');
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v67c.c" > "$TMP/v67c.bin"
+check_tail "$TMP/v67c.bin" 'Y' "v67: union の重なり・配列・-> "
+
+# 分割コンパイル: ビットフィールドの構造体を別 TU で使う
+cat > "$TMP/v67s.c" <<'EOF'
+struct BF { uint32 a: 5; uint32 b: 3; };
+int bf_sum(struct BF *p) { return p->a + p->b; }
+EOF
+cat > "$TMP/v67m.c" <<'EOF'
+struct BF { uint32 a: 5; uint32 b: 3; };
+int bf_sum(struct BF *p);
+int main() {
+    struct BF s;
+    s.a = 10; s.b = 3;
+    putc(bf_sum(&s) == 13 ? 'Y' : 'N');
+    return 0;
+}
+EOF
+elf_check ビットフィールド "$TMP/v67s.c" "$TMP/v67m.c"
+echo "ok: v67: ビットフィールドの ELF オブジェクトが一括と一致"
+
+# 回帰: -> の読み 2 つを二項演算で組むと、旧版では
+# subtree_has_call が無限再帰して iwac が落ちた
+# (MEMBER の rhs は ./-> の印で子のノード番号では
+# ない。v55 からある素の欠陥で、v67 の分割テストが
+# 初めて踏んだ)。素の構造体でも起きる
+cat > "$TMP/v67r.c" <<'EOF'
+struct PS { uint32 a; uint32 b; };
+int ps_sum(struct PS *p) { return p->a + p->b; }
+int main() {
+    struct PS s;
+    s.a = 10; s.b = 3;
+    putc(ps_sum(&s) == 13 ? 'Y' : 'N');
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v67r.c" > "$TMP/v67r.bin"
+check_tail "$TMP/v67r.bin" 'Y' "v67: -> の読み 2 つの二項演算 (回帰)"
+
+check_error 'struct E { uint32 a: 33; }; int main() { return 0; }' "v67: 幅が型より大きい"
+check_error 'struct E { uint32 a: 3; }; int main() { struct E e; uint32 *p = &e.a; return 0; }' "v67: ビットフィールドの住所"
+check_error 'struct E { double d: 3; }; int main() { return 0; }' "v67: double のメンバに幅"
+check_error 'struct E { uint32 a: 0; }; int main() { return 0; }' "v67: 名前つきの幅 0"
+check_error 'struct E { int *p: 3; }; int main() { return 0; }' "v67: ポインタのメンバに幅"
 
 echo "PASS"

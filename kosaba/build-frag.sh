@@ -66,7 +66,7 @@ cat ../src/0*.c > "$WORK/iwac_all.c"
 # 容量だけが違うことの確認: 全断片のオブジェクトが
 # std と frag で一致すること (断片プロファイルの本分)
 mkdir -p "$WORK/objs"
-for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 04-encode 05-input 06-preproc 07-main; do
+for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
     "$WORK/iwac" --kosaba --elf ../src/decls.c ../src/$f.c > "$WORK/objs/$f-std.eo"
     "$WORK/iwac" --kosaba --elf --caps frag ../src/decls.c ../src/$f.c > "$WORK/objs/$f-frag.eo"
     if ! cmp -s "$WORK/objs/$f-std.eo" "$WORK/objs/$f-frag.eo"; then

@@ -196,7 +196,10 @@ static int subtree_has_sidefx(int node) {
         return 1;
     if (subtree_has_sidefx(node_lhs[node]))
         return 1;
-    if (subtree_has_sidefx(node_rhs[node]))
+    /* MEMBER の rhs は ./-> の印 (0/1) で子のノード
+     * 番号ではない (subtree_has_call と同じ理由で
+     * 辿らない。副作用は土台 lhs の側にしかない) */
+    if (k != NODE_MEMBER && subtree_has_sidefx(node_rhs[node]))
         return 1;
     if (k == NODE_COND &&
         subtree_has_sidefx(node_val[node]))
@@ -510,6 +513,25 @@ static int gen_stmt(int node) {
                 : elem_fsig_of(node_lhs[node]);
             if (!check_fsig(want, val_node))
                 return 0;
+        }
+        /* ビットフィールドへの書き込み (v67):
+         * 住所を退避して値を計算し、ユニットの
+         * 読み直し→差し替え→書き戻しで書く */
+        if ((node_kind[addr_node] == NODE_MEMBER ||
+             node_kind[addr_node] == NODE_MELEM) &&
+            smem_bitw[node_val[addr_node]] > 0) {
+            int mi = node_val[addr_node];
+            int dst_et = elem_etype(addr_node);
+            if (!gen_elem_addr(addr_node))
+                return 0;
+            asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
+            asm_push(OP_SD, 0, REG_SP, REG_T2, 0);
+            if (!gen_value_as(val_node, dst_et))
+                return 0;
+            asm_push(OP_LD, REG_T2, REG_SP, 0, 0);
+            asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
+            emit_bf_rmw(mi, dst_et);
+            return 1;
         }
         int dst_et = elem_etype(addr_node);
         if (!gen_elem_addr(addr_node))

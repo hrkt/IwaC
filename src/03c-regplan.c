@@ -1,0 +1,822 @@
+/* レジスタ割り付けとループ最適化の計画
+ * (v56/v57/v59/v62、設計は doc/regalloc.md・
+ * doc/loop-opt.md・doc/reg-pressure.md)。
+ *
+ * v67 で 03-gen.c から切り出した。03-gen.c の
+ * 生成命令数が断片プロファイルの上限 (cap_insts
+ * 22,528) を超えたため (23,178)。共有の表
+ * (var_reg・xform_*・reg_plan_done) の定義は
+ * 03-gen.c に残し、decls.c の宣言でこの断片
+ * から使う。 */
+
+/* ================================================================
+ * レジスタ割り付け (v56、設計は doc/regalloc.md)
+ *
+ * 参照の多いスカラのローカル変数と引数を、callee-saved の
+ * s レジスタに割り付ける。割り付けた変数はフレームでなく
+ * レジスタが住み家になり、gen_load_var / gen_store_var が
+ * ld / sd の代わりに move を出す。フレームの枠は従来どおり
+ * 確保したままにする (住所を取る変数は割り付けないので、
+ * 枠が表に出ることはない)。
+ *
+ * 対象外 (安全側の割り切り):
+ *   住所を取られる変数 (&var が関数内にあれば丸ごと外す。
+ *   ポインタ越しの読み書きと競合させないため)
+ *   構造体の値そのものの変数、double の変数
+ *   参照が 4 回に満たない変数 (退避・復帰と相殺される)
+ * 選び方は参照回数の多い順、同数なら変数番号の小さい順で
+ * 最大11個。割り付けは AST の純粋関数なので、生成の
+ * 2パスと relax の再生成で結果がブレない。
+ * フレームは退避する s レジスタの分だけ広がり、退避場所は
+ * fp-24 から下向き (ra と fp の退避場所の下)。
+ * ================================================================ */
+
+/* 参照回数を1つ増やす (127 で飽和。var_refcount が
+ * char のため) */
+static void reg_count_up(int v) {
+    if (var_refcount[v] < 127)
+        var_refcount[v] = var_refcount[v] + 1;
+}
+
+/* 本体の AST を歩き、変数の参照回数と「住所を取られた」
+ * 印を集める。辿る欄は種類ごとに決める (使わない欄には
+ * 0 が入っていて、辿ると実在の葉であるノード0 に
+ * 吸い寄せられ、数えすぎる)。文と引数の並びは
+ * node_next で繋がっているので、最後に必ず辿る */
+static void reg_walk(int node) {
+    if (node < 0)
+        return;
+    int k = node_kind[node];
+    if (k == NODE_VAR || k == NODE_PINDEX)
+        /* PINDEX はポインタ変数が val に入る形で、
+         * その読みも参照として数える */
+        reg_count_up(node_val[node]);
+    if (k == NODE_ASSIGN || k == NODE_PREINC ||
+        k == NODE_POSTINC || k == NODE_PREDEC ||
+        k == NODE_POSTDEC)
+        /* 代入先と ++ / -- の相手はノードの val に
+         * 変数が入る形で、NODE_VAR の子にはならない。
+         * 書き込みも参照として数える */
+        reg_count_up(node_val[node]);
+    if (k == NODE_ADDR) {
+        int operand = node_lhs[node];
+        if (operand >= 0 && node_kind[operand] == NODE_VAR)
+            var_addrtaken[node_val[operand]] = 1;
+    }
+    if (k == NODE_NUM || k == NODE_VAR || k == NODE_STR ||
+        k == NODE_ARRAY || k == NODE_FADDR ||
+        k == NODE_NUMFP || k == NODE_BREAK ||
+        k == NODE_CONTINUE || k == NODE_DECL ||
+        k == NODE_VDECL || k == NODE_PREINC ||
+        k == NODE_POSTINC || k == NODE_PREDEC ||
+        k == NODE_POSTDEC || k == NODE_VA_START ||
+        k == NODE_VA_ARG || k == NODE_VA_END) {
+        /* 葉と宣言: 子の欄は使われていない */
+    } else if (k == NODE_DEREF || k == NODE_ASSIGN ||
+               k == NODE_PUTC || k == NODE_CALL ||
+               k == NODE_NOT || k == NODE_NEG ||
+               k == NODE_RETURN || k == NODE_ADDR ||
+               k == NODE_EPRE || k == NODE_EPOST ||
+               k == NODE_BITNOT || k == NODE_SYSCALL3 ||
+               k == NODE_CAST || k == NODE_MEMBER ||
+               k == NODE_CASE) {
+        reg_walk(node_lhs[node]);
+    } else if (k == NODE_INDEX || k == NODE_ROWADDR ||
+               k == NODE_PINDEX) {
+        reg_walk(node_rhs[node]);
+    } else if (k == NODE_FORSTEP) {
+        reg_walk(node_val[node]);
+    } else if (k == NODE_IF || k == NODE_FOR ||
+               k == NODE_COND) {
+        /* val も子のリンク (else / 初期化 / 三項の枝) */
+        reg_walk(node_lhs[node]);
+        reg_walk(node_rhs[node]);
+        reg_walk(node_val[node]);
+    } else {
+        /* 二項演算・while / do-while・メモリ書き込み・
+         * 要素の読み書き・switch・間接呼び出し:
+         * lhs と rhs が子 */
+        reg_walk(node_lhs[node]);
+        reg_walk(node_rhs[node]);
+    }
+    reg_walk(node_next[node]);
+}
+
+/* 変数 v が関数 f の割り付け候補かどうか */
+static int reg_eligible(int v, int f) {
+    if (var_owner[v] != f)
+        return 0;
+    if (var_qual[v] & 4)
+        return 0;  /* volatile な変数はレジスタに保持
+                    * しない (v64、doc/qualifiers.md)。
+                    * 読み書きは毎回メモリへ行く */
+    if (var_refcount[v] < 4)
+        return 0;
+    if (var_addrtaken[v])
+        return 0;
+    if (var_struct[v] > 0 && var_plevel[v] == 0)
+        return 0;  /* 構造体の値そのもの */
+    if (var_value_etype(v) & 64)
+        return 0;  /* double */
+    return 1;
+}
+
+/* ================================================================
+ * ループ最適化の計画 (v57、設計は doc/loop-opt.md)
+ *
+ * ループの中で、帰納変数 (定数歩幅でだけ変わる
+ * スカラ変数) を添字にするアクセス a[i] / p[i] を
+ * 見つけ、ループ入口で「歩くポインタ」を作る計画を
+ * 立てる。ポインタは帰納変数の変更箇所で歩幅ぶん
+ * 進めるので、本体のアクセスはポインタ + 定数
+ * オフセットで済み、添字の拡大 (slli) と基底との
+ * 加算が消える。
+ *
+ * 計画は AST の純粋関数で、割り付け計画 (v56) の
+ * 末尾で作る。ポインタの置き場は s レジスタで、
+ * 割り付けが使わなかった分を、ループの入れ子の
+ * 深さに合わせて使う。退避本数は func_saved_regs へ
+ * 合算される (割り付け分より増えることがある)。
+ * 割り付けが使い切っているときは、本体で使われて
+ * いない変数を退避して席を貸す (v62、設計は
+ * doc/reg-pressure.md)。
+ *
+ * 安全の要: 帰納変数の変更は、ループの部分木の中の
+ * 全部の箇所が「定数歩幅の代入と ++ / --」の形で
+ * あるときだけ計画する。1つでも違う形があれば、
+ * その変数は帰納変数にしない。変更箇所は
+ * (ノード・変数・変化量) の事実として記録し、
+ * 生成側は変更の生成直後にポインタを進める。
+ * 記録はループが無効になっても残す (事実としては
+ * 正しく、ポインタが無い変数では使われない)。
+ * ================================================================ */
+
+/* 調べ置き場 (候補ごとに使い回す) */
+static int scan_var;              /* 対象の帰納変数。
+                                   * -1 は候補集め */
+static int scan_bad;              /* 候補を落とす印 */
+static int scan_nmod;
+static int scan_mnode[128];
+static int scan_mdelta[128];
+static int scan_nbase;
+static char scan_bkind[8];
+static int scan_bid[8];
+static char scan_besz[8];
+static int scan_cand[24];
+static int scan_ncand;
+
+/* トレードオフの見回り用: ループの中で参照される
+ * 変数の印 (ビット集合。変数表 1280 件分でも
+ * 160 バイトで収まる)。scan_mark_hot が立って
+ * いる間の loop_scan が立てる */
+static char evict_hot_bits[160];
+static int scan_mark_hot;
+/* v62 の被害変数の見回りだけ、PINDEX (ポインタ変数
+ * の読み) も熱いものとして数える印。v59 の外し
+ * 判定の挙動は変えないよう、見回り側で立てる */
+static int scan_mark_pindex;
+
+static int evict_is_hot(int v) {
+    /* 1280 は evict_hot_bits (160 バイト = 1280 ビット)
+     * の大きさであって、cap_vars ではない。変数番号が
+     * これ以上なら「熱くない」として安全側に倒す */
+    if (v < 0 || v >= 1280)
+        return 0;
+    return (evict_hot_bits[v >> 3] >> (v & 7)) & 1;
+}
+
+/* 変更される変数を候補として控える (取りこぼしは
+ * 安全側: 最適化を諦めるだけ) */
+static void scan_add_cand(int v) {
+    for (int i = 0; i < scan_ncand; i++) {
+        if (scan_cand[i] == v)
+            return;
+    }
+    if (scan_ncand >= 24)
+        return;
+    scan_cand[scan_ncand] = v;
+    scan_ncand = scan_ncand + 1;
+}
+
+/* 変更箇所をステージする。変化量が大きすぎる、
+ * または箇所が多すぎる候補は落とす */
+static void scan_add_mod(int node, int delta) {
+    if (delta > 268435456 || delta < -268435456) {
+        scan_bad = 1;
+        return;
+    }
+    if (scan_nmod >= 128) {
+        scan_bad = 1;
+        return;
+    }
+    scan_mnode[scan_nmod] = node;
+    scan_mdelta[scan_nmod] = delta;
+    scan_nmod = scan_nmod + 1;
+}
+
+/* 基底をステージする (重複は寄せない) */
+static void scan_add_base(int kind, int id, int esz) {
+    for (int i = 0; i < scan_nbase; i++) {
+        if (scan_bkind[i] == kind && scan_bid[i] == id)
+            return;
+    }
+    if (scan_nbase >= 8) {
+        scan_bad = 1;
+        return;
+    }
+    scan_bkind[scan_nbase] = kind;
+    scan_bid[scan_nbase] = id;
+    scan_besz[scan_nbase] = esz;
+    scan_nbase = scan_nbase + 1;
+}
+
+/* 添字の形が「帰納変数」「帰納変数 + 定数」
+ * 「帰納変数 - 定数」なら 1 を返し、定数の分を
+ * *off に入れる */
+static int scan_index_form(int idx, int *off) {
+    if (node_kind[idx] == NODE_VAR &&
+        node_val[idx] == scan_var) {
+        *off = 0;
+        return 1;
+    }
+    if (node_kind[idx] == NODE_ADD) {
+        int l = node_lhs[idx];
+        int r = node_rhs[idx];
+        if (node_kind[l] == NODE_VAR &&
+            node_val[l] == scan_var &&
+            node_kind[r] == NODE_NUM) {
+            *off = node_val[r];
+            return 1;
+        }
+        if (node_kind[r] == NODE_VAR &&
+            node_val[r] == scan_var &&
+            node_kind[l] == NODE_NUM) {
+            *off = node_val[l];
+            return 1;
+        }
+    }
+    if (node_kind[idx] == NODE_SUB) {
+        int l = node_lhs[idx];
+        if (node_kind[l] == NODE_VAR &&
+            node_val[l] == scan_var &&
+            node_kind[node_rhs[idx]] == NODE_NUM) {
+            *off = -node_val[node_rhs[idx]];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* NODE_ASSIGN の右辺が「帰納変数 ± 定数」の形か
+ * 見て、合えば変更箇所としてステージする。
+ * 合わなければ候補を落とす */
+static void scan_assign(int node) {
+    int rhs = node_lhs[node];
+    int k = node_kind[rhs];
+    if (k == NODE_ADD) {
+        int l = node_lhs[rhs];
+        int r = node_rhs[rhs];
+        if (node_kind[l] == NODE_VAR &&
+            node_val[l] == scan_var &&
+            node_kind[r] == NODE_NUM) {
+            scan_add_mod(node, node_val[r]);
+            return;
+        }
+        if (node_kind[r] == NODE_VAR &&
+            node_val[r] == scan_var &&
+            node_kind[l] == NODE_NUM) {
+            scan_add_mod(node, node_val[l]);
+            return;
+        }
+    }
+    if (k == NODE_SUB) {
+        int l = node_lhs[rhs];
+        if (node_kind[l] == NODE_VAR &&
+            node_val[l] == scan_var &&
+            node_kind[node_rhs[rhs]] == NODE_NUM) {
+            scan_add_mod(node, -node_val[node_rhs[rhs]]);
+            return;
+        }
+    }
+    scan_bad = 1;
+}
+
+/* ループの部分木を歩く。候補集め (scan_var = -1)
+ * では変更される変数を集め、候補が決まった後は
+ * 変更箇所の検証とステージ、基底集めを同時に行う。
+ * 辿る欄の規則は reg_walk と同じ (使わない欄の 0 を
+ * 辿ると、実在の葉であるノード0 に吸い寄せられる) */
+static void loop_scan(int node) {
+    if (node < 0)
+        return;
+    int k = node_kind[node];
+    if (scan_mark_hot &&
+        (k == NODE_VAR || k == NODE_ASSIGN ||
+         k == NODE_PREINC || k == NODE_POSTINC ||
+         k == NODE_PREDEC || k == NODE_POSTDEC ||
+         k == NODE_VA_START || k == NODE_VA_ARG ||
+         (k == NODE_PINDEX && scan_mark_pindex))) {
+        /* 見回り中: この部分木 (= ループの中) で
+         * 参照・変更される変数に印を付ける */
+        int hv = node_val[node];
+        if (hv >= 0 && hv < 1280)
+            evict_hot_bits[hv >> 3] =
+                (char)(evict_hot_bits[hv >> 3] |
+                       (1 << (hv & 7)));
+    }
+    if (k == NODE_ASSIGN) {
+        if (scan_var < 0)
+            scan_add_cand(node_val[node]);
+        else if (node_val[node] == scan_var)
+            scan_assign(node);
+    }
+    if (k == NODE_PREINC || k == NODE_POSTINC ||
+        k == NODE_PREDEC || k == NODE_POSTDEC) {
+        if (scan_var < 0)
+            scan_add_cand(node_val[node]);
+        else if (node_val[node] == scan_var) {
+            if (k == NODE_PREINC || k == NODE_POSTINC)
+                scan_add_mod(node, 1);
+            else
+                scan_add_mod(node, -1);
+        }
+    }
+    if (k == NODE_VA_START || k == NODE_VA_ARG) {
+        /* va_* (v66): ap の書き換えは変更として数える
+         * (候補集めに載せ、帰納変数そのものが書き換わる
+         * 形は変換を落とす) */
+        if (scan_var < 0)
+            scan_add_cand(node_val[node]);
+        else if (node_val[node] == scan_var)
+            scan_bad = 1;
+    }
+    if (scan_var >= 0 && k == NODE_INDEX) {
+        int off = 0;
+        if (arr_cols[node_val[node]] == 0 &&
+            scan_index_form(node_rhs[node], &off))
+            scan_add_base(0, node_val[node],
+                          arr_esize[node_val[node]]);
+    }
+    if (scan_var >= 0 && k == NODE_PINDEX) {
+        int off = 0;
+        if (scan_index_form(node_rhs[node], &off))
+            scan_add_base(1, node_val[node],
+                          elem_esize(node));
+    }
+    if (scan_var >= 0 && k == NODE_INDEX_STORE) {
+        int off = 0;
+        if (arr_cols[node_val[node]] == 0 &&
+            scan_index_form(node_lhs[node], &off))
+            scan_add_base(0, node_val[node],
+                          arr_esize[node_val[node]]);
+    }
+    if (k == NODE_NUM || k == NODE_VAR || k == NODE_STR ||
+        k == NODE_ARRAY || k == NODE_FADDR ||
+        k == NODE_NUMFP || k == NODE_BREAK ||
+        k == NODE_CONTINUE || k == NODE_DECL ||
+        k == NODE_VDECL || k == NODE_PREINC ||
+        k == NODE_POSTINC || k == NODE_PREDEC ||
+        k == NODE_POSTDEC || k == NODE_VA_START ||
+        k == NODE_VA_ARG || k == NODE_VA_END) {
+        /* 葉と宣言: 子の欄は使われていない */
+    } else if (k == NODE_DEREF || k == NODE_ASSIGN ||
+               k == NODE_PUTC || k == NODE_CALL ||
+               k == NODE_NOT || k == NODE_NEG ||
+               k == NODE_RETURN || k == NODE_ADDR ||
+               k == NODE_EPRE || k == NODE_EPOST ||
+               k == NODE_BITNOT || k == NODE_SYSCALL3 ||
+               k == NODE_CAST || k == NODE_MEMBER ||
+               k == NODE_CASE) {
+        loop_scan(node_lhs[node]);
+    } else if (k == NODE_INDEX || k == NODE_ROWADDR ||
+               k == NODE_PINDEX) {
+        loop_scan(node_rhs[node]);
+    } else if (k == NODE_FORSTEP) {
+        loop_scan(node_val[node]);
+    } else if (k == NODE_IF || k == NODE_FOR ||
+               k == NODE_COND) {
+        loop_scan(node_lhs[node]);
+        loop_scan(node_rhs[node]);
+        loop_scan(node_val[node]);
+    } else {
+        loop_scan(node_lhs[node]);
+        loop_scan(node_rhs[node]);
+    }
+    loop_scan(node_next[node]);
+}
+
+/* 変数 v が帰納変数の候補かどうか */
+static int loop_ind_eligible(int v, int f) {
+    if (var_owner[v] != f)
+        return 0;
+    if (var_plevel[v] != 0)
+        return 0;  /* ポインタ変数は ++ の歩幅が
+                    * 値の変化量と一致しない */
+    if (var_struct[v] > 0)
+        return 0;  /* 構造体の値 */
+    if (var_value_etype(v) & 64)
+        return 0;  /* double */
+    if (var_addrtaken[v])
+        return 0;
+    return 1;
+}
+
+/* ループ1つのポインタ表のステージ */
+static int st_np;
+static char st_pkind[24];
+static int st_pbase[24];
+static int st_pind[24];
+static char st_pesz[24];
+static int plan_f;
+
+/* ループ (node) を調べ、ポインタの組をステージに
+ * 寄せて数を返す。変更箇所の記録はその場で
+ * 全体表へ入れる */
+static int loop_plan_one(int node) {
+    st_np = 0;
+    scan_var = -1;
+    scan_ncand = 0;
+    loop_scan(node_lhs[node]);
+    loop_scan(node_rhs[node]);
+    for (int ci = 0; ci < scan_ncand; ci++) {
+        int v = scan_cand[ci];
+        if (!loop_ind_eligible(v, plan_f))
+            continue;
+        scan_var = v;
+        scan_bad = 0;
+        scan_nmod = 0;
+        scan_nbase = 0;
+        loop_scan(node_lhs[node]);
+        loop_scan(node_rhs[node]);
+        if (scan_bad || scan_nmod == 0 ||
+            scan_nbase == 0)
+            continue;
+        if (xform_nmods + scan_nmod > cap_xmods)
+            continue;  /* 記録が入り切らない候補は
+                        * 諦める (安全側) */
+        for (int m = 0; m < scan_nmod; m++) {
+            int found = 0;
+            for (int e = 0; e < xform_nmods; e++) {
+                if (xform_mod_node[e] == scan_mnode[m] &&
+                    xform_mod_var[e] == v &&
+                    xform_mod_delta[e] == scan_mdelta[m])
+                    found = 1;
+            }
+            if (!found) {
+                xform_mod_node[xform_nmods] =
+                    scan_mnode[m];
+                xform_mod_var[xform_nmods] = v;
+                xform_mod_delta[xform_nmods] =
+                    scan_mdelta[m];
+                xform_nmods = xform_nmods + 1;
+            }
+        }
+        for (int b = 0; b < scan_nbase; b++) {
+            int found = 0;
+            for (int j = 0; j < st_np; j++) {
+                if (st_pkind[j] == scan_bkind[b] &&
+                    st_pbase[j] == scan_bid[b] &&
+                    st_pind[j] == v)
+                    found = 1;
+            }
+            if (!found && st_np < 24) {
+                st_pkind[st_np] = scan_bkind[b];
+                st_pbase[st_np] = scan_bid[b];
+                st_pind[st_np] = v;
+                st_pesz[st_np] = scan_besz[b];
+                st_np = st_np + 1;
+            }
+        }
+    }
+    return st_np;
+}
+
+/* 文の並びを歩いてループを探す。enclosing は
+ * 外側の有効なループが末尾の空き席に使っている
+ * ポインタ数、lent_mask は外側のループが貸し出し
+ * 中の席の印 (割り付け順のビット集合。見回りでは
+ * 使わない) */
+static int plan_assigned;
+static int plan_max_end;
+/* レジスタートレードオフ (v59): 見回りの状態。
+ * 見回り中はポインタ表へ入れず、予算で落ちる
+ * ループの不足分 (survey_need) だけを数える */
+static int plan_survey;
+static int survey_need;
+
+/* レジスタ番号から割り付け順 (0〜10) へ戻す */
+static int reg_slot_index(int reg) {
+    if (reg == REG_S1)
+        return 0;
+    return reg - 17;
+}
+
+/* ループ (node) の中で参照される割り付け済み変数の
+ * 席の印を返す (v62)。走査は loop_scan の見回りの
+ * 印 (evict_hot_bits) を使い回す。歩くポインタの
+ * 材料 (帰納変数と、基底になるポインタ変数) は
+ * 入口の初期化で読むので、熱いものとして足す */
+static int plan_loop_hotmask(int node) {
+    for (int b = 0; b < 160; b++)
+        evict_hot_bits[b] = 0;
+    scan_mark_hot = 1;
+    scan_mark_pindex = 1;
+    loop_scan(node_lhs[node]);
+    loop_scan(node_rhs[node]);
+    scan_mark_hot = 0;
+    scan_mark_pindex = 0;
+    int mask = 0;
+    for (int v = 0; v < nvar; v++) {
+        if (var_owner[v] != plan_f || var_reg[v] == 0)
+            continue;
+        if (evict_is_hot(v))
+            mask = mask | (1 << reg_slot_index(var_reg[v]));
+    }
+    for (int j = 0; j < st_np; j++) {
+        if (var_reg[st_pind[j]] != 0)
+            mask = mask |
+                (1 << reg_slot_index(var_reg[st_pind[j]]));
+        if (st_pkind[j] == 1 &&
+            var_reg[st_pbase[j]] != 0)
+            mask = mask |
+                (1 << reg_slot_index(var_reg[st_pbase[j]]));
+    }
+    return mask;
+}
+
+static void loop_plan_visit(int head, int enclosing,
+                            int lent_mask) {
+    for (int s = head; s != -1; s = node_next[s]) {
+        int k = node_kind[s];
+        if (k == NODE_IF) {
+            loop_plan_visit(node_rhs[s], enclosing,
+                            lent_mask);
+            loop_plan_visit(node_val[s], enclosing,
+                            lent_mask);
+        } else if (k == NODE_SWITCH) {
+            for (int g = node_rhs[s]; g != -1;
+                 g = node_next[g])
+                loop_plan_visit(node_lhs[g], enclosing,
+                                lent_mask);
+        } else if (k == NODE_WHILE ||
+                   k == NODE_DOWHILE ||
+                   k == NODE_FOR) {
+            int np = loop_plan_one(s);
+            int add_tail = 0;
+            int add_mask = 0;
+            if (plan_survey) {
+                /* 見回り (v59): 不足分 = そのループと
+                 * 祖先の np の合計 - 空き席、の最大値。
+                 * enclosing は祖先の np の合計として
+                 * 渡ってくる (上限の見積もり) */
+                if (np > 0) {
+                    int need = enclosing + np -
+                        (11 - plan_assigned);
+                    if (need > survey_need)
+                        survey_need = need;
+                    add_tail = np;
+                }
+            } else if (np > 0 &&
+                xform_nloops < cap_xloops &&
+                xform_nptrs + np <= cap_xptrs) {
+                /* レジスタ圧の緩和 (v62): 末尾の空き席
+                 * で足りなければ、本体で使われて
+                 * いない割り付け済み変数を最大3個
+                 * 退避して席を貸す */
+                int freetail = 11 - plan_assigned -
+                    enclosing;
+                int tail_take = np;
+                if (tail_take > freetail)
+                    tail_take = freetail;
+                int need = np - tail_take;
+                int vict[3];
+                int nvict = 0;
+                int ok = 1;
+                if (need > 3)
+                    ok = 0;
+                if (ok && need > 0) {
+                    int hot = plan_loop_hotmask(s);
+                    while (nvict < need) {
+                        int best = -1;
+                        for (int v = 0; v < nvar; v++) {
+                            if (var_owner[v] != plan_f ||
+                                var_reg[v] == 0)
+                                continue;
+                            int si =
+                                reg_slot_index(var_reg[v]);
+                            if (si < 0 || si > 10)
+                                continue;
+                            if ((hot >> si) & 1)
+                                continue;
+                            if ((lent_mask >> si) & 1)
+                                continue;
+                            if ((add_mask >> si) & 1)
+                                continue;
+                            if (best < 0 ||
+                                var_refcount[v] <
+                                    var_refcount[best])
+                                best = v;
+                        }
+                        if (best < 0) {
+                            ok = 0;
+                            break;
+                        }
+                        vict[nvict] = best;
+                        nvict = nvict + 1;
+                        add_mask = add_mask |
+                            (1 << reg_slot_index(
+                                 var_reg[best]));
+                    }
+                    if (xform_nvict + nvict > cap_xloops)
+                        ok = 0;
+                }
+                if (ok) {
+                    int li = xform_nloops;
+                    xform_nloops = xform_nloops + 1;
+                    xform_loop_node[li] = s;
+                    xform_loop_first[li] = xform_nptrs;
+                    xform_loop_cnt[li] = np;
+                    xform_loop_vfirst[li] = xform_nvict;
+                    xform_loop_vcnt[li] = nvict;
+                    for (int j = 0; j < np; j++) {
+                        xform_ptr_kind[xform_nptrs] =
+                            st_pkind[j];
+                        xform_ptr_base[xform_nptrs] =
+                            st_pbase[j];
+                        xform_ptr_ind[xform_nptrs] =
+                            st_pind[j];
+                        xform_ptr_esz[xform_nptrs] =
+                            st_pesz[j];
+                        if (j < tail_take)
+                            xform_ptr_slot[xform_nptrs] =
+                                plan_assigned +
+                                enclosing + j;
+                        else
+                            xform_ptr_slot[xform_nptrs] =
+                                reg_slot_index(var_reg[
+                                    vict[j - tail_take]]);
+                        xform_nptrs = xform_nptrs + 1;
+                    }
+                    for (int j = 0; j < nvict; j++) {
+                        xform_vict_var[xform_nvict] =
+                            vict[j];
+                        xform_nvict = xform_nvict + 1;
+                    }
+                    if (plan_assigned + enclosing +
+                        tail_take > plan_max_end)
+                        plan_max_end = plan_assigned +
+                            enclosing + tail_take;
+                    add_tail = tail_take;
+                } else
+                    add_mask = 0;
+            }
+            loop_plan_visit(node_rhs[s],
+                            enclosing + add_tail,
+                            lent_mask | add_mask);
+        }
+    }
+}
+
+/* 関数 f のループ最適化の計画。割り付け (assigned 本)
+ * の後ろの s レジスタをポインタに使い、退避本数が
+ * 増えたら func_saved_regs へ反映する */
+static void loop_plan(int f, int assigned) {
+    plan_f = f;
+    plan_assigned = assigned;
+    plan_max_end = assigned;
+    loop_plan_visit(func_body[f], 0, 0);
+    if (plan_max_end > assigned)
+        func_saved_regs[f] = plan_max_end;
+}
+
+/* 関数 f の割り付け計画 (一度だけ作り、使い回す) */
+void func_reg_plan(int f) {
+    if (f < 0 || reg_plan_done[f])
+        return;
+    reg_plan_done[f] = 1;
+    /* インライン化 (v58): 複製変数でフレームが
+     * 増えるので、割り付けより先に計画する */
+    inline_plan(f);
+    func_saved_regs[f] = 0;
+    if (func_body[f] < 0)
+        return;  /* 宣言だけの関数 */
+    int v;
+    for (v = 0; v < nvar; v++) {
+        if (var_owner[v] == f) {
+            var_refcount[v] = 0;
+            var_addrtaken[v] = 0;
+            var_reg[v] = 0;
+        }
+    }
+    reg_walk(func_body[f]);
+    /* 参照の多い順に最大11個。同数なら変数番号の
+     * 小さい方を先に (決定的にするため) */
+    int assigned = 0;
+    while (assigned < 11) {
+        int best = -1;
+        for (v = 0; v < nvar; v++) {
+            if (!reg_eligible(v, f) || var_reg[v] != 0)
+                continue;
+            if (best < 0 ||
+                var_refcount[v] > var_refcount[best])
+                best = v;
+        }
+        if (best < 0)
+            break;
+        var_reg[best] = saved_reg_no(assigned);
+        assigned = assigned + 1;
+    }
+    func_saved_regs[f] = assigned;
+    /* レジスタートレードオフ (v59、設計は
+     * doc/reg-tradeoff.md): 割り付けが場所を
+     * 使い切って歩くポインタが入らないとき、
+     * 帰納変数ではない割り付けを参照の少ない
+     * 順に最大2個外し、席を詰め直してポインタに
+     * 明け渡す。まず見回りで不足分を数える
+     * (変更箇所の記録は見回りの副作用で残り、
+     * 外す相手の判定に使う) */
+    if (assigned > 0) {
+        int mark = xform_nmods;
+        plan_f = f;
+        plan_assigned = assigned;
+        plan_survey = 1;
+        survey_need = 0;
+        for (int b = 0; b < 160; b++)
+            evict_hot_bits[b] = 0;
+        scan_mark_hot = 1;
+        loop_plan_visit(func_body[f], 0, 0);
+        scan_mark_hot = 0;
+        plan_survey = 0;
+        if (survey_need > 0) {
+            int want = survey_need;
+            if (want > 2)
+                want = 2;
+            int evicted = 0;
+            while (evicted < want) {
+                int best = -1;
+                for (v = 0; v < nvar; v++) {
+                    if (var_owner[v] != f ||
+                        var_reg[v] == 0)
+                        continue;
+                    /* 帰納変数は外さない (ループの
+                     * 中で毎周触るので、メモリへ
+                     * 落とす損がポインタの得を
+                     * 食い潰す) */
+                    int is_ind = 0;
+                    for (int e = mark;
+                         e < xform_nmods; e++) {
+                        if (xform_mod_var[e] == v)
+                            is_ind = 1;
+                    }
+                    if (is_ind)
+                        continue;
+                    /* ループの中で参照される変数も
+                     * 外さない (v59 の実測の教訓:
+                     * 静的な参照回数が少なくても、
+                     * 参照がループの中にあれば動的な
+                     * 交通が多く、メモリへ落とす損が
+                     * ポインタの得を食い潰す。
+                     * doc/reg-tradeoff.md の実測節) */
+                    if (evict_is_hot(v))
+                        continue;
+                    if (best < 0 ||
+                        var_refcount[v] <
+                            var_refcount[best] ||
+                        (var_refcount[v] ==
+                             var_refcount[best] &&
+                         var_reg[v] > var_reg[best]))
+                        best = v;
+                }
+                if (best < 0)
+                    break;
+                var_reg[best] = 0;
+                evicted = evicted + 1;
+            }
+            if (evicted > 0) {
+                /* 席を詰め直す: 序文・終文は
+                 * saved_reg_no(0..本数-1) を連続で
+                 * 退避する決まりなので、穴を残せない。
+                 * レジスタ番号の大小は割り付け順と
+                 * 一致する (s1=9、s2..s11=18..27) ので、
+                 * 番号の小さい順に詰めれば順序が保てる */
+                int slot = 0;
+                for (int s2 = 0; s2 < assigned; s2++) {
+                    for (v = 0; v < nvar; v++) {
+                        if (var_owner[v] == f &&
+                            var_reg[v] ==
+                                saved_reg_no(s2)) {
+                            var_reg[v] =
+                                saved_reg_no(slot);
+                            slot = slot + 1;
+                        }
+                    }
+                }
+                assigned = slot;
+                func_saved_regs[f] = assigned;
+            }
+        }
+    }
+    /* ループ最適化 (v57): 歩くポインタの計画。
+     * 退避本数が増えることがある */
+    loop_plan(f, assigned);
+}

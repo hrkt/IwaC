@@ -18,12 +18,16 @@
 # ストリーミング化 (doc/nori-streaming.md) で、
 # コード置き場・文字列置き場・再配置表は消えた。
 # 残る容量プロファイル (標準 → 断片):
-#   名前表         4096 → 896 (配列 17 本とも。
+#   名前表         4096 → 1024 (配列 17 本とも。
 #     v56 で 640 → 704、v57 で 768、v58 で 896:
-#     名前の数が 765 になり上限に近づいた)
-#   登録順         4096 → 3328 (v56 で 2688 →
-#     2816、v57 で 3072、v58 で 3328: 断片が
-#     1つ増えて登録が増えた)
+#     名前の数が 765 になり上限に近づいた。v67 で
+#     実測 889 になり上限 896 まで残り 7 だったため
+#     1,024 へ引き上げ)
+#   登録順         4096 → 4096 (v56 で 2688 →
+#     2816、v57 で 3072、v58 で 3328、v59 以降
+#     3,584。v67 で断片が 13 個になり実測 3,761
+#     で上限 3,584 を超えたため、標準値 4,096 に
+#     戻した。断片が 1 つ増えると約 285 増える)
 #   シンボル表の鏡 8192 → 3072 (esym。実測 2,853
 #     は 03-gen で、v58 でインライン化の名前と
 #     関数が増えた)
@@ -62,6 +66,13 @@
 set -e
 cd "$(dirname "$0")"
 
+# 連結 (cat ../src/0*.c) の並びは C ロケール依存
+# (en_US.UTF-8 では 02b-decl.c が 02-parse.c より
+# 先に来て未定義エラーになる)。呼び出し元の環境に
+# 頼らず、ここで固定する。
+LC_ALL=C
+export LC_ALL
+
 HOSTCC=${HOSTCC:-gcc}
 echo "build-frag (nori): HOSTCC=$HOSTCC"
 
@@ -70,6 +81,10 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 cp nori.c "$WORK/"
 
+# 置換は sed で行う (perl の \Q...\E 相当を手で逃がす)。
+# perl は使わない: 最小構成のマシン (machine1 の OL8)
+# には perl が無く、段6 が「command not found」で
+# 止まるため。sed は POSIX でどこにでもある。
 apply() {
     file=$1; from=$2; to=$3; want=$4
     n=$(grep -c -F -- "$from" "$WORK/$file" || true)
@@ -77,15 +92,18 @@ apply() {
         echo "build-frag (nori): $file の '$from' が $n 件 (期待 $want 件)。本体が変わったかもしれないので止まります" >&2
         exit 1
     fi
-    FROM="$from" TO="$to" perl -pi -e 's/\Q$ENV{FROM}\E/$ENV{TO}/g' "$WORK/$file"
+    esc_pat=$(printf '%s' "$from" | sed 's/[][\.*^$|]/\\&/g')
+    esc_rep=$(printf '%s' "$to" | sed 's/[&\\|]/\\&/g')
+    sed -i "s|$esc_pat|$esc_rep|g" "$WORK/$file"
     echo "build-frag (nori): $file: '$from' → '$to' ($n 件)"
 }
 
 # 名前表: まず登録順 (seq) を名指しで替えてから残りを一括
-apply nori.c 'seq_sym[4096]' 'seq_sym[3584]' 1
-apply nori.c 'MAX_SEQ = 4096' 'MAX_SEQ = 3584' 1
-apply nori.c '[4096]' '[896]' 17
-apply nori.c 'MAX_SYM = 4096' 'MAX_SYM = 896' 1
+# 名前表は 1,024 へ。seq_sym だけは登録順 (標準値
+# 4,096) のままにするため、一括置換のあとで戻す
+apply nori.c '[4096]' '[1024]' 18
+apply nori.c 'seq_sym[1024]' 'seq_sym[4096]' 1
+apply nori.c 'MAX_SYM = 4096' 'MAX_SYM = 1024' 1
 # オブジェクト1つのシンボル表の鏡 (esym、v46 で穴の表と分離)
 apply nori.c 'esym_tag[8192]' 'esym_tag[3072]' 1
 apply nori.c 'esym_sym[8192]' 'esym_sym[3072]' 1
@@ -120,7 +138,7 @@ cat ../src/0*.c > "$WORK/iwac_all.c"
 "$HOSTCC" -std=c11 -Wall -Wextra -O2 -o "$WORK/iwac-std" "$WORK/iwac_all.c"
 mkdir -p "$WORK/objs"
 OBJS=""
-for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 04-encode 05-input 06-preproc 07-main; do
+for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
     "$WORK/iwac-std" --kosaba --elf ../src/decls.c ../src/$f.c > "$WORK/objs/$f.eo"
     OBJS="$OBJS objs/$f.eo"
 done

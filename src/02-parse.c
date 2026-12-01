@@ -729,6 +729,10 @@ static char smem_struct[160];  /* 構造体番号 + 1 (0 = なし) */
 static int smem_count[160];
 static char smem_fsig[160];   /* メンバが関数ポインタなら
                              * 署名番号 + 1 (v44、0 = なし) */
+static int smem_bitoff[160];  /* ビットフィールドのユニット
+                             * 内のビット位置 (v67) */
+static int smem_bitw[160];    /* ビットフィールドの幅
+                             * (0 = 通常のメンバ、v67) */
 static int nsmem;
 
 /* --- enum の名簿 (v47、設計は doc/enum-union.md) ---
@@ -2231,7 +2235,13 @@ static int parse_unary_expr(void) {
             errmsg = "& の相手は変数か配列か要素だけです";
             return -1;
         }
-        /* is_elem_node にはメンバも含まれる (v37) */
+        /* is_elem_node にはメンバも含まれる (v37)。
+         * ビットフィールドの住所だけは取れない (v67) */
+        if ((ok == NODE_MEMBER || ok == NODE_MELEM) &&
+            smem_bitw[node_val[operand]] > 0) {
+            errmsg = "ビットフィールドの住所は取れません";
+            return -1;
+        }
         return new_node(NODE_ADDR, 0, operand, 0);
     }
     if (*cur == '!' && cur[1] != '=') {

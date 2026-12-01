@@ -2350,6 +2350,39 @@ iwac2.elf と iwac3.elf がバイト単位で一致 ＝ 固定点！</pre>
   消せます。</p></div>
 </section>
 
+<!-- ================= v67 ================= -->
+<section class="phase" id="v67">
+  <div class="head"><span class="badge b-v4">v67</span><h2>ビットフィールド — 構造体のメンバに幅を持たせる</h2></div>
+  <p class="goal-line">目標：<b><code>unsigned orphanTrigger: 1;</code> のような実コードのメンバを書けるようにする。</b></p>
+  <p>ビットの詰め方は処理系定義なので、iwac の決めを
+  doc/bitfields.md に置きました。ユニットは宣言型
+  そのもので、同じ型のビットフィールドが連続すれば
+  入る限り分け合い、入り切らなければその型の境界に
+  そろえた新しいユニットから始めます。メンバ表は
+  <code>smem_off</code> にユニットの位置を持ち、幅と
+  ビット位置は新しい表 <code>smem_bitw</code> /
+  <code>smem_bitoff</code> に持ちます。新しいノード種は
+  作っていません。読みはユニットを読み、左へ寄せて
+  余分を落とし、フィールドの符号に合わせてシフトで
+  戻します。書きはユニットを読み直し、フィールドの
+  ビットだけマスクで差し替えて書き戻す
+  read-modify-write です。代入・初期化子・
+  <code>++</code> / <code>--</code> がすべてこの経路に
+  乗ります。住所取りは C と同じくエラーです。</p>
+  <div>
+    <span class="chip">ユニットは宣言型</span><span class="chip">読みは2回のシフト</span><span class="chip">書きは read-modify-write</span><span class="chip">ノード種は増やさない</span>
+  </div>
+  <div class="learn"><p><b class="title">ここでの学び：</b>
+  実測で見つけた既存の癖として、<code>unsigned
+  int32</code> と2語で書くと unsigned の印が落ちて
+  符号つきになります (parse_type が幅つきの型タグを
+  優先し、古典スペルの印を見ない)。符号なしの幅つきは
+  <code>uint32</code> と1語で書くのが iwac の正規の
+  綴りで、ビットフィールドの符号も宣言の綴りそのまま
+  で決まります。最初はこれに気づかず、切り出しの符号
+  拡張を疑って時間を溶かしました。</p></div>
+</section>
+
 <!-- ================= v66 ================= -->
 <section class="phase" id="v66">
   <div class="head"><span class="badge b-v4">v66</span><h2>可変長引数 — printf 形式の関数を書く</h2></div>

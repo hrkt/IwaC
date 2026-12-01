@@ -17,7 +17,18 @@ OS上のシェルからコンパイラを実行して Hello World をコンパ�
 [`doc/riscv-basics.md`](doc/riscv-basics.md) にまとめた
 （命令の区画、即値で値を運ぶ仕組み、レジスタに乗る値）。
 
-## 現在地: v66（可変長引数）を main に追加
+## 現在地: v67（ビットフィールド）を main に追加
+
+構造体のメンバに `: 幅` を付けられるように
+なった（設計は doc/bitfields.md）。ユニットは
+宣言型そのもので、同じ型が連続すれば分け合い、
+入り切らなければ次のユニットへ。読みは
+ユニットから切り出し、書きは読み直して
+差し替える。住所取りはエラー。残る小物は
+goto、3 次元以上の配列、ローカル配列の
+初期化子。
+
+## v66（可変長引数）は main にマージ済み
 
 `...` で終わる関数（printf 形式）が書けるように
 なった（設計は doc/varargs.md）。呼び出しは
@@ -26,9 +37,7 @@ va_end は組み込みで出す（va_list はただの
 ポインタ）。名前なし引数には既定の格上げが
 かかり、va_arg で読めるのは int32 / int64 /
 double / ポインタだけ。va_* を含む関数は
-インライン化の対象外。SQLite の階段の2段目
-だが、SQLite 自体は一旦置いて、次は
-ビットフィールドの予定。
+インライン化の対象外。
 
 ## v65（上限の malloc 化とプリセット）は main にマージ済み
 
@@ -492,7 +501,7 @@ iwac hello.c > hello.bin
 ./build.sh
 ```
 
-本体は `src/` の11断片（01-head.c 〜 07-main.c と 02b-decl.c、02c-fpconv.c、03-genstmt.c、03b-genfp.c）に分かれて
+本体は `src/` の13断片（01-head.c 〜 07-main.c と 02b-decl.c、02c-fpconv.c、03-geninl.c、03-genstmt.c、03b-genfp.c、03c-regplan.c）に分かれて
 いて、build.sh が番号順に連結した `iwac_all.c` を gcc で
 コンパイルする（`#include` を使わない約束のための形。
 手でやるなら `cat src/0*.c > iwac_all.c` してから
