@@ -81,10 +81,19 @@ static int gen_cond_expr(int node) {
     return 1;
 }
 
-/* 条件分岐を置き、飛び先のパッチリストに繋ぐ */
+/* 条件分岐を置き、飛び先のパッチリストに繋ぐ。
+ * 命令表が一杯で分岐が落ちたときは繋がない
+ * (emit_patch_jump と同じ約束)。落ちた分岐の番号は
+ * nasm = cap_insts になり、繋ぐと patch_next の
+ * 範囲外を書き、同じ番号が2回繋がると鎖が自分自身を
+ * 指して apply_patches が回り続ける (v67 の検証で
+ * 断片コンパイルが止まらなくなった原因) */
 static void emit_patch_branch(int op, int rs1, int rs2,
                               int *head) {
     int i = emit_branch(op, rs1, rs2);
+    if (i >= cap_insts)
+        return;  /* 表が一杯で push が止まった。生成の
+                  * 最後に「命令が多すぎます」になる */
     patch_next[i] = *head;
     *head = i;
 }
@@ -740,7 +749,8 @@ static int gen_stmt(int node) {
             if (!gen_stmt(s))
                 return 0;
         }
-        asm_imm[jal_index] = nasm;
+        if (jal_index < cap_insts)
+            asm_imm[jal_index] = nasm;
         return 1;
     }
     if (kind == NODE_WHILE) {
@@ -1063,12 +1073,17 @@ static int gen_switch(int node) {
         }
         asm_push(OP_SUB, REG_T1, REG_T1, REG_T2, 0);
         int s = emit_beq_t1z();
-        patch_next[s] = -1;
-        if (head < 0)
-            head = s;
-        else
-            patch_next[tail] = s;
-        tail = s;
+        /* 命令表が一杯で分岐が落ちたら繋がない
+         * (emit_patch_branch と同じ約束。繋ぐと鎖が
+         * 自分自身を指して回り続ける) */
+        if (s < cap_insts) {
+            patch_next[s] = -1;
+            if (head < 0)
+                head = s;
+            else
+                patch_next[tail] = s;
+            tail = s;
+        }
     }
     /* どれにも合わなければ default 群 (あれば) か末尾へ */
     int miss = nasm;
@@ -1086,9 +1101,14 @@ static int gen_switch(int node) {
     int def_target = -1;
     for (int g = node_rhs[node]; g != -1; g = node_next[g]) {
         if (node_rhs[g] == 0) {
-            /* この case への分岐の飛び先をここに確定 */
-            asm_imm[site] = nasm;
-            site = patch_next[site];
+            /* この case への分岐の飛び先をここに確定。
+             * 命令表が一杯で繋げなかった分岐があると
+             * 鎖が途中で切れている (site が -1) ので、
+             * そのときは書かない */
+            if (site >= 0) {
+                asm_imm[site] = nasm;
+                site = patch_next[site];
+            }
         } else {
             def_target = nasm;  /* default 群の頭を控える */
         }
@@ -1097,10 +1117,12 @@ static int gen_switch(int node) {
                 return 0;
         }
     }
-    if (def_target >= 0)
-        asm_imm[miss] = def_target;
-    else
-        asm_imm[miss] = nasm;
+    if (miss < cap_insts) {
+        if (def_target >= 0)
+            asm_imm[miss] = def_target;
+        else
+            asm_imm[miss] = nasm;
+    }
     apply_patches(sw_break_head[sw_depth], nasm);
     sw_depth--;
     ctrl_depth--;
@@ -1893,6 +1915,10 @@ static int gen_all(void) {
          * 番号 × 4。分け方は gen_load_addr と同じ */
         for (int i = 0; i < dfaddr_n; i++) {
             int site = dfaddr_site[i];
+            /* 命令表が一杯で組の後半が落ちた控えは
+             * 埋めない (bake_daddr と同じ約束) */
+            if (site + 1 >= cap_insts)
+                continue;
             unsigned int pc = LOAD_BASE +
                               (unsigned int)site * 4u;
             unsigned int addr = LOAD_BASE +

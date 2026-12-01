@@ -627,6 +627,11 @@ void bake_daddr(void) {
     int i;
     for (i = 0; i < obj_nreloc; i++) {
         int site = obj_reloc_site[i];
+        /* 命令表が一杯で組の後半が落ちた控えは埋めない
+         * (asm_imm の範囲外になる。生成の最後に
+         * 「命令が多すぎます」になる) */
+        if (site + 1 >= cap_insts)
+            continue;
         unsigned int addr = daddr_resolve(obj_reloc_kind[i],
                                           obj_reloc_idx[i]);
         unsigned int pc = LOAD_BASE + (unsigned int)site * 4u;
@@ -1867,9 +1872,14 @@ static int gen_expr(int node) {
         asm_push(OP_SLTU, REG_T1, REG_ZERO, REG_T1, 0);
         int e_jump = nasm;
         asm_push(OP_JAL, 0, 0, 0, 0);
-        asm_imm[f_jump] = nasm;
+        /* 命令表が一杯だと飛び先の番号が cap_insts に
+         * なる。asm_imm の範囲外は書かない (生成の最後に
+         * 「命令が多すぎます」になる。|| 側も同じ) */
+        if (f_jump < cap_insts)
+            asm_imm[f_jump] = nasm;
         asm_push(OP_ADDI, REG_T1, REG_ZERO, 0, 0);
-        asm_imm[e_jump] = nasm;
+        if (e_jump < cap_insts)
+            asm_imm[e_jump] = nasm;
         return 1;
     }
     if (node_kind[node] == NODE_LOR) {
@@ -1889,13 +1899,15 @@ static int gen_expr(int node) {
         asm_push(OP_ADDI, REG_T1, REG_ZERO, 0, 1);
         int e_jump = nasm;
         asm_push(OP_JAL, 0, 0, 0, 0);
-        asm_imm[r_jump] = nasm;
+        if (r_jump < cap_insts)
+            asm_imm[r_jump] = nasm;
         if (!gen_expr(node_rhs[node]))
             return 0;
         if (node_etype[node_rhs[node]] & 64)
             emit_fp_bool();
         asm_push(OP_SLTU, REG_T1, REG_ZERO, REG_T1, 0);
-        asm_imm[e_jump] = nasm;
+        if (e_jump < cap_insts)
+            asm_imm[e_jump] = nasm;
         return 1;
     }
     if (node_kind[node] == NODE_NOT) {
@@ -1974,7 +1986,8 @@ static int gen_expr(int node) {
         if ((node_etype[node] & 64) &&
             !(node_etype[node_rhs[node]] & 64))
             emit_cvt_d(REG_FT0, REG_T1, node_etype[node_rhs[node]]);
-        asm_imm[e_jump] = nasm;
+        if (e_jump < cap_insts)
+            asm_imm[e_jump] = nasm;
         return 1;
     }
     if (node_kind[node] == NODE_NEG) {

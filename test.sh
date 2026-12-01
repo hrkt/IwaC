@@ -4383,4 +4383,30 @@ check_error 'struct E { double d: 3; }; int main() { return 0; }' "v67: double �
 check_error 'struct E { uint32 a: 0; }; int main() { return 0; }' "v67: 名前つきの幅 0"
 check_error 'struct E { int *p: 3; }; int main() { return 0; }' "v67: ポインタのメンバに幅"
 
+# 回帰: 命令表の上限を超えたとき、旧版では落ちた分岐の
+# 番号 (cap_insts) をパッチの鎖に繋いでしまい、鎖が
+# 自分自身を指して iwac が回り続けた (v67 の断片
+# コンパイルで発覚)。上限超えの後ろに条件分岐・
+# if/else・三項演算子・switch を置いたソースで、
+# 止まらずに「命令が多すぎます」で終わることを見る。
+# timeout で囲むのは、回帰したときにスイートごと
+# 止まらないようにするため
+{
+    echo 'int g;'
+    echo 'int h(int a, int b, int c, int d, int e, int f, int i, int j) { return a + b; }'
+    echo 'int main() {'
+    i=0; while [ $i -lt 620 ]; do echo 'g = h(g, g, g, g, g, g, g, g);'; i=$((i + 1)); done
+    echo 'while (g > 0 && g < 100) { g = g - 1; }'
+    echo 'if (g == 0) { g = 1; } else { g = 2; }'
+    echo 'g = (g > 1) ? 10 : 20;'
+    echo 'switch (g) { case 10: g = 3; break; case 20: g = 4; break; default: g = 5; break; }'
+    echo 'return g; }'
+} > "$TMP/ovf.c"
+if timeout 30 "$IWAC" "$TMP/ovf.c" > "$TMP/ovf.bin" 2> "$TMP/ovf.err"; then
+    fail "上限超え: エラーになるはずが成功してしまった"
+fi
+grep -q '命令が多すぎます' "$TMP/ovf.err" || fail "上限超え: 「命令が多すぎます」で終わらなかった (止まったか別の失敗)"
+[ ! -s "$TMP/ovf.bin" ] || fail "上限超え: エラーなのにバイナリが出力された"
+echo "ok: 命令表の上限超えは止まらずにエラーで終わる (回帰)"
+
 echo "PASS"
