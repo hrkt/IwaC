@@ -4632,4 +4632,48 @@ check_error 'int main() { x: goto x; x: return 0; }' "v68: ラベルの二重定
 check_error 'goto x; int main() { return 0; }' "v68: 関数の外の goto"
 check_error 'int main() { goto ; }' "v68: goto の後に名前が無い"
 
+# ============================================================
+# switch の振り分けの回帰 (2026-12-02): 制御式の退避を
+# 戻す命令を分岐の飛び先が全部飛び越えていて、switch を
+# 通るたびにスタックが16バイトずれていた。フレームが
+# fp 相対なので単体では見えず、呼び出しの引数の中で
+# 直接呼んだとき (呼び出し側がスタックに保持した値の
+# 読み直しがずれる) にだけ結果が化けた。修正は退避を
+# やめて、値を t1 に残し差を t3 に作る形。ここの
+# テストは全部「引数の中で直接呼ぶ」形で固定する
+# ============================================================
+echo "== switch 振り分けの回帰: 引数の中の直接呼び出し =="
+
+cat > "$TMP/swr1.c" <<'EOF'
+int cls(int x) { switch (x) { case 1: return 1; case 2: return 2; default: return 9; } }
+int main() { putc(48 + cls(1)); putc(48 + cls(2)); putc(48 + cls(7)); return 0; }
+EOF
+check_tail "$TMP/swr1.c" "129" "switch回帰: return 式の switch を引数の中で呼ぶ"
+
+cat > "$TMP/swr2.c" <<'EOF'
+int cls(int x) { int r = 0; switch (x) { case 1: r = 1; break; case 2: r = 2; break; default: r = 9; break; } return r; }
+int main() { putc(48 + cls(1)); putc(48 + cls(2)); putc(48 + cls(7)); return 0; }
+EOF
+check_tail "$TMP/swr2.c" "129" "switch回帰: break 式の switch を引数の中で呼ぶ"
+
+cat > "$TMP/swr3.c" <<'EOF'
+int ft(int x) { int r = 0; switch (x) { case 1: r = r + 1; case 2: r = r + 2; break; case 3: r = r + 4; default: r = r + 8; } return r; }
+int main() { putc(48 + ft(1)); putc(48 + ft(2)); putc(48 + ft(3)); putc(48 + ft(9)); return 0; }
+EOF
+check_tail "$TMP/swr3.c" "32<8" "switch回帰: fallthrough と default への落ち"
+
+cat > "$TMP/swr4.c" <<'EOF'
+int ng(int x) { switch (x) { case -1: return 1; case 0: return 2; case 100: return 3; default: return 9; } }
+int ch(char c) { switch (c) { case 65: return 1; case 66: return 2; default: return 9; } }
+int main() { putc(48 + ng(-1)); putc(48 + ng(0)); putc(48 + ng(100)); putc(48 + ng(5)); putc(48 + ch(65)); putc(48 + ch(66)); putc(48 + ch(67)); return 0; }
+EOF
+check_tail "$TMP/swr4.c" "1239129" "switch回帰: 負の case と char の switch"
+
+cat > "$TMP/swr5.c" <<'EOF'
+int gs(int x) { switch (x) { case 1: goto one; case 2: return 2; default: return 9; } one: return 1; }
+int nest(int x) { switch (x) { case 1: switch (x + 1) { case 2: return 5; default: return 6; } case 2: return 7; default: return 9; } }
+int main() { putc(48 + gs(1)); putc(48 + gs(2)); putc(48 + gs(5)); putc(48 + nest(1)); putc(48 + nest(2)); putc(48 + nest(3)); return 0; }
+EOF
+check_tail "$TMP/swr5.c" "129579" "switch回帰: goto と入れ子の switch を引数の中で呼ぶ"
+
 echo "PASS"
