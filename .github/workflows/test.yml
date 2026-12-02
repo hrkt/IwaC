@@ -1,7 +1,11 @@
 # test.sh を GitHub Actions で回す試行 (2026-12-02)。
 # ローカルの test-farm と同じ顔ぶれをそろえる:
-#   - QEMU は apt の qemu-system-misc (Ubuntu 24.04 では
-#     8.2.2 で、手元・farm のバンドルと同じ版)
+#   - ランナーは ubuntu-24.04 に固定する。ubuntu-latest
+#     (25.10 以降) では qemu-system-misc から riscv64 が
+#     別パッケージ (qemu-system-riscv) に分かれていて
+#     バイナリが入らなかった (初回・2回目の試行で確認)。
+#     24.04 なら QEMU 8.2.2 で、手元・farm のバンドルと
+#     同じ版になるのも固定する理由
 #   - RISC-V gcc は farm と同じ xpack 15.2.0-1。
 #     test.sh と kosaba/*.sh は「隣の kosaba-os/tools/
 #     riscv-gcc」を探す作りなので、チェックアウトの
@@ -20,7 +24,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
