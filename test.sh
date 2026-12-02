@@ -4409,4 +4409,227 @@ grep -q '命令が多すぎます' "$TMP/ovf.err" || fail "上限超え: 「命�
 [ ! -s "$TMP/ovf.bin" ] || fail "上限超え: エラーなのにバイナリが出力された"
 echo "ok: 命令表の上限超えは止まらずにエラーで終わる (回帰)"
 
+# --- v68: goto とラベル (設計は doc/goto.md) ---
+cat > "$TMP/v68a.c" <<'EOF'
+int sumto(int n) {
+    int i;
+    int s;
+    s = 0;
+    i = 0;
+loop:
+    if (i >= n)
+        goto done;
+    s = s + i;
+    i++;
+    goto loop;
+done:
+    return s;
+}
+int main() {
+    int r = sumto(5);
+    putc(48 + r / 10);
+    putc(48 + r % 10);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v68a.c" > "$TMP/v68a.bin"
+check_tail "$TMP/v68a.bin" '10' "v68: 後方ジャンプのループと前方ジャンプ"
+
+cat > "$TMP/v68b.c" <<'EOF'
+int find() {
+    int i;
+    int j;
+    for (i = 1; i <= 5; i++) {
+        for (j = 1; j <= 5; j++) {
+            if (i * j == 12)
+                goto found;
+        }
+    }
+    return -1;
+found:
+    return i * 10 + j;
+}
+int cleanup(int mode) {
+    int r = 0;
+    if (mode == 1)
+        goto fail;
+    r = 5;
+    if (mode == 2)
+        goto fail;
+    return r;
+fail:
+    return 90 + r;
+}
+int main() {
+    int a = find();
+    putc(48 + a / 10);
+    putc(48 + a % 10);
+    int b = cleanup(2);
+    putc(48 + b / 10);
+    putc(48 + b % 10);
+    int c = cleanup(0);
+    putc(48 + c);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v68b.c" > "$TMP/v68b.bin"
+check_tail "$TMP/v68b.bin" '34955' "v68: 二重ループの脱出と後始末へのジャンプ"
+
+cat > "$TMP/v68c.c" <<'EOF'
+int main() {
+    int n = 0;
+    goto mid;
+    while (n < 100) {
+        putc(88);
+mid:
+        n++;
+        if (n < 3)
+            goto mid2;
+        goto out;
+mid2:
+        putc(48 + n);
+    }
+out:
+    putc(48 + n);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v68c.c" > "$TMP/v68c.bin"
+check_tail "$TMP/v68c.bin" '1X2X3' "v68: ループの中へのジャンプ"
+
+cat > "$TMP/v68d.c" <<'EOF'
+int a(int x) {
+    if (x)
+        goto end;
+    return 1;
+end:
+    return 2;
+}
+int b(int x) {
+    goto end;
+    return 3;
+end:
+    return 4;
+}
+int main() {
+    putc(48 + a(0));
+    putc(48 + a(1));
+    putc(48 + b(0));
+    putc(48 + a(0));
+    putc(48 + b(9));
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v68d.c" > "$TMP/v68d.bin"
+check_tail "$TMP/v68d.bin" '12414' "v68: 同じラベル名を別の関数で・繰り返し呼び出し"
+
+cat > "$TMP/v68e.c" <<'EOF'
+int cls(int x) {
+    switch (x) {
+    case 1:
+        goto one;
+    case 2:
+        return 2;
+    default:
+        goto other;
+    }
+one:
+    return 1;
+other:
+    return 9;
+}
+int f2(int x) {
+    int r = 0;
+    switch (x) {
+    case 1:
+        r = 1;
+        goto done;
+    case 2:
+    done:
+        r = r + 2;
+        break;
+    default:
+        r = 9;
+        break;
+    }
+    return r;
+}
+int main() {
+    int a = cls(1);
+    int b = cls(2);
+    int c = cls(7);
+    int d = f2(1);
+    int e = f2(2);
+    int g = f2(3);
+    putc(48 + a);
+    putc(48 + b);
+    putc(48 + c);
+    putc(48 + d);
+    putc(48 + e);
+    putc(48 + g);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v68e.c" > "$TMP/v68e.bin"
+check_tail "$TMP/v68e.bin" '129329' "v68: switch の中からの goto と case 群の中のラベル"
+
+cat > "$TMP/v68f.c" <<'EOF'
+int arr[6];
+int sumskip() {
+    int i;
+    int s = 0;
+    for (i = 0; i < 6; i++) {
+        if (arr[i] < 0)
+            goto next;
+        s = s + arr[i];
+        if (s > 20)
+            goto out;
+next:
+        s = s + 0;
+    }
+    return s;
+out:
+    return 100 + s;
+}
+int main() {
+    arr[0] = 5; arr[1] = -1; arr[2] = 7;
+    arr[3] = 8; arr[4] = 3; arr[5] = 1;
+    int r = sumskip();
+    putc(48 + r / 100);
+    putc(48 + (r / 10) % 10);
+    putc(48 + r % 10);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v68f.c" > "$TMP/v68f.bin"
+check_tail "$TMP/v68f.bin" '123' "v68: 配列を歩くループと goto の混在 (レジスタ割り付け側)"
+
+cat > "$TMP/v68s.c" <<'EOF'
+int gsum(int n) {
+    int s = 0;
+    int i = 0;
+top:
+    if (i >= n) goto done;
+    s = s + i;
+    i++;
+    goto top;
+done:
+    return s;
+}
+EOF
+cat > "$TMP/v68m.c" <<'EOF'
+int gsum(int n);
+int main() {
+    putc(gsum(5) == 10 ? 'Y' : 'N');
+    return 0;
+}
+EOF
+elf_check goto版 "$TMP/v68s.c" "$TMP/v68m.c"
+echo "ok: v68: goto の ELF オブジェクトが一括と一致"
+
+check_error 'int main() { goto zz; return 0; }' "v68: 未定義のラベル"
+check_error 'int main() { x: goto x; x: return 0; }' "v68: ラベルの二重定義"
+check_error 'goto x; int main() { return 0; }' "v68: 関数の外の goto"
+check_error 'int main() { goto ; }' "v68: goto の後に名前が無い"
+
 echo "PASS"

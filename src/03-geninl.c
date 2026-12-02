@@ -336,6 +336,12 @@ static int inl_eligible(int g) {
     int sig = func_sig[g];
     if (ok && call_b_mode(sig))
         ok = 0;  /* 構造体が絡む B 方式は対象外 */
+    if (ok && func_has_goto[g])
+        ok = 0;  /* goto / ラベルを含む関数は対象外
+                  * (v68、設計は doc/goto.md。飛び先の
+                  * 位置は関数単位の生成状態なので、
+                  * 複製に付いて行かない。va_* と同じ
+                  * 理由の割り切り) */
     if (ok && sig_ret_struct[sig] > 0)
         ok = 0;
     if (ok && (func_ret_etype[g] & 64))

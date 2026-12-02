@@ -482,6 +482,14 @@ static int obj_nabs;
 static int *dfaddr_site;
 static int *dfaddr_func;
 
+/* ラベルの生成側の表 (v68、設計は doc/goto.md):
+ * label_pos[i] = 定義された命令番号 (未定義は -1)、
+ * label_chain[i] = 前方ジャンプのパッチ鎖の先頭。
+ * gen_func の頭で初期化し、03-genstmt.c の文の生成が
+ * 使う。宣言は decls.c */
+static int *label_pos;
+static int *label_chain;
+
 /* 生成層の表の確保 (v65)。main の setup_tables から */
 static int alloc_gen_tables(void) {
     asm_op = xalloc(cap_insts);
@@ -514,6 +522,8 @@ static int alloc_gen_tables(void) {
     obj_reloc_idx = (int *)xalloc((long)cap_relocs * 4);
     dfaddr_site = (int *)xalloc((long)cap_dfaddr * 4);
     dfaddr_func = (int *)xalloc((long)cap_dfaddr * 4);
+    label_pos = (int *)xalloc((long)cap_labels * 4);
+    label_chain = (int *)xalloc((long)cap_labels * 4);
     if (!asm_op || !asm_rd || !asm_rs1 || !asm_rs2 || !asm_imm ||
         !branch_long || !var_reg || !var_refcount || !var_addrtaken ||
         !func_saved_regs || !reg_plan_done || !xform_loop_node ||
@@ -522,7 +532,8 @@ static int alloc_gen_tables(void) {
         !xform_ptr_kind || !xform_ptr_ind || !xform_ptr_esz ||
         !xform_ptr_slot || !xform_mod_node || !xform_mod_var ||
         !xform_mod_delta || !obj_reloc_site || !obj_reloc_kind ||
-        !obj_reloc_idx || !dfaddr_site || !dfaddr_func)
+        !obj_reloc_idx || !dfaddr_site || !dfaddr_func ||
+        !label_pos || !label_chain)
         return 0;
     return 1;
 }
@@ -1309,8 +1320,10 @@ static void type_node(int node) {
                k == NODE_PREINC || k == NODE_PREDEC ||
                k == NODE_POSTINC || k == NODE_POSTDEC ||
                k == NODE_VA_START || k == NODE_VA_ARG ||
-               k == NODE_VA_END) {
-        /* 葉: 子はない (va_* は欄が値そのもの、v66) */
+               k == NODE_VA_END || k == NODE_GOTO ||
+               k == NODE_LABEL) {
+        /* 葉: 子はない (va_* は欄が値そのもの、v66。
+         * goto / ラベルは val がラベル番号、v68) */
     } else {
         /* 残りの種類は lhs (と rhs) が式 */
         type_node(node_lhs[node]);
@@ -2383,6 +2396,10 @@ static int subtree_has_call(int node) {
         return 1;  /* va_* (v66): ap を書き換えるので
                     * 呼び出しと同じ慎重さで扱う。欄は
                     * 子ノードではないので辿らない */
+    if (k == NODE_GOTO || k == NODE_LABEL)
+        return 0;  /* goto / ラベル (v68): val はラベル
+                    * 番号で、子ノードではないので
+                    * 辿らない (va_* と同じ理由) */
     if (subtree_has_call(node_lhs[node]))
         return 1;
     /* MEMBER の rhs は ./-> の印 (0/1) で子のノード

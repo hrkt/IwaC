@@ -429,6 +429,15 @@
  * 名簿はデータ予算の都合で char に +1 符号化で
  * 詰めてある (タグ32個・メンバ合計160まで)
  *
+ * v68 は goto とラベル (設計は doc/goto.md):
+ * goto 名前 ; と、文頭の 名前: で置くラベル。
+ * ラベルは関数単位の名前で、前方ジャンプは
+ * ラベルごとのパッチ鎖で解決する。ラベルは
+ * 独立した文として扱う割り切り。goto を含む
+ * 関数は inline の呼び先にせず、ループ変換も
+ * 切る (出入口の前提が崩れるため)。computed
+ * goto (&&ラベル) は扱わない
+ *
  * v67 はビットフィールド (設計は doc/bitfields.md):
  * メンバに : 幅 を付けられる。ユニットは宣言型
  * そのもので、同じ型が連続すれば分け合い、
@@ -1158,6 +1167,7 @@ static int cap_nodes;   /* 構文木のノード数 */
 static int cap_vars;    /* 変数の数 */
 static int cap_funcs;   /* 関数の数 */
 static int cap_sigs;    /* 署名の数 */
+static int cap_labels;  /* ラベルの数 (v68) */
 static int cap_arrs;    /* 配列の数 */
 static int cap_arrpool; /* 配列の初期化子の置き場 (要素数) */
 static int cap_fref;    /* 配列から関数への参照の数 */
@@ -1257,6 +1267,7 @@ static void caps_apply(int preset) {
     if (preset == PRESET_SHIRASU) {
         cap_src = 32768; cap_inc = 16384; cap_nodes = 2048;
         cap_vars = 256; cap_funcs = 384; cap_sigs = 128;
+        cap_labels = 64;
         cap_arrs = 192; cap_arrpool = 1024; cap_fref = 256;
         cap_fpbits = 256; cap_econ = 256; cap_sl = 32;
         cap_defs = 18; cap_strpool = 4096; cap_strs = 768;
@@ -1265,6 +1276,7 @@ static void caps_apply(int preset) {
     } else if (preset == PRESET_FRAG) {
         cap_src = 184320; cap_inc = 2048; cap_nodes = 10240;
         cap_vars = 768; cap_funcs = 384; cap_sigs = 128;
+        cap_labels = 256;
         cap_arrs = 192; cap_arrpool = 1024; cap_fref = 512;
         cap_fpbits = 512; cap_econ = 32; cap_sl = 64;
         cap_defs = 18; cap_strpool = 8192; cap_strs = 256;
@@ -1273,7 +1285,8 @@ static void caps_apply(int preset) {
     } else if (preset == PRESET_BIG) {
         cap_src = 16777216; cap_inc = 4194304;
         cap_nodes = 262144; cap_vars = 8192; cap_funcs = 4096;
-        cap_sigs = 1024; cap_arrs = 1024; cap_arrpool = 262144;
+        cap_sigs = 1024; cap_labels = 4096;
+        cap_arrs = 1024; cap_arrpool = 262144;
         cap_fref = 8192; cap_fpbits = 8192; cap_econ = 1024;
         cap_sl = 1024; cap_defs = 4096; cap_strpool = 1048576;
         cap_strs = 8192; cap_insts = 524288; cap_relocs = 65536; cap_dfaddr = 8192; cap_inls = 4096;
@@ -1281,6 +1294,7 @@ static void caps_apply(int preset) {
     } else {
         cap_src = 475136; cap_inc = 131072; cap_nodes = 12288;
         cap_vars = 1280; cap_funcs = 384; cap_sigs = 128;
+        cap_labels = 512;
         cap_arrs = 192; cap_arrpool = 49152; cap_fref = 1024;
         cap_fpbits = 1024; cap_econ = 256; cap_sl = 256;
         cap_defs = 66; cap_strpool = 24576; cap_strs = 768;

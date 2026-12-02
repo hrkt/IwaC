@@ -179,7 +179,8 @@ static int parse_stmt_list(int in_brace) {
                              ident_is("do") ||
                              ident_is("break") || ident_is("continue") ||
                              ident_is("return") || ident_is("switch") ||
-                             ident_is("case") || ident_is("default");
+                             ident_is("case") || ident_is("default") ||
+                             ident_is("goto");
             int is_type = is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") ||
                           is_typedef_name() || ident_is("struct") ||
                           ident_is("union") || ident_is("enum");
@@ -246,6 +247,10 @@ static int parse_stmt_list(int in_brace) {
                              cur[1] == *cur && cur[2] == '=');
                             /* 複合代入 op= も代入文 (v25) */
             int is_call = (*cur == '(');
+            int is_label = (*cur == ':');
+                            /* 名前の次が ':' ならラベルの
+                             * 定義 (v68)。文頭の名前の後ろに
+                             * ':' が来るのはラベルだけ */
             int is_incdec = (cur[0] == '+' && cur[1] == '+') ||
                             (cur[0] == '-' && cur[1] == '-');
             int is_index_store = 0;
@@ -339,7 +344,7 @@ static int parse_stmt_list(int in_brace) {
                 }
             }
             if (is_keyword || is_assign || is_call || is_index_store ||
-                is_incdec || is_member_stmt) {
+                is_incdec || is_member_stmt || is_label) {
                 cur = save;  /* parse_stmt に頭から読ませる */
                 int stmt = parse_stmt();
                 if (stmt < 0)

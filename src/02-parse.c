@@ -166,6 +166,13 @@ static int NODE_VA_ARG = 64;  /* 組み込み va_arg (v66)。
 static int NODE_VA_END = 65;  /* 組み込み va_end (v66)。
                              * node_val = ap の変数番号。
                              * 実行時は何もしない (値は 0) */
+static int NODE_GOTO = 66;   /* goto 文 (v68、設計は
+                             * doc/goto.md)。node_val =
+                             * ラベル番号。葉の文 */
+static int NODE_LABEL = 67;  /* ラベルの定義 (v68)。
+                             * node_val = ラベル番号。
+                             * ラベルは独立した文として
+                             * 扱う。葉の文 */
 static int NODE_ADDR = 44;    /* 単項 & (住所、v21)。
                              * node_lhs = 変数か配列のノード */
 static int NODE_INDEX_STORE = 20; /* 配列の要素への書き込み文。
@@ -511,6 +518,30 @@ static char *func_static; /* ファイル範囲 static な関数
 /* parse_file_idx は var_file の所で宣言した */
 static int *func_called;
 static int *func_sig;     /* その関数の署名番号 (v44) */
+static char *func_has_goto; /* goto かラベルを含む関数
+                             * なら 1 (v68)。inline の
+                             * 呼び先除外とループ変換の
+                             * 切り替えに使う */
+/* ラベルの名簿 (v68、設計は doc/goto.md):
+ *   label_names[i * 32 + j] : 名前の文字 (変数名と
+ *                             同じ置き方、31文字まで)
+ *   label_name_len[i] : 名前の長さ
+ *   label_owner[i]    : 持ち主の関数番号。ラベルは
+ *                       関数単位の名前なので、検索は
+ *                       持ち主が解析中の関数である
+ *                       ものだけを相手にする
+ *   label_defined[i]  : 定義 (名前:) が現れたら 1
+ *   label_used[i]     : goto が現れたら 1。関数の
+ *                       解析の終わりに、使われたのに
+ *                       定義が無いものをエラーにする
+ * 生成側の label_pos / label_chain は decls.c で
+ * 宣言し、03-gen.c で定義する */
+static char *label_names;
+static int *label_name_len;
+static int *label_owner;
+static char *label_defined;
+static char *label_used;
+static int nlabels;
 /* func_nlocals[288] : フレームの枠数 (引数を含む、v21)。
  * 変数の名簿の節で宣言してある (define_var が使うため) */
 static int nfunc;
@@ -1178,6 +1209,12 @@ static int alloc_parse_tables(void) {
     func_has_body = (int *)xalloc((long)cap_funcs * 4);
     func_file = xalloc(cap_funcs);
     func_static = xalloc(cap_funcs);
+    func_has_goto = xalloc(cap_funcs);
+    label_names = xalloc((long)cap_labels * 32);
+    label_name_len = (int *)xalloc((long)cap_labels * 4);
+    label_owner = (int *)xalloc((long)cap_labels * 4);
+    label_defined = xalloc(cap_labels);
+    label_used = xalloc(cap_labels);
     func_called = (int *)xalloc((long)cap_funcs * 4);
     func_sig = (int *)xalloc((long)cap_funcs * 4);
     func_arr_bytes = (int *)xalloc((long)cap_funcs * 4);
@@ -1200,7 +1237,10 @@ static int alloc_parse_tables(void) {
         !func_name_len || !func_nparams || !func_param_var ||
         !func_ret_etype || !func_ret_struct || !func_body ||
         !func_entry || !func_has_body || !func_file ||
-        !func_static || !func_called || !func_sig ||
+        !func_static || !func_has_goto || !func_called ||
+        !func_sig ||
+        !label_names || !label_name_len || !label_owner ||
+        !label_defined || !label_used ||
         !func_arr_bytes || !sig_ret_etype || !sig_ret_plevel ||
         !sig_ret_struct || !sig_ret_fsig || !sig_nparams ||
         !sig_variadic ||
@@ -2608,6 +2648,39 @@ static int expect_char(char c, char *msg) {
 
 /* 文を1つ読む関数は互いに呼び合う (while の本体が文の並びで、
  * その文にまた while がありうる) ので、先に宣言だけ置く */
+/* ラベルの名前の一致だけを見る小物 (v68) */
+static int label_name_eq(int i, char *name, int len) {
+    if (label_name_len[i] != len)
+        return 0;
+    int j = 0;
+    while (j < len && label_names[i * 32 + j] == name[j])
+        j++;
+    return j == len;
+}
+
+/* 解析中の関数に属するラベルを探し、無ければ作る
+ * (v68)。名前は ident_buf / ident_len にある前提。
+ * 作れなければ (上限) -1 を返す */
+static int label_intern(void) {
+    for (int i = 0; i < nlabels; i++) {
+        if (label_owner[i] == parse_cur_func &&
+            label_name_eq(i, ident_buf, ident_len))
+            return i;
+    }
+    if (nlabels >= cap_labels) {
+        errmsg = "ラベルが多すぎます";
+        return -1;
+    }
+    int i = nlabels++;
+    for (int j = 0; j < ident_len; j++)
+        label_names[i * 32 + j] = ident_buf[j];
+    label_name_len[i] = ident_len;
+    label_owner[i] = parse_cur_func;
+    label_defined[i] = 0;
+    label_used[i] = 0;
+    return i;
+}
+
 static int parse_stmt(void);
 static int parse_typedef(void);  /* typedef (本体は宣言の節、v36) */
 static int parse_struct_def(void);  /* 構造体の定義 (同上、v37) */
@@ -3113,6 +3186,15 @@ static int parse_funcdef(void) {
     parse_cur_func = save_cur_func;
     if (body == -2)
         return 0;
+    /* ラベルの後始末 (v68): この関数で使われたのに
+     * 定義が無いラベルがあればエラーにする */
+    for (int i = 0; i < nlabels; i++) {
+        if (label_owner[i] == f && label_used[i] &&
+            !label_defined[i]) {
+            errmsg = "goto の飛び先のラベルが定義されていません";
+            return 0;
+        }
+    }
     func_body[f] = body;
     func_has_body[f] = 1;
     func_file[f] = (char)parse_file_idx;
@@ -3589,6 +3671,57 @@ static int parse_stmt(void) {
         if (!expect_char(';', "return の後には ; が必要です"))
             return -1;
         return new_node(NODE_RETURN, 0, val, 0);
+    }
+
+    if (ident_is("goto")) {
+        /* goto ラベル ; (v68、設計は doc/goto.md)。
+         * 飛び先は関数単位の名前。定義の有無は関数の
+         * 解析の終わりに検査する (前方ジャンプがある
+         * ので、その場では決められない) */
+        if (!parse_in_func) {
+            errmsg = "goto は関数の中でだけ使えます";
+            return -1;
+        }
+        skip_spaces();
+        if (!is_ident_start(*cur)) {
+            errmsg = "goto の後にはラベルの名前が必要です";
+            return -1;
+        }
+        if (!parse_ident())
+            return -1;
+        int lb = label_intern();
+        if (lb < 0)
+            return -1;
+        label_used[lb] = 1;
+        if (parse_cur_func >= 0)
+            func_has_goto[parse_cur_func] = 1;
+        if (!expect_char(';', "goto の後には ; が必要です"))
+            return -1;
+        return new_node(NODE_GOTO, lb, 0, 0);
+    }
+
+    /* ラベルの定義 (v68): 文頭の名前の次が ':' なら
+     * ラベルとして読む。名前は文頭で読んだ識別子が
+     * ident_buf に残っている。三項演算子の ':' は
+     * 式の中にしか現れないので衝突しない */
+    skip_spaces();
+    if (*cur == ':') {
+        cur++;
+        if (!parse_in_func) {
+            errmsg = "ラベルは関数の中でだけ使えます";
+            return -1;
+        }
+        int lb = label_intern();
+        if (lb < 0)
+            return -1;
+        if (label_defined[lb]) {
+            errmsg = "同じラベルが二重に定義されています";
+            return -1;
+        }
+        label_defined[lb] = 1;
+        if (parse_cur_func >= 0)
+            func_has_goto[parse_cur_func] = 1;
+        return new_node(NODE_LABEL, lb, 0, 0);
     }
 
     char name_buf[32];

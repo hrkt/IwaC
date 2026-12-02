@@ -70,8 +70,10 @@ static void reg_walk(int node) {
         k == NODE_VDECL || k == NODE_PREINC ||
         k == NODE_POSTINC || k == NODE_PREDEC ||
         k == NODE_POSTDEC || k == NODE_VA_START ||
-        k == NODE_VA_ARG || k == NODE_VA_END) {
-        /* 葉と宣言: 子の欄は使われていない */
+        k == NODE_VA_ARG || k == NODE_VA_END ||
+        k == NODE_GOTO || k == NODE_LABEL) {
+        /* 葉と宣言: 子の欄は使われていない
+         * (goto / ラベルは val がラベル番号、v68) */
     } else if (k == NODE_DEREF || k == NODE_ASSIGN ||
                k == NODE_PUTC || k == NODE_CALL ||
                k == NODE_NOT || k == NODE_NEG ||
@@ -377,8 +379,10 @@ static void loop_scan(int node) {
         k == NODE_VDECL || k == NODE_PREINC ||
         k == NODE_POSTINC || k == NODE_PREDEC ||
         k == NODE_POSTDEC || k == NODE_VA_START ||
-        k == NODE_VA_ARG || k == NODE_VA_END) {
-        /* 葉と宣言: 子の欄は使われていない */
+        k == NODE_VA_ARG || k == NODE_VA_END ||
+        k == NODE_GOTO || k == NODE_LABEL) {
+        /* 葉と宣言: 子の欄は使われていない
+         * (goto / ラベルは val がラベル番号、v68) */
     } else if (k == NODE_DEREF || k == NODE_ASSIGN ||
                k == NODE_PUTC || k == NODE_CALL ||
                k == NODE_NOT || k == NODE_NEG ||
@@ -681,6 +685,14 @@ static void loop_plan_visit(int head, int enclosing,
  * の後ろの s レジスタをポインタに使い、退避本数が
  * 増えたら func_saved_regs へ反映する */
 static void loop_plan(int f, int assigned) {
+    /* goto を含む関数ではループ変換を丸ごと切る
+     * (v68、設計は doc/goto.md)。変換はループの
+     * 出入口 (条件の偽と break) で状態を復帰する
+     * 前提で、goto はその出入口を通らずに出入り
+     * するため。計画に載せなければ、生成側の
+     * begin / restore は何もしない */
+    if (func_has_goto[f])
+        return;
     plan_f = f;
     plan_assigned = assigned;
     plan_max_end = assigned;
@@ -734,8 +746,10 @@ void func_reg_plan(int f) {
      * 順に最大2個外し、席を詰め直してポインタに
      * 明け渡す。まず見回りで不足分を数える
      * (変更箇所の記録は見回りの副作用で残り、
-     * 外す相手の判定に使う) */
-    if (assigned > 0) {
+     * 外す相手の判定に使う)。goto を含む関数では
+     * ループ変換自体を切るので、見回りもしない
+     * (v68、loop_plan の頭と同じ割り切り) */
+    if (assigned > 0 && !func_has_goto[f]) {
         int mark = xform_nmods;
         plan_f = f;
         plan_assigned = assigned;

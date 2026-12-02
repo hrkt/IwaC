@@ -203,6 +203,10 @@ static int subtree_has_sidefx(int node) {
         k == NODE_INDEX_STORE || k == NODE_STORE ||
         k == NODE_VA_START || k == NODE_VA_ARG)
         return 1;
+    if (k == NODE_GOTO || k == NODE_LABEL)
+        return 0;  /* goto / ラベル (v68): val はラベル
+                    * 番号で、子ノードではない。副作用も
+                    * 無い (subtree_has_call と同じ理由) */
     if (subtree_has_sidefx(node_lhs[node]))
         return 1;
     /* MEMBER の rhs は ./-> の印 (0/1) で子のノード
@@ -924,6 +928,30 @@ static int gen_stmt(int node) {
         emit_patch_jump(&loop_cont_head[loop_depth]);
         return 1;
     }
+    if (kind == NODE_LABEL) {
+        /* ラベルの定義位置 (v68、設計は doc/goto.md):
+         * 現在の命令番号を記録し、先に繋がれていた
+         * 前方ジャンプの鎖をここへ解決する */
+        int lb = node_val[node];
+        label_pos[lb] = nasm;
+        if (label_chain[lb] >= 0) {
+            apply_patches(label_chain[lb], nasm);
+            label_chain[lb] = -1;
+        }
+        return 1;
+    }
+    if (kind == NODE_GOTO) {
+        /* goto (v68): 定義済みなら既知の番地へ直接
+         * 跳び、まだならラベルのパッチ鎖に繋ぐ。
+         * emit_patch_jump は命令表が一杯なら繋がない
+         * (v67 の修正後の約束) */
+        int lb = node_val[node];
+        if (label_pos[lb] >= 0)
+            asm_push(OP_JAL, 0, 0, 0, label_pos[lb]);
+        else
+            emit_patch_jump(&label_chain[lb]);
+        return 1;
+    }
     if (kind == NODE_RETURN) {
         /* return: 値があれば式を計算して a0 (戻り値の
          * 場所) へ置き、関数の出口 (後始末) へ跳ぶ。
@@ -1252,6 +1280,12 @@ static int gen_func(int f) {
         }
     }
     return_patch_head = -1;
+    /* ラベルの表の初期化 (v68): 定義位置は未定義、
+     * パッチ鎖は空から始める */
+    for (int i = 0; i < nlabels; i++) {
+        label_pos[i] = -1;
+        label_chain[i] = -1;
+    }
     gen_in_func = 1;
     gen_cur_func = f;
     type_list(func_body[f]);
@@ -1263,6 +1297,20 @@ static int gen_func(int f) {
     gen_cur_func = -1;
     /* 早期 return の飛び先はここ (後始末の頭) */
     apply_patches(return_patch_head, nasm);
+    /* ラベルの後始末 (v68): この関数のラベルで、
+     * 繋いだまま解決していない鎖があれば内部エラー
+     * (定義の存在は解析で保証されているので、生成が
+     * ラベル文まで届かなかった場合にだけ起きる)。
+     * 命令表が溢れた生成は丸ごと捨てられるため、
+     * 溢れていないときだけ検査する */
+    if (!asm_overflow) {
+        for (int i = 0; i < nlabels; i++) {
+            if (label_owner[i] == f && label_chain[i] >= 0) {
+                errmsg = "ラベルが生成されませんでした (内部エラー)";
+                return 0;
+            }
+        }
+    }
     /* レジスタ割り付け (v56): 退避した s レジスタを
      * 戻す。fp がまだ自分のうちに読む */
     for (int i = 0; i < func_saved_regs[f]; i++)
