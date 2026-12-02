@@ -1,0 +1,61 @@
+# test.sh を GitHub Actions で回す試行 (2026-12-02)。
+# ローカルの test-farm と同じ顔ぶれをそろえる:
+#   - QEMU は apt の qemu-system-misc (Ubuntu 24.04 では
+#     8.2.2 で、手元・farm のバンドルと同じ版)
+#   - RISC-V gcc は farm と同じ xpack 15.2.0-1。
+#     test.sh と kosaba/*.sh は「隣の kosaba-os/tools/
+#     riscv-gcc」を探す作りなので、チェックアウトの
+#     2つ上の階層に kosaba-os/tools を作ってシンボリック
+#     リンクを張り、手元と同じ相対配置を再現する。
+#     念のため test.sh が最優先で見る RISCV_CC_ENV も渡す
+#   - LC_ALL=C は test.sh の glob の並び順のため必須
+# ツールチェーンの tarball は約 433MB あるので、
+# 展開済みディレクトリをキャッシュする。
+name: test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: QEMU を入れる
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-misc
+          qemu-system-riscv64 --version
+
+      - name: RISC-V ツールチェーンのキャッシュ
+        id: tc-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/tools/xpack-riscv-none-elf-gcc-15.2.0-1
+          key: xpack-riscv-none-elf-gcc-15.2.0-1-linux-x64
+
+      - name: RISC-V ツールチェーンを落とす (キャッシュが無いとき)
+        if: steps.tc-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/tools
+          curl -L -o ~/tools/xpack.tar.gz \
+            https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/download/v15.2.0-1/xpack-riscv-none-elf-gcc-15.2.0-1-linux-x64.tar.gz
+          tar -xzf ~/tools/xpack.tar.gz -C ~/tools
+          rm ~/tools/xpack.tar.gz
+
+      - name: 隣の kosaba-os/tools の配置を再現する
+        run: |
+          mkdir -p ../../kosaba-os/tools
+          ln -sfn ~/tools/xpack-riscv-none-elf-gcc-15.2.0-1 \
+            ../../kosaba-os/tools/riscv-gcc
+          ../../kosaba-os/tools/riscv-gcc/bin/riscv-none-elf-gcc --version
+
+      - name: test.sh を実行する
+        env:
+          QEMU: qemu-system-riscv64
+          RISCV_CC_ENV: /home/runner/tools/xpack-riscv-none-elf-gcc-15.2.0-1/bin/riscv-none-elf-gcc
+        run: LC_ALL=C ./test.sh
