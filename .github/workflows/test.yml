@@ -67,4 +67,20 @@ jobs:
         env:
           QEMU: qemu-system-riscv64
           RISCV_CC_ENV: /home/runner/tools/xpack-riscv-none-elf-gcc-15.2.0-1/bin/riscv-none-elf-gcc
-        run: LC_ALL=C ./test.sh
+        # 失敗したとき、ログインなしではステップのログ本文が
+        # 読めない (注釈だけが公開 API で見える)。そこで
+        # 出力を tee で残し、FAIL 行を ::error:: の注釈として
+        # 出し直す。これで「どのテストが落ちたか」までは
+        # 未認証でも分かる。ログ全文は gh の認証が要る。
+        run: |
+          set +e
+          LC_ALL=C ./test.sh 2>&1 | tee "$RUNNER_TEMP/test.log"
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            grep "^FAIL" "$RUNNER_TEMP/test.log" | head -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            echo "---- test.log の末尾 30 行 ----"
+            tail -30 "$RUNNER_TEMP/test.log"
+          fi
+          exit $rc
