@@ -7,6 +7,9 @@ doc/missing-features.md 項目5の残り小物の1つで、
 エラー処理 (後始末へのジャンプ) や、ループの
 多重脱出、状態機械の遷移で実コードに頻出する。
 
+**v68 で実装済み** (2026-12-02)。実装の記録は
+末尾。
+
 ## 書き方
 
 ```c
@@ -127,3 +130,54 @@ done:
   関数の外での goto
 - goto を含む関数を2回呼んでも結果が正しい
   (inline の呼び先から外れていることの確認)
+
+## 実装の記録 (2026-12-02)
+
+設計どおりに入った。ノード種 NODE_GOTO = 66 /
+NODE_LABEL = 67、解析側の名簿 (label_owner /
+label_defined / label_used) と生成側の表
+(label_pos / label_chain)、cap_labels の追加、
+inline の呼び先除外 (inl_eligible)、ループ変換の
+切り (loop_plan の頭と v59 の見回り) はいずれも
+設計の置き場所どおり。
+
+実装で分かった設計メモに無かった前提が2つ:
+
+- 文の並びの先読み (parse_stmt_list、
+  02b-decl.c) が「次の文が文かどうか」を予約語と
+  代入・呼び出し等の形で先に数えていて、goto と
+  ラベルはその数えに入っていなかった。入って
+  いない文は「while の本体には文だけが書けます」
+  という (while と無関係な) エラーで落ちる。
+  is_keyword に goto を、分類子に is_label
+  (名前の次が ':') を足した
+- ノードを歩行する道具は subtree_has_call /
+  subtree_has_sidefx だけでなく type_node /
+  reg_walk / loop_scan にもあり、全部で goto /
+  ラベルを葉として揃えた (デフォルトの枝は
+  lhs / rhs を辿るので、放っておくとノード 0 を
+  辿る)
+
+検証: フルスイート **444 ok PASS** (farm 2台の
+合算判定。重い shard-0 は machine1、軽い
+shard-1 は machine2 が不通だったため machine1
+へ振り替えて実行)。断片ビルドも通過
+(iwac-frag.elf のデータ 959,016 バイト)。
+テストは test.sh の v68 の節 (後方ループ・
+二重ループ脱出・ループ内へのジャンプ・switch
+混在・ELF 分割・エラー4件)。
+
+途中で見つけた既存のバグ (v68 の範囲外、
+main でも再現): switch を含む関数を、別の
+呼び出しの引数の中で直接呼ぶと結果が化ける。
+
+```c
+int sw(int x) { switch (x) { case 1: return 1;
+    default: return 9; } }
+int main() { putc(48 + sw(1)); return 0; }
+/* '1' でなく 0x02 が出る。変数に受ければ正しい */
+```
+
+while を含む関数では起きないので、switch の
+振り分けが呼び出し側の保持レジスタと競合して
+いる疑い。切り分けと修正は別途。

@@ -2350,6 +2350,40 @@ iwac2.elf と iwac3.elf がバイト単位で一致 ＝ 固定点！</pre>
   消せます。</p></div>
 </section>
 
+<!-- ================= v68 ================= -->
+<section class="phase" id="v68">
+  <div class="head"><span class="badge b-v4">v68</span><h2>goto とラベル — 基本制御構文の最後の欠けを埋める</h2></div>
+  <p class="goal-line">目標：<b>後始末へのジャンプやループの多重脱出など、実コードの <code>goto</code> を書けるようにする。</b></p>
+  <p>ラベルは関数単位の名前で、解析側の名簿が
+  未定義と二重定義を検査します。生成側は break や
+  return と同じパッチ鎖の流儀で、ラベルごとに
+  定義位置と前方ジャンプの鎖を持ちます。ラベルは
+  独立した文として扱う割り切りにしたので、文の
+  並びの中では C と完全に一致し、違いが出るのは
+  <code>if (c) label: 文;</code> のような
+  <code>{ }</code> なしの形だけです。goto を含む
+  関数は inline の呼び先から外し、ループ変換も
+  丸ごと切ります。ループ変換は「出入りは条件と
+  break だけ」という前提で状態を復帰する作りで、
+  goto がその前提を崩すためです。レジスタ割り付けは
+  住み家がレジスタで経路に依らないので、そのまま
+  効かせています。computed goto
+  (<code>&amp;&amp;label</code>) は今回の範囲外です。</p>
+  <div>
+    <span class="chip">ラベルは関数単位</span><span class="chip">前方ジャンプはパッチ鎖</span><span class="chip">goto 関数は inline・ループ変換の外</span><span class="chip">cap_labels を追加</span>
+  </div>
+  <div class="learn"><p><b class="title">ここでの学び：</b>
+  文の並びには「次の文が文かどうか」を予約語と
+  代入・呼び出しの形で先読みする門番
+  (parse_stmt_list) がいて、新しい文はまず
+  そこに顔を覚えてもらわないと、中の解析まで
+  届きません。届かないときのエラーは
+  「while の本体には文だけが書けます」で、
+  while とは無関係でした。ノードを歩行する道具も
+  5つあり、新しいノード種は全部に「葉である」と
+  教える必要があります。</p></div>
+</section>
+
 <!-- ================= v67 ================= -->
 <section class="phase" id="v67">
   <div class="head"><span class="badge b-v4">v67</span><h2>ビットフィールド — 構造体のメンバに幅を持たせる</h2></div>

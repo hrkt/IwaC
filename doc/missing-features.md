@@ -49,8 +49,10 @@
    実装済み** (2026-11-19、設計は
    doc/dowhile-sizeof.md)
    → **可変長引数は v66 で実装済み**
-   (2026-11-30、設計は doc/varargs.md)。
-   残るは goto、3 次元以上の配列、ローカル
+   (2026-11-30、設計は doc/varargs.md)
+   → **goto は v68 で実装済み**
+   (2026-12-02、設計は doc/goto.md)。
+   残るは 3 次元以上の配列、ローカル
    配列の初期化子
 
 ## 修飾子 (static / const / volatile)
