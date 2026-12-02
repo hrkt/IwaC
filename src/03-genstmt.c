@@ -1043,17 +1043,29 @@ static int gen_stmt(int node) {
 }
 
 /* switch の生成 (v43、設計は doc/switch.md):
- *   制御式を計算 (値は t1)
- *   制御式の値をスタックへ退避 (比べる並びが t1 / t2 を
- *     使うため。二項演算の退避と同じ形)
- *   case ごとに: 値を t1 に戻し、定数を t2 に作って引き、
- *     0 なら (emit_beq_t1z) その case 群へ飛ぶ
+ *   制御式を計算 (値は t1 に残したまま)
+ *   case ごとに: 定数を t2 に作り、差を t3 に作って、
+ *     0 ならその case 群へ飛ぶ
  *   jal で default 群 (あれば) か末尾へ (外れたとき)
- *   退避を戻す
  *   case 群を順に並べる (fallthrough は自然に起きる)
  * 比べる分岐には条件分岐の伸長 (v27) と同じ
- * emit_beq_t1z を使う。飛び先は patch_next で繋いでおき、
+ * emit_branch を使う。飛び先は patch_next で繋いでおき、
  * case 群を並べるときに順に確定させる。
+ * 差を t3 に作るのは、比べる並びが t1 の値を壊さない
+ * ため (t3 は式評価の保持レジスタだが、振り分けは
+ * 文の場所で走るので保持は生きていない)。以前は
+ * 値をスタックへ退避して比べるたびに戻していたが、
+ * 退避を戻す命令 (sp += 16) が case 群の手前にあり、
+ * 分岐の飛び先が全部それを飛び越えていて、どの
+ * 経路でも実行されなかった。switch を1回通るごとに
+ * スタックが16バイトずつずれ、フレームが fp 相対
+ * なので普段は見えなかったが、inline 展開された
+ * 関数の中の switch では、呼び出し側が呼び出しを
+ * またいでスタックに保持した値の読み直しがずれ、
+ * `putc(48 + sw(1))` の結果が化けた (2026-12-02
+ * 発見)。文をまたぐ退避は、break / return / fallthrough
+ * の全部の経路で戻す置き場が作れないので、退避
+ * そのものをやめた。
  * 定数は制御式の型の正規形に直してから比べる: 幅に
  * 切り詰め、符号なしは 0 埋め、符号つきは符号拡張
  * (v35 の正規形の約束に合わせる)。定数の作り方は
@@ -1072,8 +1084,6 @@ static int gen_switch(int node) {
     int et = node_etype[node_lhs[node]];
     int esz = et & 15;
     int euns = (et & 16) != 0;
-    asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
-    asm_push(OP_SD, 0, REG_SP, REG_T1, 0);
     int head = -1;
     int tail = -1;
     for (int g = node_rhs[node]; g != -1; g = node_next[g]) {
@@ -1092,15 +1102,14 @@ static int gen_switch(int node) {
         } else if (esz == 4 && euns) {
             cv = v & 0xFFFFFFFFL;
         }
-        asm_push(OP_LD, REG_T1, REG_SP, 0, 0);
         gen_load_u32(REG_T2, (int)cv);
         if (cv < 0) {
             /* 32ビットのパターンを符号拡張する */
             asm_push(OP_SLLI, REG_T2, REG_T2, 0, 32);
             asm_push(OP_SRAI, REG_T2, REG_T2, 0, 32);
         }
-        asm_push(OP_SUB, REG_T1, REG_T1, REG_T2, 0);
-        int s = emit_beq_t1z();
+        asm_push(OP_SUB, REG_T3, REG_T1, REG_T2, 0);
+        int s = emit_branch(OP_BEQ, REG_T3, REG_ZERO);
         /* 命令表が一杯で分岐が落ちたら繋がない
          * (emit_patch_branch と同じ約束。繋ぐと鎖が
          * 自分自身を指して回り続ける) */
@@ -1116,7 +1125,6 @@ static int gen_switch(int node) {
     /* どれにも合わなければ default 群 (あれば) か末尾へ */
     int miss = nasm;
     asm_push(OP_JAL, 0, 0, 0, 0);
-    asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
     if (sw_depth >= 32) {
         errmsg = "switch の入れ子が深すぎます";
         return 0;
