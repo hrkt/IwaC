@@ -163,6 +163,38 @@ NODE_ARR_INIT を含む関数は v1 では
    再帰での独立性・レジスタ割当が効いた状態
    での前後の変数の保持・エラー系
    (要素過多、ポインタ配列、構造体配列)
+
+## 実装の記録 (2026-12-03、済み)
+
+設計どおりに実装した。設計との差は1つだけ:
+テンプレートの配列番号は node_rhs でなく
+node_lhs に載せた (文ノードの「対象は lhs」
+という並びに揃えた)。
+
+実装中に踏んだ落とし穴が2つ:
+
+- ループ版の写しの分岐で、emit_branch の
+  戻り (命令番号) を直接 apply_patches に
+  渡したらコンパイラが回り続けた。
+  apply_patches は patch_next の鎖を辿る
+  ので、分岐は emit_patch_branch で鎖に
+  繋ぐのが約束 (v67 の教訓と同じ場所)。
+  gen_arr_init のコメントに残した
+- 段6 (断片プロファイル) が落ちた: 最大の
+  断片 TU (decls.c + 02-parse.c) が
+  184,693 バイトになり、frag の cap_src
+  (180KB) を超えた。v68 時点で余りは
+  112 バイトしか無かった。frag の
+  cap_src を 192KB に上げた (実測に
+  合わせる v65 の流儀。01-head.c の
+  caps_apply に実測値を記録)
+
+検証: test.sh は farm (run 20261203-011403、
+一意な ok 464 = 期待値) と GitHub Actions
+(run 47009841988) の両方で PASS。Actions
+との併走はこの v69 から始めた (方針は
+2026-12-03 に決定: 2〜3回安定したら
+本線を Actions に交代、farm は当面残す)。
 4. doc: 01-head.c の文法コメント、
    doc/missing-features.md の残件更新、
    roadmap / progress / phases.html

@@ -2350,6 +2350,39 @@ iwac2.elf と iwac3.elf がバイト単位で一致 ＝ 固定点！</pre>
   消せます。</p></div>
 </section>
 
+<!-- ================= v69 ================= -->
+<section class="phase" id="v69">
+  <div class="head"><span class="badge b-v4">v69</span><h2>ローカル配列の初期化子 — 値をテンプレートから写す</h2></div>
+  <p class="goal-line">目標：<b>関数の中でも <code>int a[3] = {1, 2, 3};</code> と書けるようにする。</b></p>
+  <p>値は静的テンプレート (隠れた大域配列) として
+  v40 の ainit の経路で運び、宣言文
+  (NODE_ARR_INIT) がフレームへスロット (8バイト)
+  単位で写します。代入文への展開は要素数で
+  ノードと命令が膨らむので不採用で、
+  <code>int buf[4096] = {0};</code> のような
+  形でも上限に触れません。小さい配列は写しを
+  展開し、大きい配列はループで写します
+  (数え役は t4。t0 は UART 専用なので使いません)。
+  部分初期化の 0 埋めはテンプレートのイメージが
+  そのまま持つので、追加の仕事はありません。
+  配列初期化を含む関数は inline の呼び先から
+  外しました (goto / varargs の前例)。
+  関数ポインタの配列のローカル初期化は残件です。</p>
+  <div>
+    <span class="chip">テンプレート方式</span><span class="chip">NODE_ARR_INIT = 68</span><span class="chip">大きい配列はループで写す</span><span class="chip">frag の cap_src を 192KB へ</span>
+  </div>
+  <div class="learn"><p><b class="title">ここでの学び：</b>
+  分岐の飛び先を後から書き直すときは、
+  <code>emit_patch_branch</code> でパッチの鎖に
+  繋ぐのが約束でした。<code>emit_branch</code> の
+  戻り (命令番号) を直接 <code>apply_patches</code> に
+  渡すと、鎖の古い値を辿ってコンパイラが
+  回り続けます。もうひとつ、断片プロファイルの
+  ソース上限は最大の断片 TU が静かに迫って
+  いて、v68 時点の余りは 112 バイトでした。
+  上限は実測に合わせて上げる (v65 の流儀)。</p></div>
+</section>
+
 <!-- ================= v68 ================= -->
 <section class="phase" id="v68">
   <div class="head"><span class="badge b-v4">v68</span><h2>goto とラベル — 基本制御構文の最後の欠けを埋める</h2></div>
