@@ -173,6 +173,12 @@ static int NODE_LABEL = 67;  /* ラベルの定義 (v68)。
                              * node_val = ラベル番号。
                              * ラベルは独立した文として
                              * 扱う。葉の文 */
+static int NODE_ARR_INIT = 68; /* ローカル配列の初期化
+                             * (v69、設計は
+                             * doc/local-array-init.md)。
+                             * node_val = ローカル配列の
+                             * 番号、node_lhs = テンプレート
+                             * (大域配列) の番号。葉の文 */
 static int NODE_ADDR = 44;    /* 単項 & (住所、v21)。
                              * node_lhs = 変数か配列のノード */
 static int NODE_INDEX_STORE = 20; /* 配列の要素への書き込み文。

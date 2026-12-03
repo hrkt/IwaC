@@ -4681,4 +4681,187 @@ EOF
 "$IWAC" "$TMP/swr5.c" > "$TMP/swr5.bin"
 check_tail "$TMP/swr5.bin" "129579" "switch回帰: goto と入れ子の switch を引数の中で呼ぶ"
 
+# --- v69: ローカル配列の初期化子 (設計は doc/local-array-init.md) ---
+echo "== v69: ローカル配列の初期化子 =="
+
+cat > "$TMP/v69a.c" <<'EOF'
+int main() {
+    int a[3] = {1, 2, 3};
+    putc(48 + a[0]);
+    putc(48 + a[1]);
+    putc(48 + a[2]);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v69a.c" > "$TMP/v69a.bin"
+check_tail "$TMP/v69a.bin" '123' "v69: 1次元の基本"
+
+cat > "$TMP/v69b.c" <<'EOF'
+int main() {
+    char s[6] = "hi";
+    putc(s[0]);
+    putc(s[1]);
+    if (s[2] == 0) putc('!');
+    else putc('?');
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v69b.c" > "$TMP/v69b.bin"
+check_tail "$TMP/v69b.bin" 'hi!' "v69: 文字列で char 配列 (末尾の 0 埋め)"
+
+cat > "$TMP/v69c.c" <<'EOF'
+int main() {
+    int a[4] = {1};
+    putc(48 + a[0]);
+    putc(48 + a[1]);
+    putc(48 + a[3]);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v69c.c" > "$TMP/v69c.bin"
+check_tail "$TMP/v69c.bin" '100' "v69: 部分初期化は 0 埋め"
+
+cat > "$TMP/v69d.c" <<'EOF'
+int main() {
+    int a[] = {3, 2, 1};
+    putc(48 + a[0]);
+    putc(48 + a[1]);
+    putc(48 + a[2]);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v69d.c" > "$TMP/v69d.bin"
+check_tail "$TMP/v69d.bin" '321' "v69: 大きさの省略"
+
+cat > "$TMP/v69e.c" <<'EOF'
+int main() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    putc(48 + a[0][0]);
+    putc(48 + a[0][1]);
+    putc(48 + a[0][2]);
+    putc(48 + a[1][0]);
+    putc(48 + a[1][1]);
+    putc(48 + a[1][2]);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v69e.c" > "$TMP/v69e.bin"
+check_tail "$TMP/v69e.bin" '123456' "v69: 2次元 (入れ子の波括弧)"
+
+cat > "$TMP/v69f.c" <<'EOF'
+int f(int n) {
+    int a[2] = {7, 7};
+    a[0] = a[0] - n;
+    if (n > 0) return f(n - 1);
+    return a[0];
+}
+int main() {
+    putc(48 + f(0));
+    putc(48 + f(1));
+    putc(48 + f(2));
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v69f.c" > "$TMP/v69f.bin"
+check_tail "$TMP/v69f.bin" '777' "v69: 再帰でも各呼び出しが初期値を持つ"
+
+cat > "$TMP/v69g.c" <<'EOF'
+int main() {
+    int a[100] = {40, 2};
+    int s = 0;
+    int i;
+    for (i = 0; i < 100; i++) s += a[i];
+    putc(48 + s / 10);
+    putc(48 + s % 10);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v69g.c" > "$TMP/v69g.bin"
+check_tail "$TMP/v69g.bin" '42' "v69: 大きい配列はループで写す (100要素)"
+
+cat > "$TMP/v69h.c" <<'EOF'
+int main() {
+    char c[50] = {9};
+    int s = 0;
+    int i;
+    for (i = 0; i < 50; i++) s += c[i];
+    putc(48 + s);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v69h.c" > "$TMP/v69h.bin"
+check_tail "$TMP/v69h.bin" '9' "v69: char の大きい配列 (ループ経路)"
+
+cat > "$TMP/v69i.c" <<'EOF'
+int main() {
+    int x = 34;
+    int a[6] = {1, 2, 3, 4, 5, 6};
+    int s = 0;
+    int i;
+    for (i = 0; i < 6; i++) s += a[i];
+    int y = x + s;
+    putc(48 + y / 10);
+    putc(48 + y % 10);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v69i.c" > "$TMP/v69i.bin"
+check_tail "$TMP/v69i.bin" '55' "v69: 宣言の前後の変数が生きる"
+
+cat > "$TMP/v69j.c" <<'EOF'
+int g() {
+    int a[2] = {10, 0};
+    int v = a[0];
+    a[0] = 99;
+    return v;
+}
+int main() {
+    putc(87 + g());
+    putc(87 + g());
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v69j.c" > "$TMP/v69j.bin"
+check_tail "$TMP/v69j.bin" 'aa' "v69: 書き換えても次の呼び出しでは初期値に戻る"
+
+cat > "$TMP/v69k.c" <<'EOF'
+int main() {
+    int s = 0;
+    int i;
+    for (i = 0; i < 3; i++) {
+        int a[2] = {21, 0};
+        s += a[0];
+        a[0] = 100;
+    }
+    putc(48 + s / 10);
+    putc(48 + s % 10);
+    return 0;
+}
+EOF
+"$IWAC" "$TMP/v69k.c" > "$TMP/v69k.bin"
+check_tail "$TMP/v69k.bin" '63' "v69: ループの中の宣言 (周回ごとに初期化)"
+
+cat > "$TMP/v69s.c" <<'EOF'
+int lsum() {
+    int a[5] = {1, 2, 3, 4, 5};
+    int s = 0;
+    int i;
+    for (i = 0; i < 5; i++) s += a[i];
+    return s;
+}
+EOF
+cat > "$TMP/v69m.c" <<'EOF'
+int lsum();
+int main() {
+    putc(lsum() == 15 ? 'Y' : 'N');
+    return 0;
+}
+EOF
+elf_check ローカル配列初期化版 "$TMP/v69s.c" "$TMP/v69m.c"
+echo "ok: v69: ローカル配列初期化の ELF オブジェクトが一括と一致"
+
+check_error 'int main() { int a[2] = {1, 2, 3}; return 0; }' "v69: 要素が多すぎる"
+check_error 'int main() { int *p[2] = {0, 0}; return 0; }' "v69: ポインタの配列はまだ"
+check_error 'int main() { char s[3] = "hello"; return s[0]; }' "v69: 文字列が配列より長い"
+
 echo "PASS"

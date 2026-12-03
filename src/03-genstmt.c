@@ -207,6 +207,10 @@ static int subtree_has_sidefx(int node) {
         return 0;  /* goto / ラベル (v68): val はラベル
                     * 番号で、子ノードではない。副作用も
                     * 無い (subtree_has_call と同じ理由) */
+    if (k == NODE_ARR_INIT)
+        return 1;  /* 配列初期化 (v69): val / lhs は
+                    * 配列番号で子ノードではない。フレーム
+                    * への書き込みそのものが副作用 */
     if (subtree_has_sidefx(node_lhs[node]))
         return 1;
     /* MEMBER の rhs は ./-> の印 (0/1) で子のノード
@@ -479,6 +483,11 @@ static int gen_stmt(int node) {
         /* 配列の宣言: 置き場所はコンパイラが静的に確保する
          * だけなので、実行時のコードは何も出ない */
         return 1;
+    }
+    if (kind == NODE_ARR_INIT) {
+        /* ローカル配列の初期化 (v69): テンプレート
+         * (大域配列) からフレームへ写す */
+        return gen_arr_init(node);
     }
     if (kind == NODE_INDEX_STORE || kind == NODE_ELEM_STORE) {
         /* const な要素への書き込みは止める (v64) */

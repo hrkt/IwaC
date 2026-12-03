@@ -1224,6 +1224,8 @@ static int gen_cond_branch(int node, int *head, int sense);
 /* 飛び先のパッチリストを確定させる道具。本体は
  * src/03-genstmt.c (v53 で三項演算子からも使う) */
 static void apply_patches(int head, int target);
+static void emit_patch_branch(int op, int rs1, int rs2,
+                              int *head);
 
 /* 要素の住所を作る道具 (v23)。gen_expr と相互に使う */
 static int gen_elem_addr(int node);
@@ -1321,9 +1323,10 @@ static void type_node(int node) {
                k == NODE_POSTINC || k == NODE_POSTDEC ||
                k == NODE_VA_START || k == NODE_VA_ARG ||
                k == NODE_VA_END || k == NODE_GOTO ||
-               k == NODE_LABEL) {
+               k == NODE_LABEL || k == NODE_ARR_INIT) {
         /* 葉: 子はない (va_* は欄が値そのもの、v66。
-         * goto / ラベルは val がラベル番号、v68) */
+         * goto / ラベルは val がラベル番号、v68。
+         * 配列初期化は val / lhs が配列番号、v69) */
     } else {
         /* 残りの種類は lhs (と rhs) が式 */
         type_node(node_lhs[node]);
@@ -2400,6 +2403,10 @@ static int subtree_has_call(int node) {
         return 0;  /* goto / ラベル (v68): val はラベル
                     * 番号で、子ノードではないので
                     * 辿らない (va_* と同じ理由) */
+    if (k == NODE_ARR_INIT)
+        return 0;  /* 配列初期化 (v69): val / lhs は
+                    * 配列番号で、子ノードではないので
+                    * 辿らない (goto と同じ理由) */
     if (subtree_has_call(node_lhs[node]))
         return 1;
     /* MEMBER の rhs は ./-> の印 (0/1) で子のノード
@@ -2897,6 +2904,47 @@ static void gen_copy_slots(int n) {
             asm_push(OP_ADDI, REG_A0, REG_A0, 0, 8);
         }
     }
+}
+
+/* ローカル配列の初期化 (v69、設計は
+ * doc/local-array-init.md): テンプレート (大域配列、
+ * node_lhs) からフレーム内の実体 (node_val) へ、
+ * スロット (8バイト) 単位で写す。ローカル配列の
+ * フレーム確保は8の倍数に切り上げてあるので、
+ * スロット単位の写しで隣にはみ出さない。
+ * 小さい配列は gen_copy_slots の展開、大きい配列は
+ * ループ (数え役は t4: 文レベルでは空いている
+ * スクラッチ。t0 は UART 専用なので使わない)。
+ * 戻る飛びは do-while と同じく jal で作る */
+int gen_arr_init(int node) {
+    int a = node_val[node];
+    int t = node_lhs[node];
+    int elems = arr_cols[a] > 0 ? arr_size[a] * arr_cols[a]
+                                : arr_size[a];
+    int slots = (elems * arr_esize[a] + 7) / 8;
+    gen_load_arr_base(REG_A0, a);
+    gen_load_arr_base(REG_T2, t);
+    if (slots <= 4) {
+        gen_copy_slots(slots);
+        return 1;
+    }
+    gen_load_const(REG_T4, slots);
+    int l_top = nasm;
+    asm_push(OP_LD, REG_T1, REG_T2, 0, 0);
+    asm_push(OP_SD, 0, REG_A0, REG_T1, 0);
+    asm_push(OP_ADDI, REG_T2, REG_T2, 0, 8);
+    asm_push(OP_ADDI, REG_A0, REG_A0, 0, 8);
+    asm_push(OP_ADDI, REG_T4, REG_T4, 0, -1);
+    /* 終わったら落ちる分岐は emit_patch_branch で
+     * パッチリストに繋いでから apply_patches する
+     * (emit_branch の戻りを直接 apply_patches に
+     * 渡すと、patch_next の古い値で鎖を辿って
+     * 回り続ける) */
+    int br_head = -1;
+    emit_patch_branch(OP_BEQ, REG_T4, REG_ZERO, &br_head);
+    asm_push(OP_JAL, 0, 0, 0, l_top);
+    apply_patches(br_head, nasm);
+    return 1;
 }
 
 /* 構造体の丸ごと代入の右辺の生成 (v45): 送り先の住所

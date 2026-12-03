@@ -125,6 +125,8 @@ static int inl_m_nodes;     /* 計測: ノード数 */
 static int inl_m_stmts;     /* 計測: 文の数 */
 static int inl_m_icall;     /* 計測: ICALL を含むか */
 static int inl_m_va;        /* 計測: va_* を含むか (v66) */
+static int inl_m_arrinit;   /* 計測: 配列初期化を含むか
+                             * (v69) */
 static int inl_target;      /* 再帰判定: 探す関数 */
 static int inl_found;       /* 再帰判定: 届いたか */
 static int clone_fail;      /* 複製が上限で止まった */
@@ -168,7 +170,7 @@ static int inl_is_stmt(int k) {
            k == NODE_RETURN || k == NODE_FORSTEP ||
            k == NODE_VDECL || k == NODE_DECL ||
            k == NODE_ELEM_STORE || k == NODE_SWITCH ||
-           k == NODE_DOWHILE;
+           k == NODE_DOWHILE || k == NODE_ARR_INIT;
 }
 
 static void inl_walk_chain(int head);
@@ -193,6 +195,12 @@ static void inl_walk(int n) {
             inl_m_va = 1;  /* va_* を含む関数は展開しない
                             * (v66: ap の変数番号と引数領域の
                             * 前提が複製に付いて行かないため) */
+        if (k == NODE_ARR_INIT)
+            inl_m_arrinit = 1;  /* 配列初期化を含む関数は
+                            * 展開しない (v69: テンプレートの
+                            * 配列番号が複製に付いて行くかを
+                            * 確かめるまで、goto / va_* の
+                            * 前例に倣って慎重に倒す) */
         /* 書き換えられる引数の印 (引数の直結の
          * 可否に使う。住所を取られる場合も含む) */
         if ((k == NODE_ASSIGN || k == NODE_PREINC ||
@@ -389,6 +397,7 @@ static int inl_eligible(int g) {
         inl_m_stmts = 0;
         inl_m_icall = 0;
         inl_m_va = 0;
+        inl_m_arrinit = 0;
         inl_pwrite[g] = 0;
         inl_walk_chain(func_body[g]);
         if (inl_m_nodes > 255)
@@ -396,7 +405,7 @@ static int inl_eligible(int g) {
         else
             inl_bnodes[g] = inl_m_nodes;
         if (inl_m_nodes > 64 || inl_m_stmts > 12 ||
-            inl_m_icall || inl_m_va)
+            inl_m_icall || inl_m_va || inl_m_arrinit)
             ok = 0;
     }
     if (ok && inl_is_cyclic(g))

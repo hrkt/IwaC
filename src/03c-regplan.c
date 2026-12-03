@@ -71,9 +71,11 @@ static void reg_walk(int node) {
         k == NODE_POSTINC || k == NODE_PREDEC ||
         k == NODE_POSTDEC || k == NODE_VA_START ||
         k == NODE_VA_ARG || k == NODE_VA_END ||
-        k == NODE_GOTO || k == NODE_LABEL) {
+        k == NODE_GOTO || k == NODE_LABEL ||
+        k == NODE_ARR_INIT) {
         /* 葉と宣言: 子の欄は使われていない
-         * (goto / ラベルは val がラベル番号、v68) */
+         * (goto / ラベルは val がラベル番号、v68。
+         * 配列初期化は val / lhs が配列番号、v69) */
     } else if (k == NODE_DEREF || k == NODE_ASSIGN ||
                k == NODE_PUTC || k == NODE_CALL ||
                k == NODE_NOT || k == NODE_NEG ||
@@ -380,9 +382,11 @@ static void loop_scan(int node) {
         k == NODE_POSTINC || k == NODE_PREDEC ||
         k == NODE_POSTDEC || k == NODE_VA_START ||
         k == NODE_VA_ARG || k == NODE_VA_END ||
-        k == NODE_GOTO || k == NODE_LABEL) {
+        k == NODE_GOTO || k == NODE_LABEL ||
+        k == NODE_ARR_INIT) {
         /* 葉と宣言: 子の欄は使われていない
-         * (goto / ラベルは val がラベル番号、v68) */
+         * (goto / ラベルは val がラベル番号、v68。
+         * 配列初期化は val / lhs が配列番号、v69) */
     } else if (k == NODE_DEREF || k == NODE_ASSIGN ||
                k == NODE_PUTC || k == NODE_CALL ||
                k == NODE_NOT || k == NODE_NEG ||

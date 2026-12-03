@@ -2093,6 +2093,55 @@ static int decl_static_array_init(char *name, int len, int size,
     return nd;
 }
 
+static int arr_init_tmpl_counter;
+
+/* ローカル配列の初期化 (v69、設計は
+ * doc/local-array-init.md): 値は静的テンプレート
+ * (隠れた大域配列) として v40 の経路で運び、
+ * 宣言文 (NODE_ARR_INIT) がフレームへ写す。
+ * テンプレートの名前は static のマングルに
+ * 「\x01 t 連番」を足したもの。\x01 は識別子に
+ * 現れないので、利用者の名前とも static の
+ * 実体とも衝突しない */
+static int decl_local_array_init(char *name, int len, int size,
+                                 int cols, int esize, int eet) {
+    char mname[32];
+    int mlen = sl_mangle(mname, parse_cur_func, name, len);
+    int c = arr_init_tmpl_counter++;
+    char dig[8];
+    int ndig = 0;
+    if (c == 0)
+        dig[ndig++] = '0';
+    while (c > 0) {
+        dig[ndig++] = (char)('0' + c % 10);
+        c = c / 10;
+    }
+    if (mlen + 2 + ndig > 31) {
+        /* 元のマングルが長すぎるときは短い形に倒す */
+        mlen = 0;
+        mname[mlen++] = 1;
+        mname[mlen++] = 't';
+    } else {
+        mname[mlen++] = 1;
+        mname[mlen++] = 't';
+    }
+    while (ndig > 0)
+        mname[mlen++] = dig[--ndig];
+    int save_cf = parse_cur_func;
+    parse_cur_func = -1;
+    int nd = parse_array_init(mname, mlen, size, cols, esize,
+                              eet, -1, 0);
+    parse_cur_func = save_cf;
+    if (nd < 0)
+        return -1;
+    int tmpl = node_val[nd];
+    int a = define_array_s(name, len, arr_size[tmpl],
+                           arr_cols[tmpl], esize, eet, -1, 0);
+    if (a < 0)
+        return -1;
+    return new_node(NODE_ARR_INIT, a, tmpl, 0);
+}
+
 /* 関数内 static な関数ポインタ配列の初期化
  * (v64): decl_static_array_init の fsig 版。
  * 引数8つの上限のため2つに分けた */
@@ -2307,8 +2356,26 @@ static int parse_decl_stmt(void) {
              * 同じ経路で運べる */
             cur++;
             if (parse_cur_func >= 0 && !is_static_local) {
-                errmsg = "関数の中の配列初期化はまだできません";
-                return -1;
+                /* ローカル配列の初期化 (v69): スカラー
+                 * 要素だけ、テンプレート方式で受ける。
+                 * それ以外の形は従来どおり止める */
+                if (fsig > 0) {
+                    errmsg = "関数の中の配列初期化はまだできません";
+                    return -1;
+                }
+                if (plevel >= 1) {
+                    errmsg = "ポインタの配列の初期化はまだできません";
+                    return -1;
+                }
+                if (strct >= 0) {
+                    errmsg = "構造体の配列の初期化はまだできません";
+                    return -1;
+                }
+                int nd = decl_local_array_init(
+                    name_buf, name_len, size, cols, esize, eet);
+                if (nd >= 0)
+                    arr_qual[node_val[nd]] = (char)quals;
+                return nd;
             }
             if (fsig > 0) {
                 /* 関数ポインタの配列の初期化子 (v44) */
