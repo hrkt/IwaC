@@ -1276,7 +1276,11 @@ static void caps_apply(int preset) {
         cap_insts = 4096; cap_relocs = 6144; cap_dfaddr = 1024; cap_inls = 288; cap_xloops = 256;
         cap_xptrs = 512; cap_xmods = 1024;
     } else if (preset == PRESET_FRAG) {
-        cap_src = 184320; cap_inc = 2048; cap_nodes = 10240;
+        /* cap_src は最大の断片 TU (decls.c + 02-parse.c)
+         * に合わせる。v68 時点で 184,208 バイト (余り
+         * 112)、v69 で 184,693 になり 180KB を超えた
+         * ので 192KB へ (実測に合わせる v65 の流儀) */
+        cap_src = 196608; cap_inc = 2048; cap_nodes = 10240;
         cap_vars = 768; cap_funcs = 384; cap_sigs = 128;
         cap_labels = 256;
         cap_arrs = 192; cap_arrpool = 1024; cap_fref = 512;
