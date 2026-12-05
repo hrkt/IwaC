@@ -1,8 +1,11 @@
 // hello.c -- iwac でコンパイルする Hello World
 //
 // 使い方:
-//   iwac hello.c > hello.bin
-//   (できた hello.bin を QEMU の -kernel で読み込むと
+//   iwac --bare hello.c > hello.bin
+//   (このファイルは UART 直書きのベアメタル用。
+//    v70 から既定は KosabaOS 用 ELF なので、
+//    生バイナリには --bare が要る。
+//    できた hello.bin を QEMU の -kernel で読み込むと
 //    シリアルに Hello, World! と出る)
 //
 // stdio.h のようなものは無いので、出力は UART へ

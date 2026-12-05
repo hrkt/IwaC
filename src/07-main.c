@@ -128,16 +128,28 @@ static void print_stats(int src_len) {
 }
 
 int main(int argc, char **argv) {
-    /* 出力ターゲットの選択 (v14): 先頭に --kosaba があれば
-     * KosabaOS のユーザープログラム用 (ELF) に切り替える */
+    /* 出力ターゲットの選択: v14 で --kosaba が後付け
+     * され、v70 で既定をひっくり返した (設計は
+     * doc/default-target.md)。既定は KosabaOS の
+     * ユーザープログラム用 (ELF)。生バイナリは
+     * --bare で出す。--kosaba は互換として受理する
+     * (既定と同じ)。両方の併用はエラー */
     int argi = 1;
-    target_kosaba = 0;
+    target_kosaba = 1;
     obj_mode = 0;
     asari_mode = 0;
     elf_mode = 0;
     if (argc >= 2 && str_eq(argv[1], "--kosaba")) {
-        target_kosaba = 1;
         argi = 2;
+    } else if (argc >= 2 && str_eq(argv[1], "--bare")) {
+        target_kosaba = 0;
+        argi = 2;
+    }
+    if (argc >= argi + 1 &&
+        (str_eq(argv[argi], "--kosaba") ||
+         str_eq(argv[argi], "--bare"))) {
+        print_str(2, "iwac: --bare と --kosaba は一緒に使えません\n");
+        return 1;
     }
     /* オブジェクト出力は ELF (v39) と Asari 形式
      * (v38) の2つ。旧 --object (.iwo) は v42 で引退
@@ -185,11 +197,11 @@ int main(int argc, char **argv) {
         argi += 2;
     }
     if (obj_mode && !target_kosaba) {
-        print_str(2, "iwac: --asari / --elf は --kosaba と一緒に使います\n");
+        print_str(2, "iwac: --asari / --elf は --bare と一緒に使えません\n");
         return 1;
     }
     if (argc < argi + 1) {
-        print_str(2, "usage: iwac <ファイル.c>   (例: iwac hello.c > hello.bin)\n       iwac <ファイル1.c> <ファイル2.c> ...   (複数ファイルはつないで読む)\n       iwac '<プログラム>'   (従来の形: 引数そのものをコンパイル)\n       iwac --kosaba <ファイル.c>   (KosabaOS 用の ELF を出す)\n       iwac --kosaba --asari <ファイル.c>   (Asari 形式 (命令列のテキスト) を出す\n       iwac --kosaba --elf <ファイル.c>   (ELF オブジェクトを出す (複数ファイルは連結して1つに)\n       iwac --kosaba --out <名前> <ファイル.c>   (OS 上の出力名を指定)\n       iwac --stats <ファイル.c>   (成功時に各表の使用量を標準エラーへ出す))\n");
+        print_str(2, "usage: iwac <ファイル.c>   (KosabaOS 用の ELF を出す。例: iwac hello.c)\n       iwac <ファイル1.c> <ファイル2.c> ...   (複数ファイルはつないで読む)\n       iwac '<プログラム>'   (従来の形: 引数そのものをコンパイル)\n       iwac --bare <ファイル.c>   (ベアメタル用の生バイナリを出す)\n       iwac --asari <ファイル.c>   (Asari 形式 (命令列のテキスト) を出す\n       iwac --elf <ファイル.c>   (ELF オブジェクトを出す (複数ファイルは連結して1つに)\n       iwac --out <名前> <ファイル.c>   (OS 上の出力名を指定)\n       iwac --stats <ファイル.c>   (成功時に各表の使用量を標準エラーへ出す)\n       iwac --kosaba <ファイル.c>   (既定と同じ。互換のために残してある)\n");
         return 1;
     }
     if (target_kosaba)

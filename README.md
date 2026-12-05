@@ -509,14 +509,20 @@ iwac hello.c > hello.bin
 
 コンパイルと実行:
 
+既定の出力は KosabaOS 用の ELF (v70〜。設計は
+doc/default-target.md)。OS のないベアメタル用の
+生バイナリは `--bare` で出す:
+
 ```sh
-./iwac examples/hello.c > hello.bin   # ファイルから読む (v10〜)
+./iwac --bare examples/hello.c > hello.bin   # ファイルから読む (v10〜)
 qemu-system-riscv64 -machine virt -bios default -kernel hello.bin \
     -m 128M -nographic  # シリアルに Hello, World! と出る
 
-./iwac '65+1' > a.bin   # 従来の形 (引数そのものをコンパイル)
+./iwac --bare '65+1' > a.bin   # 従来の形 (引数そのものをコンパイル)
 qemu-system-riscv64 -machine virt -bios default -kernel a.bin \
     -m 128M -nographic  # シリアルに B と出て止まる (終了は Ctrl-A x)
+
+./iwac examples/hello-kosaba.c > hello.elf   # KosabaOS 用 (既定)
 ```
 
 まとめて確認する検証スクリプトもある:

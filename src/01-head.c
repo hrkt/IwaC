@@ -394,6 +394,12 @@
  * v15 では iwac 本体が KosabaOS のユーザープログラムに
  * なった (kosaba/ の crt と shim。iwac.c は無変更)。
  *
+ * v70 では出力の既定をひっくり返した (設計は
+ * doc/default-target.md): 既定が KosabaOS 用 ELF、
+ * 生バイナリは --bare で出す。--kosaba は互換と
+ * して残す。出力の大半が OS 上で走るものになった
+ * ための変更で、言語は不変
+ *
  * v18 では前処理に条件付きコンパイルが入った:
  * #ifdef 名前 / #ifndef 名前 / #else / #endif (入れ子可、
  * 32段まで)。無効な範囲の行は捨てられ、その中の #define

@@ -89,8 +89,8 @@ check_run() {
 }
 
 # --- v0 の確認 ---
-"$IWAC" A > "$TMP/a.bin"
-"$IWAC" 65 > "$TMP/a65.bin"
+"$IWAC" --bare A > "$TMP/a.bin"
+"$IWAC" --bare 65 > "$TMP/a65.bin"
 size=$(wc -c < "$TMP/a.bin")
 [ "$size" -eq 16 ] || fail "a.bin は ${size} バイト (16のはず)"
 cmp "$TMP/a.bin" "$TMP/a65.bin"
@@ -98,20 +98,20 @@ echo "ok: 'A' と '65' が同じ16バイトを出した"
 check_run "$TMP/a.bin" A "v0: 'A'"
 
 # --- v1: 式の確認 ---
-"$IWAC" '65+1' > "$TMP/expr.bin"
+"$IWAC" --bare '65+1' > "$TMP/expr.bin"
 size=$(wc -c < "$TMP/expr.bin")
 # v55 で即値形 (addi) になり1命令減って 20 バイト
 [ "$size" -eq 20 ] || fail "65+1 のバイナリは ${size} バイト (20のはず)"
 check_run "$TMP/expr.bin" B "v1: '65+1'"
 
-"$IWAC" '66-1' > "$TMP/expr2.bin"
+"$IWAC" --bare '66-1' > "$TMP/expr2.bin"
 check_run "$TMP/expr2.bin" A "v1: '66-1'"
 
-"$IWAC" '50+10+5' > "$TMP/expr3.bin"
+"$IWAC" --bare '50+10+5' > "$TMP/expr3.bin"
 check_run "$TMP/expr3.bin" A "v1: '50+10+5'"
 
 # 空白を挟んでも同じバイナリになること
-"$IWAC" '65 + 1' > "$TMP/expr-sp.bin"
+"$IWAC" --bare '65 + 1' > "$TMP/expr-sp.bin"
 cmp "$TMP/expr.bin" "$TMP/expr-sp.bin"
 echo "ok: 空白あり/なしで同じバイナリになった"
 
@@ -120,7 +120,7 @@ echo "ok: 空白あり/なしで同じバイナリになった"
 # 空のままになること。「解析が全部済んでから生成する」設計の確認。
 check_error() {
     prog=$1; label=$2
-    if "$IWAC" "$prog" > "$TMP/err.bin" 2>/dev/null; then
+    if "$IWAC" --bare "$prog" > "$TMP/err.bin" 2>/dev/null; then
         fail "$label: エラーになるはずが成功してしまった"
     fi
     [ ! -s "$TMP/err.bin" ] || fail "$label: エラーなのにバイナリが出力された"
@@ -132,34 +132,34 @@ check_error '65+' "'65+'"
 check_error '' "空文字列"
 
 # --- v2: 変数と代入、文の並び ---
-"$IWAC" 'x=65; x+1' > "$TMP/v2a.bin"
+"$IWAC" --bare 'x=65; x+1' > "$TMP/v2a.bin"
 check_run "$TMP/v2a.bin" B "v2: 'x=65; x+1'"
 
-"$IWAC" 'x=60; y=5; x+y' > "$TMP/v2b.bin"
+"$IWAC" --bare 'x=60; y=5; x+y' > "$TMP/v2b.bin"
 check_run "$TMP/v2b.bin" A "v2: 'x=60; y=5; x+y'"
 
-"$IWAC" 'x=65; x=x+1; x' > "$TMP/v2c.bin"
+"$IWAC" --bare 'x=65; x=x+1; x' > "$TMP/v2c.bin"
 check_run "$TMP/v2c.bin" B "v2: 'x=65; x=x+1; x' (再代入)"
 
-"$IWAC" 'abc=66; abc' > "$TMP/v2d.bin"
+"$IWAC" --bare 'abc=66; abc' > "$TMP/v2d.bin"
 check_run "$TMP/v2d.bin" B "v2: 'abc=66; abc' (長い変数名)"
 
 check_error 'y+1' "'y+1' (代入されていない変数)"
 check_error 'x=x+1; x' "'x=x+1; x' (初回代入での自己参照)"
-"$IWAC" 'a=1; b=2; c=3; d=4; e=5; putc(64 + a + b + c + d + e);' > "$TMP/v21vars.bin"
+"$IWAC" --bare 'a=1; b=2; c=3; d=4; e=5; putc(64 + a + b + c + d + e);' > "$TMP/v21vars.bin"
 check_run "$TMP/v21vars.bin" O "v21: 変数5個が使える (レジスタ時代の上限4は廃止)"
 
 # --- v3: ポインタと文字列 ---
-"$IWAC" 's="Hi"; *s' > "$TMP/v3a.bin"
+"$IWAC" --bare 's="Hi"; *s' > "$TMP/v3a.bin"
 check_run "$TMP/v3a.bin" H "v3: 's=\"Hi\"; *s'"
 
-"$IWAC" 's="Hi"; s=s+1; *s' > "$TMP/v3b.bin"
+"$IWAC" --bare 's="Hi"; s=s+1; *s' > "$TMP/v3b.bin"
 check_run "$TMP/v3b.bin" i "v3: 's=\"Hi\"; s=s+1; *s' (ポインタを進める)"
 
-"$IWAC" 's="AB"; *s+1' > "$TMP/v3c.bin"
+"$IWAC" --bare 's="AB"; *s+1' > "$TMP/v3c.bin"
 check_run "$TMP/v3c.bin" B "v3: 's=\"AB\"; *s+1' (読んだ文字で計算)"
 
-"$IWAC" 's="A"; t="B"; *t' > "$TMP/v3d.bin"
+"$IWAC" --bare 's="A"; t="B"; *t' > "$TMP/v3d.bin"
 check_run "$TMP/v3d.bin" B "v3: 's=\"A\"; t=\"B\"; *t' (文字列2つ)"
 
 check_error 's="Hi; *s' "文字列が閉じていない"
@@ -181,116 +181,116 @@ check_tail() {
     echo "ok: $label → '$expect' が出た"
 }
 
-"$IWAC" 'putc(72); putc(105);' > "$TMP/v4a.bin"
+"$IWAC" --bare 'putc(72); putc(105);' > "$TMP/v4a.bin"
 check_tail "$TMP/v4a.bin" 'Hi' "v4: 'putc(72); putc(105);'"
 
-"$IWAC" 'i=3; while (i) { putc(65); i=i-1; }' > "$TMP/v4b.bin"
+"$IWAC" --bare 'i=3; while (i) { putc(65); i=i-1; }' > "$TMP/v4b.bin"
 check_tail "$TMP/v4b.bin" 'AAA' "v4: カウントする while"
 
-"$IWAC" 'x=0; while (x) { putc(88); } 65' > "$TMP/v4c.bin"
+"$IWAC" --bare 'x=0; while (x) { putc(88); } 65' > "$TMP/v4c.bin"
 check_run "$TMP/v4c.bin" A "v4: 条件が最初から偽なら本体は動かない"
 
 # 目標の print loop 本体: 文字列を終わり (0) まで1文字ずつ出す
-"$IWAC" 's="hello"; while (*s) { putc(*s); s = s + 1; }' > "$TMP/v4d.bin"
+"$IWAC" --bare 's="hello"; while (*s) { putc(*s); s = s + 1; }' > "$TMP/v4d.bin"
 check_tail "$TMP/v4d.bin" 'hello' "v4: print loop 'while (*s) { putc(*s); s = s + 1; }'"
 
-"$IWAC" 'i=2; while (i) { j=2; while (j) { putc(66); j=j-1; } i=i-1; }' > "$TMP/v4e.bin"
+"$IWAC" --bare 'i=2; while (i) { j=2; while (j) { putc(66); j=j-1; } i=i-1; }' > "$TMP/v4e.bin"
 check_tail "$TMP/v4e.bin" 'BBBB' "v4: while の入れ子"
 
 check_error 'putc(65)' "'putc(65)' (; が無い)"
 check_error 'while (1) { putc(65);' "閉じていない while"
 
 # --- v5: 関数と比較 ---
-"$IWAC" 'void out(char c) { putc(c); } out(65); out(66);' > "$TMP/v5a.bin"
+"$IWAC" --bare 'void out(char c) { putc(c); } out(65); out(66);' > "$TMP/v5a.bin"
 check_tail "$TMP/v5a.bin" 'AB' "v5: 関数の定義と呼び出し"
 
-"$IWAC" 'void out2(char c) { putc(c); putc(c); } void wrap(char c) { out2(c); } wrap(88);' > "$TMP/v5b.bin"
+"$IWAC" --bare 'void out2(char c) { putc(c); putc(c); } void wrap(char c) { out2(c); } wrap(88);' > "$TMP/v5b.bin"
 check_tail "$TMP/v5b.bin" 'XX' "v5: 関数が関数を呼ぶ (ra の退避)"
 
 # 目標の形そのもの: 本物の uart_puts (型・引数・!= 0 付き)
-"$IWAC" 'void uart_puts(char *s) { while (*s != 0) { putc(*s); s = s + 1; } } msg = "hello"; uart_puts(msg);' > "$TMP/v5c.bin"
+"$IWAC" --bare 'void uart_puts(char *s) { while (*s != 0) { putc(*s); s = s + 1; } } msg = "hello"; uart_puts(msg);' > "$TMP/v5c.bin"
 check_tail "$TMP/v5c.bin" 'hello' "v5: uart_puts の形で hello"
 
-"$IWAC" 'x=3; while (x != 0) { putc(65); x = x - 1; }' > "$TMP/v5d.bin"
+"$IWAC" --bare 'x=3; while (x != 0) { putc(65); x = x - 1; }' > "$TMP/v5d.bin"
 check_tail "$TMP/v5d.bin" 'AAA' "v5: 比較 != のループ"
 
-"$IWAC" 'y=0; while (y == 0) { putc(66); y = 1; }' > "$TMP/v5e.bin"
+"$IWAC" --bare 'y=0; while (y == 0) { putc(66); y = 1; }' > "$TMP/v5e.bin"
 check_tail "$TMP/v5e.bin" 'B' "v5: 比較 == のループ"
 
 check_error 'foo(65);' "定義されていない関数の呼び出し"
 check_error 'void f() { } f(65);' "引数の数が合わない呼び出し"
 
 # --- v6: デバイスに触る部品 (絶対アドレス・& ・メモリ書き込み) ---
-"$IWAC" 'void uart_putc(char c) { while ((*0x10000005 & 32) == 0) { } *0x10000000 = c; } void uart_puts(char *s) { while (*s != 0) { uart_putc(*s); s = s + 1; } } msg = "hello"; uart_puts(msg);' > "$TMP/v6a.bin"
+"$IWAC" --bare 'void uart_putc(char c) { while ((*0x10000005 & 32) == 0) { } *0x10000000 = c; } void uart_puts(char *s) { while (*s != 0) { uart_putc(*s); s = s + 1; } } msg = "hello"; uart_puts(msg);' > "$TMP/v6a.bin"
 check_tail "$TMP/v6a.bin" 'hello' "v6: 本物の uart_putc 本体 (ポーリング付き)"
 
-"$IWAC" '*0x10000000 = 65; *0x10000000 = 66;' > "$TMP/v6b.bin"
+"$IWAC" --bare '*0x10000000 = 65; *0x10000000 = 66;' > "$TMP/v6b.bin"
 check_tail "$TMP/v6b.bin" 'AB' "v6: 絶対アドレスへの書き込み文"
 
-"$IWAC" 'x = 6 & 3; putc(64 + x);' > "$TMP/v6c.bin"
+"$IWAC" --bare 'x = 6 & 3; putc(64 + x);' > "$TMP/v6c.bin"
 check_tail "$TMP/v6c.bin" 'B' "v6: ビット演算 & (6 & 3 = 2)"
 
-"$IWAC" 'putc(0x41);' > "$TMP/v6d.bin"
+"$IWAC" --bare 'putc(0x41);' > "$TMP/v6d.bin"
 check_tail "$TMP/v6d.bin" 'A' "v6: 16進数リテラル"
 
-"$IWAC" 'p = 0x10000000; *p = 88;' > "$TMP/v6e.bin"
+"$IWAC" --bare 'p = 0x10000000; *p = 88;' > "$TMP/v6e.bin"
 check_tail "$TMP/v6e.bin" 'X' "v6: ポインタ変数経由の書き込み"
 
-"$IWAC" 'x = 5 && 3; putc(64 + x);' > "$TMP/v19and.bin"
+"$IWAC" --bare 'x = 5 && 3; putc(64 + x);' > "$TMP/v19and.bin"
 check_run "$TMP/v19and.bin" A "v19: && が使える (v6 当時は未対応だった)"
 check_error '*0x = 65;' "0x の後ろに数字が無い"
 
 # --- v7: 優先順位を C に合わせる (かっこ・乗除・スタック評価) ---
-"$IWAC" '60+2*3' > "$TMP/v7a.bin"
+"$IWAC" --bare '60+2*3' > "$TMP/v7a.bin"
 check_tail "$TMP/v7a.bin" 'B' "v7: 掛け算が先 (60+2*3 = 66)"
 
-"$IWAC" '2*(30+3)' > "$TMP/v7b.bin"
+"$IWAC" --bare '2*(30+3)' > "$TMP/v7b.bin"
 check_tail "$TMP/v7b.bin" 'B' "v7: かっこで順序を変える"
 
-"$IWAC" '(50 + 10) * (1 + 1)' > "$TMP/v7c.bin"
+"$IWAC" --bare '(50 + 10) * (1 + 1)' > "$TMP/v7c.bin"
 check_tail "$TMP/v7c.bin" 'x' "v7: 両側が式の計算 (スタック評価)"
 
-"$IWAC" '100/4+40' > "$TMP/v7d.bin"
+"$IWAC" --bare '100/4+40' > "$TMP/v7d.bin"
 check_tail "$TMP/v7d.bin" 'A' "v7: 割り算 (100/4+40 = 65)"
 
-"$IWAC" 'x = 1 & 2 == 2; putc(64 + x);' > "$TMP/v7e.bin"
+"$IWAC" --bare 'x = 1 & 2 == 2; putc(64 + x);' > "$TMP/v7e.bin"
 check_tail "$TMP/v7e.bin" 'A' "v7: C の順では == が & より先 (1 & (2==2) = 1)"
 
 check_error '(65' "かっこが閉じていない"
 
 # --- v8: if / else ---
-"$IWAC" 'x = 5; if (x == 5) { putc(65); }' > "$TMP/v8a.bin"
+"$IWAC" --bare 'x = 5; if (x == 5) { putc(65); }' > "$TMP/v8a.bin"
 check_tail "$TMP/v8a.bin" 'A' "v8: if が成り立つ"
 
-"$IWAC" 'x = 4; if (x == 5) { putc(65); } else { putc(66); }' > "$TMP/v8b.bin"
+"$IWAC" --bare 'x = 4; if (x == 5) { putc(65); } else { putc(66); }' > "$TMP/v8b.bin"
 check_tail "$TMP/v8b.bin" 'B' "v8: if/else の else 側"
 
-"$IWAC" 'x = 2; if (x == 1) { putc(65); } else if (x == 2) { putc(66); } else { putc(67); }' > "$TMP/v8c.bin"
+"$IWAC" --bare 'x = 2; if (x == 1) { putc(65); } else if (x == 2) { putc(66); } else { putc(67); }' > "$TMP/v8c.bin"
 check_tail "$TMP/v8c.bin" 'B' "v8: else if の連なり"
 
-"$IWAC" 'i = 3; while (i) { if (i == 2) { putc(66); } else { putc(65); } i = i - 1; }' > "$TMP/v8d.bin"
+"$IWAC" --bare 'i = 3; while (i) { if (i == 2) { putc(66); } else { putc(65); } i = i - 1; }' > "$TMP/v8d.bin"
 check_tail "$TMP/v8d.bin" 'ABA' "v8: while の中の if/else"
 
-"$IWAC" 'void f(char c) { if (c == 65) { putc(97); } else { putc(98); } } f(65); f(66);' > "$TMP/v8e.bin"
+"$IWAC" --bare 'void f(char c) { if (c == 65) { putc(97); } else { putc(98); } } f(65); f(66);' > "$TMP/v8e.bin"
 check_tail "$TMP/v8e.bin" 'ab' "v8: 関数の中の if"
 
 # 'if (1) putc(65);' は v25 で単一文の本体として意味を持つようになった (下の v25 で確認)
 check_error 'if (1) { putc(65);' "if の本体が閉じていない"
 
 # --- v9: 配列 ---
-"$IWAC" 'char b[4]; b[0] = 65; b[1] = 66; putc(b[0]); putc(b[1]);' > "$TMP/v9a.bin"
+"$IWAC" --bare 'char b[4]; b[0] = 65; b[1] = 66; putc(b[0]); putc(b[1]);' > "$TMP/v9a.bin"
 check_tail "$TMP/v9a.bin" 'AB' "v9: 配列の要素の読み書き"
 
-"$IWAC" 'char b[4]; i = 1; b[i] = 67; b[i + 1] = 68; putc(b[1]); putc(b[2]);' > "$TMP/v9b.bin"
+"$IWAC" --bare 'char b[4]; i = 1; b[i] = 67; b[i + 1] = 68; putc(b[1]); putc(b[2]);' > "$TMP/v9b.bin"
 check_tail "$TMP/v9b.bin" 'CD' "v9: 計算した添字"
 
-"$IWAC" 'char b[4]; b[0] = 40 + 25; putc(b[0]);' > "$TMP/v9c.bin"
+"$IWAC" --bare 'char b[4]; b[0] = 40 + 25; putc(b[0]);' > "$TMP/v9c.bin"
 check_tail "$TMP/v9c.bin" 'A' "v9: 書く値が式の書き込み"
 
-"$IWAC" 'char b[4]; p = b; *p = 69; putc(b[0]);' > "$TMP/v9d.bin"
+"$IWAC" --bare 'char b[4]; p = b; *p = 69; putc(b[0]);' > "$TMP/v9d.bin"
 check_tail "$TMP/v9d.bin" 'E' "v9: 配列の先頭アドレスをポインタへ"
 
-"$IWAC" 'void uart_puts(char *s) { while (*s != 0) { putc(*s); s = s + 1; } } char buf[8]; buf[0] = 72; buf[1] = 105; buf[2] = 0; uart_puts(buf);' > "$TMP/v9e.bin"
+"$IWAC" --bare 'void uart_puts(char *s) { while (*s != 0) { putc(*s); s = s + 1; } } char buf[8]; buf[0] = 72; buf[1] = 105; buf[2] = 0; uart_puts(buf);' > "$TMP/v9e.bin"
 check_tail "$TMP/v9e.bin" 'Hi' "v9: 配列を関数へ渡す"
 
 check_error 'char b[0];' "配列の大きさ 0"
@@ -308,13 +308,13 @@ void uart_puts(char *s) {
 }
 uart_puts("file");
 EOF
-"$IWAC" "$TMP/prog.c" > "$TMP/v10.bin"
+"$IWAC" --bare "$TMP/prog.c" > "$TMP/v10.bin"
 check_tail "$TMP/v10.bin" 'file' "v10: ファイル入力 (改行・コメント)"
 
 # リポジトリ同梱の examples/hello.c が Hello, World! を出す
 # (末尾の改行はシェルの変数代入で消えてしまうので、
 #  check_tail ではなくログ全体から探して確かめる)
-"$IWAC" examples/hello.c > "$TMP/hello.bin"
+"$IWAC" --bare examples/hello.c > "$TMP/hello.bin"
 timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/hello.bin" \
     -m 128M -display none -monitor none -serial "file:$TMP/serial.log" \
     >/dev/null 2>&1 || true
@@ -325,7 +325,7 @@ else
 fi
 
 check_error_file() {
-    if "$IWAC" "$1" > "$TMP/err.bin" 2> "$TMP/err.txt"; then
+    if "$IWAC" --bare "$1" > "$TMP/err.bin" 2> "$TMP/err.txt"; then
         echo "FAIL: $2 (成功してしまった)"; exit 1
     fi
     if [ -s "$TMP/err.bin" ]; then
@@ -336,23 +336,23 @@ check_error_file() {
 check_error_file "$TMP/no-such-file.c" "存在しない .c ファイル"
 
 # --- v12: main の形 ---
-"$IWAC" 'int main() { putc(65); putc(66); }' > "$TMP/v12a.bin"
+"$IWAC" --bare 'int main() { putc(65); putc(66); }' > "$TMP/v12a.bin"
 check_tail "$TMP/v12a.bin" 'AB' "v12: main のみ"
 
-"$IWAC" 'void uart_puts(char *s) { while (*s != 0) { putc(*s); s = s + 1; } } int main() { uart_puts("main!"); }' > "$TMP/v12b.bin"
+"$IWAC" --bare 'void uart_puts(char *s) { while (*s != 0) { putc(*s); s = s + 1; } } int main() { uart_puts("main!"); }' > "$TMP/v12b.bin"
 check_tail "$TMP/v12b.bin" 'main!' "v12: main から関数を呼ぶ"
 
 check_error 'int main() { putc(65); } putc(66);' "main と外の文の混ぜ書き"
 # main の引数は v22 から許可 (v12 時点ではエラーだった)
 
 # --- v11: 関係演算子 ---
-"$IWAC" 'i = 0; while (i < 3) { putc(65); i = i + 1; }' > "$TMP/v11a.bin"
+"$IWAC" --bare 'i = 0; while (i < 3) { putc(65); i = i + 1; }' > "$TMP/v11a.bin"
 check_tail "$TMP/v11a.bin" 'AAA' "v11: while (i < 3) のループ"
 
-"$IWAC" 'if (5 > 3) { putc(65); } if (5 <= 5) { putc(66); } if (4 >= 5) { putc(88); } else { putc(67); }' > "$TMP/v11b.bin"
+"$IWAC" --bare 'if (5 > 3) { putc(65); } if (5 <= 5) { putc(66); } if (4 >= 5) { putc(88); } else { putc(67); }' > "$TMP/v11b.bin"
 check_tail "$TMP/v11b.bin" 'ABC' "v11: > <= >="
 
-"$IWAC" 'putc(48 + (1 < 2 == 1));' > "$TMP/v11c.bin"
+"$IWAC" --bare 'putc(48 + (1 < 2 == 1));' > "$TMP/v11c.bin"
 check_run "$TMP/v11c.bin" 1 "v11: 優先順位 (1 < 2 == 1 は (1<2)==1)"
 
 # --- v13: 単純な #define ---
@@ -362,10 +362,10 @@ cat > "$TMP/def.c" <<'EOF'
 void uart_putc(char c) { while ((*UART_LSR & THRE) == 0) { } *0x10000000 = c; }
 uart_putc(66);
 EOF
-"$IWAC" "$TMP/def.c" > "$TMP/v13a.bin"
+"$IWAC" --bare "$TMP/def.c" > "$TMP/v13a.bin"
 check_run "$TMP/v13a.bin" B "v13: #define で定数に名前"
 
-"$IWAC" '#define ABC 90
+"$IWAC" --bare '#define ABC 90
 putc(ABC + 1);' > "$TMP/v13b.bin"
 check_run "$TMP/v13b.bin" '[' "v13: 式の中での展開"
 
@@ -408,54 +408,54 @@ else
 fi
 
 # --- v16: 字句の完成 ---
-"$IWAC" '/* 注 */ putc(65); /* 複数
+"$IWAC" --bare '/* 注 */ putc(65); /* 複数
 行 */' > "$TMP/v16a.bin"
 check_run "$TMP/v16a.bin" A "v16: ブロックコメント"
-"$IWAC" "putc('B');" > "$TMP/v16b.bin"
+"$IWAC" --bare "putc('B');" > "$TMP/v16b.bin"
 check_run "$TMP/v16b.bin" B "v16: 文字リテラル"
-"$IWAC" "putc('\n' - 10 + 67);" > "$TMP/v16c.bin"
+"$IWAC" --bare "putc('\n' - 10 + 67);" > "$TMP/v16c.bin"
 check_run "$TMP/v16c.bin" C "v16: エスケープ文字リテラル"
-"$IWAC" 'long f(int a) { putc(68); } f(1);' > "$TMP/v16d.bin"
+"$IWAC" --bare 'long f(int a) { putc(68); } f(1);' > "$TMP/v16d.bin"
 check_run "$TMP/v16d.bin" D "v16: long の型"
-"$IWAC" 'unsigned char buf[2]; buf[0] = 69; putc(buf[0]);' > "$TMP/v16e.bin"
+"$IWAC" --bare 'unsigned char buf[2]; buf[0] = 69; putc(buf[0]);' > "$TMP/v16e.bin"
 check_run "$TMP/v16e.bin" E "v16: unsigned char の配列"
 # --- v17: 複数ファイル入力 ---
 printf 'void kputs(char *s) { while (*s != 0) { putc(*s); s = s + 1; } }\n' > "$TMP/lib.c"
 printf 'int main() { kputs("Hi"); }' > "$TMP/main.c"
-"$IWAC" "$TMP/lib.c" "$TMP/main.c" > "$TMP/v17.bin"
+"$IWAC" --bare "$TMP/lib.c" "$TMP/main.c" > "$TMP/v17.bin"
 check_run "$TMP/v17.bin" i "v17: 複数ファイル (lib + main)"
-if "$IWAC" "$TMP/lib.c" "$TMP/nosuch.c" > "$TMP/err.bin" 2>/dev/null; then
+if "$IWAC" --bare "$TMP/lib.c" "$TMP/nosuch.c" > "$TMP/err.bin" 2>/dev/null; then
     fail "v17: 開けないファイルでエラーになるはずが成功した"
 fi
 [ ! -s "$TMP/err.bin" ] || fail "v17: エラーなのにバイナリが出た"
 echo "ok: v17: 開けないファイルはエラーになり、出力は空だった"
 
 # --- v18: 条件付きコンパイル ---
-"$IWAC" '#define FOO
+"$IWAC" --bare '#define FOO
 #ifdef FOO
 putc(72);
 #else
 putc(66);
 #endif' > "$TMP/v18a.bin"
 check_run "$TMP/v18a.bin" H "v18: #ifdef 定義あり"
-"$IWAC" '#ifdef FOO
+"$IWAC" --bare '#ifdef FOO
 putc(72);
 #else
 putc(66);
 #endif' > "$TMP/v18b.bin"
 check_run "$TMP/v18b.bin" B "v18: #ifdef 未定義は else"
-"$IWAC" '#ifndef FOO
+"$IWAC" --bare '#ifndef FOO
 putc(72);
 #endif' > "$TMP/v18c.bin"
 check_run "$TMP/v18c.bin" H "v18: #ifndef"
-"$IWAC" '#ifdef NOPE
+"$IWAC" --bare '#ifdef NOPE
 #define X 66
 #else
 #define X 65
 #endif
 putc(X);' > "$TMP/v18d.bin"
 check_run "$TMP/v18d.bin" A "v18: 無効範囲の #define は効かない"
-"$IWAC" '#ifdef __KOSABA__
+"$IWAC" --bare '#ifdef __KOSABA__
 putc(75);
 #else
 putc(66);
@@ -476,108 +476,108 @@ check_error '/* 終わらない' "閉じないブロックコメント"
 check_error "putc('AB');" "2文字の文字リテラル"
 
 # --- v19: 演算子の完成 ---
-"$IWAC" 'putc(64 + (1 << 2));' > "$TMP/v19a.bin"
+"$IWAC" --bare 'putc(64 + (1 << 2));' > "$TMP/v19a.bin"
 check_run "$TMP/v19a.bin" D "v19: 左シフト << (64 + (1<<2) = 68)"
-"$IWAC" 'putc((256 >> 2) + 1);' > "$TMP/v19b.bin"
+"$IWAC" --bare 'putc((256 >> 2) + 1);' > "$TMP/v19b.bin"
 check_run "$TMP/v19b.bin" A "v19: 右シフト >>"
-"$IWAC" 'x = 0 - 8; putc(72 + (x >> 2));' > "$TMP/v19c.bin"
+"$IWAC" --bare 'x = 0 - 8; putc(72 + (x >> 2));' > "$TMP/v19c.bin"
 check_run "$TMP/v19c.bin" F "v19: >> は算術シフト (負でも符号が保たれる)"
-"$IWAC" 'putc(64 | 1);' > "$TMP/v19d.bin"
+"$IWAC" --bare 'putc(64 | 1);' > "$TMP/v19d.bin"
 check_run "$TMP/v19d.bin" A "v19: ビット OR |"
-"$IWAC" 'putc(127 ^ 62);' > "$TMP/v19e.bin"
+"$IWAC" --bare 'putc(127 ^ 62);' > "$TMP/v19e.bin"
 check_run "$TMP/v19e.bin" A "v19: ビット XOR ^"
-"$IWAC" 'putc(48 + (100 % 7) + 15);' > "$TMP/v19f.bin"
+"$IWAC" --bare 'putc(48 + (100 % 7) + 15);' > "$TMP/v19f.bin"
 check_run "$TMP/v19f.bin" A "v19: 剰余 %"
-"$IWAC" 'putc(65 + !0);' > "$TMP/v19g.bin"
+"$IWAC" --bare 'putc(65 + !0);' > "$TMP/v19g.bin"
 check_run "$TMP/v19g.bin" B "v19: 論理 NOT (!0 = 1)"
-"$IWAC" 'putc(65 + !5);' > "$TMP/v19h.bin"
+"$IWAC" --bare 'putc(65 + !5);' > "$TMP/v19h.bin"
 check_run "$TMP/v19h.bin" A "v19: 論理 NOT (!5 = 0)"
-"$IWAC" 'x = 5; putc(70 + -x);' > "$TMP/v19i.bin"
+"$IWAC" --bare 'x = 5; putc(70 + -x);' > "$TMP/v19i.bin"
 check_run "$TMP/v19i.bin" A "v19: 単項マイナス"
-"$IWAC" 'x = 0 - 1; putc(66 + x);' > "$TMP/v19j.bin"
+"$IWAC" --bare 'x = 0 - 1; putc(66 + x);' > "$TMP/v19j.bin"
 check_run "$TMP/v19j.bin" A "v19: 負の数の代入"
-"$IWAC" 'i = 0; while (i < 3) { putc(65 + i); i++; }' > "$TMP/v19k.bin"
+"$IWAC" --bare 'i = 0; while (i < 3) { putc(65 + i); i++; }' > "$TMP/v19k.bin"
 check_tail "$TMP/v19k.bin" ABC "v19: 後置 ++ 文"
-"$IWAC" 'i = 0; while (i < 3) { putc(65 + i); ++i; }' > "$TMP/v19l.bin"
+"$IWAC" --bare 'i = 0; while (i < 3) { putc(65 + i); ++i; }' > "$TMP/v19l.bin"
 check_tail "$TMP/v19l.bin" ABC "v19: 前置 ++ 文"
-"$IWAC" 'i = 5; putc(60 + i++); putc(60 + i);' > "$TMP/v19m.bin"
+"$IWAC" --bare 'i = 5; putc(60 + i++); putc(60 + i);' > "$TMP/v19m.bin"
 check_tail "$TMP/v19m.bin" AB "v19: 式の中の後置 ++ (値は増える前)"
-"$IWAC" 'i = 5; putc(60 + ++i);' > "$TMP/v19n.bin"
+"$IWAC" --bare 'i = 5; putc(60 + ++i);' > "$TMP/v19n.bin"
 check_run "$TMP/v19n.bin" B "v19: 式の中の前置 ++ (値は増えた後)"
-"$IWAC" 's = "AB"; putc(*s++); putc(*s);' > "$TMP/v19o.bin"
+"$IWAC" --bare 's = "AB"; putc(*s++); putc(*s);' > "$TMP/v19o.bin"
 check_tail "$TMP/v19o.bin" AB "v19: *s++ は *(s++)"
-"$IWAC" 'i = 0; j = 0; x = (i == 0) || (j++ == 0); putc(64 + j); putc(64 + x);' > "$TMP/v19p.bin"
+"$IWAC" --bare 'i = 0; j = 0; x = (i == 0) || (j++ == 0); putc(64 + j); putc(64 + x);' > "$TMP/v19p.bin"
 check_tail "$TMP/v19p.bin" '@A' "v19: || の短絡 (右を評価しない)"
-"$IWAC" 'i = 0; j = 0; x = (i != 0) && (j++ == 0); putc(64 + j); putc(64 + x);' > "$TMP/v19q.bin"
+"$IWAC" --bare 'i = 0; j = 0; x = (i != 0) && (j++ == 0); putc(64 + j); putc(64 + x);' > "$TMP/v19q.bin"
 check_tail "$TMP/v19q.bin" '@@' "v19: && の短絡 (右を評価しない)"
-"$IWAC" 'putc(48 + (1 << 2 + 1));' > "$TMP/v19r.bin"
+"$IWAC" --bare 'putc(48 + (1 << 2 + 1));' > "$TMP/v19r.bin"
 check_run "$TMP/v19r.bin" 8 "v19: 優先順位 (加減がシフトより固い)"
-"$IWAC" 'x = 6; putc(64 + (x > 3 && x < 10));' > "$TMP/v19s.bin"
+"$IWAC" --bare 'x = 6; putc(64 + (x > 3 && x < 10));' > "$TMP/v19s.bin"
 check_run "$TMP/v19s.bin" A "v19: 関係演算子と &&"
 check_error 'x = 1; putc(64 + (5++));' "数への後置 ++"
 check_error '++5;' "数への前置 ++"
 
 # --- v20: 制御構文の完成 ---
-"$IWAC" 'for (i = 0; i < 3; i++) { putc(65 + i); }' > "$TMP/v20a.bin"
+"$IWAC" --bare 'for (i = 0; i < 3; i++) { putc(65 + i); }' > "$TMP/v20a.bin"
 check_tail "$TMP/v20a.bin" ABC "v20: for の基本"
-"$IWAC" 'for (i = 0; i < 5; i++) { if (i == 2) { continue; } putc(65 + i); }' > "$TMP/v20b.bin"
+"$IWAC" --bare 'for (i = 0; i < 5; i++) { if (i == 2) { continue; } putc(65 + i); }' > "$TMP/v20b.bin"
 check_tail "$TMP/v20b.bin" ABDE "v20: for の continue (更新は飛ばさない)"
-"$IWAC" 'for (i = 0; i < 9; i++) { if (i == 2) { break; } putc(65 + i); }' > "$TMP/v20c.bin"
+"$IWAC" --bare 'for (i = 0; i < 9; i++) { if (i == 2) { break; } putc(65 + i); }' > "$TMP/v20c.bin"
 check_tail "$TMP/v20c.bin" AB "v20: for の break"
-"$IWAC" 'i = 0; while (1) { if (i == 3) { break; } putc(65 + i); i++; }' > "$TMP/v20d.bin"
+"$IWAC" --bare 'i = 0; while (1) { if (i == 3) { break; } putc(65 + i); i++; }' > "$TMP/v20d.bin"
 check_tail "$TMP/v20d.bin" ABC "v20: while の break"
-"$IWAC" 'i = 0; while (i < 5) { i++; if (i == 2) { continue; } putc(64 + i); }' > "$TMP/v20e.bin"
+"$IWAC" --bare 'i = 0; while (i < 5) { i++; if (i == 2) { continue; } putc(64 + i); }' > "$TMP/v20e.bin"
 check_tail "$TMP/v20e.bin" ACDE "v20: while の continue"
-"$IWAC" 'for (i = 0; i < 3; i++) { for (j = 0; j < 3; j++) { if (j == 1) { break; } putc(65 + i); } }' > "$TMP/v20f.bin"
+"$IWAC" --bare 'for (i = 0; i < 3; i++) { for (j = 0; j < 3; j++) { if (j == 1) { break; } putc(65 + i); } }' > "$TMP/v20f.bin"
 check_tail "$TMP/v20f.bin" ABC "v20: 入れ子の break は内側だけ"
-"$IWAC" 'void f(int n) { while (n > 0) { if (n == 2) { return; } putc(64 + n); n = n - 1; } putc(88); } int main() { f(4); putc(46); }' > "$TMP/v20g.bin"
+"$IWAC" --bare 'void f(int n) { while (n > 0) { if (n == 2) { return; } putc(64 + n); n = n - 1; } putc(88); } int main() { f(4); putc(46); }' > "$TMP/v20g.bin"
 check_tail "$TMP/v20g.bin" 'DC.' "v20: 早期 return (X は出ない)"
-"$IWAC" 'int main() { putc(65); return; putc(66); }' > "$TMP/v20h.bin"
+"$IWAC" --bare 'int main() { putc(65); return; putc(66); }' > "$TMP/v20h.bin"
 check_run "$TMP/v20h.bin" A "v20: main の中の return"
-"$IWAC" 'i = 10; for (;;) { putc(64 + i); break; }' > "$TMP/v20i.bin"
+"$IWAC" --bare 'i = 10; for (;;) { putc(64 + i); break; }' > "$TMP/v20i.bin"
 check_run "$TMP/v20i.bin" J "v20: for (;;) と break"
-"$IWAC" 'for (i = 0; i < 3; i = i + 2) { putc(65 + i); }' > "$TMP/v20j.bin"
+"$IWAC" --bare 'for (i = 0; i < 3; i = i + 2) { putc(65 + i); }' > "$TMP/v20j.bin"
 check_tail "$TMP/v20j.bin" AC "v20: 更新が代入の for"
 check_error 'break;' "ループの外の break"
 check_error 'return;' "関数の外の return"
 
 # --- v21: 変数のメモリ化 ---
-"$IWAC" 'for (int i = 0; i < 3; i++) { putc(65 + i); }' > "$TMP/v21a.bin"
+"$IWAC" --bare 'for (int i = 0; i < 3; i++) { putc(65 + i); }' > "$TMP/v21a.bin"
 check_tail "$TMP/v21a.bin" ABC "v21: for の宣言つき初期化 (v20 ではエラーだった)"
-"$IWAC" 'a = 1; b = 2; c = 3; d = 4; e = 5; f = 6; putc(64 + a + b + c + d + e + f);' > "$TMP/v21b.bin"
+"$IWAC" --bare 'a = 1; b = 2; c = 3; d = 4; e = 5; f = 6; putc(64 + a + b + c + d + e + f);' > "$TMP/v21b.bin"
 check_run "$TMP/v21b.bin" U "v21: 変数6個 (レジスタ時代の上限4を超える)"
-"$IWAC" 'void f(int n) { x = n + 1; putc(64 + x); } void g(int n) { x = n + 2; putc(64 + x); } int main() { f(1); g(1); }' > "$TMP/v21c.bin"
+"$IWAC" --bare 'void f(int n) { x = n + 1; putc(64 + x); } void g(int n) { x = n + 2; putc(64 + x); } int main() { f(1); g(1); }' > "$TMP/v21c.bin"
 check_tail "$TMP/v21c.bin" BC "v21: 別の関数の同名ローカルは別物"
-"$IWAC" 'g = 5; void f(int n) { g = n; } f(9); putc(64 + g);' > "$TMP/v21d.bin"
+"$IWAC" --bare 'g = 5; void f(int n) { g = n; } f(9); putc(64 + g);' > "$TMP/v21d.bin"
 check_run "$TMP/v21d.bin" I "v21: 関数からグローバルへ代入"
-"$IWAC" 'g = 5; void f(int n) { int g; g = 1; putc(64 + g); } f(0); putc(64 + g);' > "$TMP/v21e.bin"
+"$IWAC" --bare 'g = 5; void f(int n) { int g; g = 1; putc(64 + g); } f(0); putc(64 + g);' > "$TMP/v21e.bin"
 check_tail "$TMP/v21e.bin" AE "v21: ローカルが同名グローバルを隠す"
-"$IWAC" 'g = 5; void f(int g) { putc(64 + g); } f(2); putc(64 + g);' > "$TMP/v21f.bin"
+"$IWAC" --bare 'g = 5; void f(int g) { putc(64 + g); } f(2); putc(64 + g);' > "$TMP/v21f.bin"
 check_tail "$TMP/v21f.bin" BE "v21: 引数が同名グローバルを隠す"
-"$IWAC" 'int counter; void bump(int n) { counter = counter + n; } bump(2); bump(3); putc(64 + counter);' > "$TMP/v21g.bin"
+"$IWAC" --bare 'int counter; void bump(int n) { counter = counter + n; } bump(2); bump(3); putc(64 + counter);' > "$TMP/v21g.bin"
 check_run "$TMP/v21g.bin" E "v21: 宣言だけのグローバル (0 から始まる)"
-"$IWAC" 'void f(int n) { int i; int s; s = 0; for (i = 0; i < n; i++) { s = s + i; } putc(64 + s); } int main() { f(4); }' > "$TMP/v21h.bin"
+"$IWAC" --bare 'void f(int n) { int i; int s; s = 0; for (i = 0; i < n; i++) { s = s + i; } putc(64 + s); } int main() { f(4); }' > "$TMP/v21h.bin"
 check_run "$TMP/v21h.bin" F "v21: ローカル宣言とフレーム"
-"$IWAC" 'void out(int c) { int b; b = c; putc(*&b); } int main() { out(65); }' > "$TMP/v21i.bin"
+"$IWAC" --bare 'void out(int c) { int b; b = c; putc(*&b); } int main() { out(65); }' > "$TMP/v21i.bin"
 check_run "$TMP/v21i.bin" A "v21: 単項 & (ローカルの住所)"
 check_error 'putc(&5);' "数への &"
 
 # --- v22: 関数の完成 ---
-"$IWAC" 'int fib(int n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); } putc(48 + fib(10) / 10); putc(48 + fib(10) % 10);' > "$TMP/v22a.bin"
+"$IWAC" --bare 'int fib(int n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); } putc(48 + fib(10) / 10); putc(48 + fib(10) % 10);' > "$TMP/v22a.bin"
 check_tail "$TMP/v22a.bin" 55 "v22: 再帰 (fib 10、両辺が呼び出し)"
-"$IWAC" 'int add4(int a, int b, int c, int d) { return a + b + c + d; } putc(64 + add4(1, 2, 3, 4));' > "$TMP/v22b.bin"
+"$IWAC" --bare 'int add4(int a, int b, int c, int d) { return a + b + c + d; } putc(64 + add4(1, 2, 3, 4));' > "$TMP/v22b.bin"
 check_run "$TMP/v22b.bin" J "v22: 引数4つ (a0〜a3)"
-"$IWAC" 'int add4(int a, int b, int c, int d) { return a + b + c + d; } putc(64 + add4(1 + 1, 2 * 2, 9 - 3, 8 / 4));' > "$TMP/v22c.bin"
+"$IWAC" --bare 'int add4(int a, int b, int c, int d) { return a + b + c + d; } putc(64 + add4(1 + 1, 2 * 2, 9 - 3, 8 / 4));' > "$TMP/v22c.bin"
 check_run "$TMP/v22c.bin" N "v22: 引数が式"
-"$IWAC" 'int inc(int x) { return x + 1; } putc(64 + inc(inc(inc(0))));' > "$TMP/v22d.bin"
+"$IWAC" --bare 'int inc(int x) { return x + 1; } putc(64 + inc(inc(inc(0))));' > "$TMP/v22d.bin"
 check_run "$TMP/v22d.bin" C "v22: 入れ子の呼び出し (引数の中の呼び出し)"
-"$IWAC" 'int f(int x) { return x - 3; } i = 0; while (f(i) < 0) { i = i + 1; } putc(48 + i);' > "$TMP/v22e.bin"
+"$IWAC" --bare 'int f(int x) { return x - 3; } i = 0; while (f(i) < 0) { i = i + 1; } putc(48 + i);' > "$TMP/v22e.bin"
 check_run "$TMP/v22e.bin" 3 "v22: 条件の中の呼び出し"
-"$IWAC" 'int g; int bump(int d) { g = g + d; return g; } int add2(int a, int b) { return a * 10 + b; } g = 0; putc(48 + add2(bump(1), bump(2)));' > "$TMP/v22f.bin"
+"$IWAC" --bare 'int g; int bump(int d) { g = g + d; return g; } int add2(int a, int b) { return a * 10 + b; } g = 0; putc(48 + add2(bump(1), bump(2)));' > "$TMP/v22f.bin"
 check_run "$TMP/v22f.bin" P "v22: 引数は右から評価 (副作用の順序で確認)"
-"$IWAC" 'int sq(int x) { return x * x; } y = sq(9); putc(y);' > "$TMP/v22g.bin"
+"$IWAC" --bare 'int sq(int x) { return x * x; } y = sq(9); putc(y);' > "$TMP/v22g.bin"
 check_run "$TMP/v22g.bin" Q "v22: 戻り値を代入に使う"
-"$IWAC" 'int f() { return 66; } int main() { putc(f()); return 0; }' > "$TMP/v22h.bin"
+"$IWAC" --bare 'int f() { return 66; } int main() { putc(f()); return 0; }' > "$TMP/v22h.bin"
 check_run "$TMP/v22h.bin" B "v22: 戻り値つき return (v20 ではエラーだった)"
 # 引数5つの定義は v25 で上限が8つになり意味を持つようになった (上の v25 で8つを確認)
 check_error 'int f(int a) { return a; } putc(f(1, 2));' "引数が多すぎる呼び出し"
@@ -598,39 +598,39 @@ set -- $(readelf -l "$TMP/v22k.elf" | awk '/LOAD/{n++; if (n == 3) {getline; pri
 echo "ok: v29: kosaba の argv はレジスタ渡し (静的領域なし)"
 
 # --- v23: 配列の完成 ---
-"$IWAC" 'int a[4]; a[0] = 65; a[1] = 66; a[2] = 67; putc(a[0]); putc(a[1]); putc(a[2]);' > "$TMP/v23a.bin"
+"$IWAC" --bare 'int a[4]; a[0] = 65; a[1] = 66; a[2] = 67; putc(a[0]); putc(a[1]); putc(a[2]);' > "$TMP/v23a.bin"
 check_tail "$TMP/v23a.bin" ABC "v23: int 配列 (要素8バイト、隣と重ならない)"
-"$IWAC" 'int a[4]; a[3] = 1000; putc(64 + (a[3] == 1000));' > "$TMP/v23b.bin"
+"$IWAC" --bare 'int a[4]; a[3] = 1000; putc(64 + (a[3] == 1000));' > "$TMP/v23b.bin"
 check_run "$TMP/v23b.bin" A "v23: int 配列に大きい値 (ld で読む)"
-"$IWAC" 'char t[2][3]; t[0][0] = 65; t[1][2] = 67; t[0][2] = 66; putc(t[0][0]); putc(t[0][2]); putc(t[1][2]);' > "$TMP/v23c.bin"
+"$IWAC" --bare 'char t[2][3]; t[0][0] = 65; t[1][2] = 67; t[0][2] = 66; putc(t[0][0]); putc(t[0][2]); putc(t[1][2]);' > "$TMP/v23c.bin"
 check_tail "$TMP/v23c.bin" ABC "v23: 2次元 char 配列"
-"$IWAC" 'int m[3][4]; m[2][3] = 68; m[0][1] = 65; m[1][0] = 66; putc(m[0][1]); putc(m[1][0]); putc(m[2][3]);' > "$TMP/v23d.bin"
+"$IWAC" --bare 'int m[3][4]; m[2][3] = 68; m[0][1] = 65; m[1][0] = 66; putc(m[0][1]); putc(m[1][0]); putc(m[2][3]);' > "$TMP/v23d.bin"
 check_tail "$TMP/v23d.bin" ABD "v23: 2次元 int 配列"
-"$IWAC" 'char t[2][4]; char *r; r = t[1]; r[0] = 69; r[1] = 70; putc(t[1][0]); putc(t[1][1]);' > "$TMP/v23e.bin"
+"$IWAC" --bare 'char t[2][4]; char *r; r = t[1]; r[0] = 69; r[1] = 70; putc(t[1][0]); putc(t[1][1]);' > "$TMP/v23e.bin"
 check_tail "$TMP/v23e.bin" EF "v23: 名前[行] は行の先頭アドレス"
-"$IWAC" 'char *s; s = "Hi"; putc(s[0]); putc(s[1]);' > "$TMP/v23f.bin"
+"$IWAC" --bare 'char *s; s = "Hi"; putc(s[0]); putc(s[1]);' > "$TMP/v23f.bin"
 check_tail "$TMP/v23f.bin" Hi "v23: ポインタの添字 (char* は歩幅1)"
-"$IWAC" 'char buf[8]; char *p; p = buf; p[0] = 72; p[1] = 105; putc(buf[0]); putc(buf[1]);' > "$TMP/v23g.bin"
+"$IWAC" --bare 'char buf[8]; char *p; p = buf; p[0] = 72; p[1] = 105; putc(buf[0]); putc(buf[1]);' > "$TMP/v23g.bin"
 check_tail "$TMP/v23g.bin" Hi "v23: ポインタの添字書き込み"
-"$IWAC" 'void show(char **pp) { putc(*pp[0]); putc(*pp[1]); } int main() { char *names[2]; names[0] = "A"; names[1] = "B"; show(names); }' > "$TMP/v23h.bin"
+"$IWAC" --bare 'void show(char **pp) { putc(*pp[0]); putc(*pp[1]); } int main() { char *names[2]; names[0] = "A"; names[1] = "B"; show(names); }' > "$TMP/v23h.bin"
 check_tail "$TMP/v23h.bin" AB "v23: char** の添字は歩幅8 (argv の形)"
-"$IWAC" 'int a[4]; i = 2; a[i + 1] = 68; putc(a[3]);' > "$TMP/v23i.bin"
+"$IWAC" --bare 'int a[4]; i = 2; a[i + 1] = 68; putc(a[3]);' > "$TMP/v23i.bin"
 check_run "$TMP/v23i.bin" D "v23: 添字が式"
 check_error 'char a[4]; putc(a[0][0]);' "1次元への二重添字"
 check_error 'x = 1; putc(x[0]);' "ポインタでない変数への添字"
 
 # --- v24: グローバル宣言とプロトタイプ ---
-"$IWAC" 'int g = 65; int main() { putc(g); }' > "$TMP/v24a.bin"
+"$IWAC" --bare 'int g = 65; int main() { putc(g); }' > "$TMP/v24a.bin"
 check_run "$TMP/v24a.bin" A "v24: ファイル範囲の初期化つき宣言 (main と混在)"
-"$IWAC" 'int g = 60 + 5; int main() { putc(g); }' > "$TMP/v24b.bin"
+"$IWAC" --bare 'int g = 60 + 5; int main() { putc(g); }' > "$TMP/v24b.bin"
 check_run "$TMP/v24b.bin" A "v24: 初期化子は定数式 (60 + 5)"
-"$IWAC" 'char *s = "Hi"; int main() { putc(*s); putc(*(s + 1)); }' > "$TMP/v24c.bin"
+"$IWAC" --bare 'char *s = "Hi"; int main() { putc(*s); putc(*(s + 1)); }' > "$TMP/v24c.bin"
 check_tail "$TMP/v24c.bin" Hi "v24: 文字列の初期化 (値はその住所)"
-"$IWAC" 'int g = 65; int h = 66; int main() { putc(g); putc(h); g = 67; putc(g); }' > "$TMP/v24d.bin"
+"$IWAC" --bare 'int g = 65; int h = 66; int main() { putc(g); putc(h); g = 67; putc(g); }' > "$TMP/v24d.bin"
 check_tail "$TMP/v24d.bin" ABC "v24: 初期値つきが並び、後から書き換えもできる"
-"$IWAC" 'int is_odd(int n); int is_even(int n) { if (n == 0) { return 1; } return is_odd(n - 1); } int is_odd(int n) { if (n == 0) { return 0; } return is_even(n - 1); } int main() { putc(64 + is_even(10)); putc(64 + is_odd(7)); }' > "$TMP/v24e.bin"
+"$IWAC" --bare 'int is_odd(int n); int is_even(int n) { if (n == 0) { return 1; } return is_odd(n - 1); } int is_odd(int n) { if (n == 0) { return 0; } return is_even(n - 1); } int main() { putc(64 + is_even(10)); putc(64 + is_odd(7)); }' > "$TMP/v24e.bin"
 check_tail "$TMP/v24e.bin" AA "v24: プロトタイプで相互再帰"
-"$IWAC" 'int f(int); int f(int x) { return x + 1; } int main() { putc(f(64)); }' > "$TMP/v24f.bin"
+"$IWAC" --bare 'int f(int); int f(int x) { return x + 1; } int main() { putc(f(64)); }' > "$TMP/v24f.bin"
 check_run "$TMP/v24f.bin" A "v24: 宣言の引数は名前なしでもよい"
 check_error 'int f(int x); int main() { putc(f(1)); }' "定義のない関数の呼び出し"
 check_error 'int g = 1; int h = g + 1; int main() { putc(65); }' "非定数のファイル範囲初期化子"
@@ -650,44 +650,44 @@ set -- $(readelf -l "$TMP/v24k2.elf" | awk '/LOAD/{n++; if (n == 3) {getline; pr
 echo "ok: v24: 初期イメージが3本目のセグメントの実体に入った"
 
 # --- v25: 容量の調整と小さい構文の追随 ---
-"$IWAC" 'int calls; int side() { calls = calls + 1; return 66; } int main() { int x = (3 > 2) ? 65 : 66; putc(x); int z = 1 ? 67 : side(); putc(z); if (calls == 0) { putc(48); } int w = 0 ? side() : 68; putc(w); if (calls == 0) { putc(48); } return 0; }' > "$TMP/v25a.bin"
+"$IWAC" --bare 'int calls; int side() { calls = calls + 1; return 66; } int main() { int x = (3 > 2) ? 65 : 66; putc(x); int z = 1 ? 67 : side(); putc(z); if (calls == 0) { putc(48); } int w = 0 ? side() : 68; putc(w); if (calls == 0) { putc(48); } return 0; }' > "$TMP/v25a.bin"
 check_tail "$TMP/v25a.bin" AC0D0 "v25: 三項演算子 (短絡で呼ばれない側は評価しない)"
-"$IWAC" 'putc(~0 + 66);' > "$TMP/v25b.bin"
+"$IWAC" --bare 'putc(~0 + 66);' > "$TMP/v25b.bin"
 check_run "$TMP/v25b.bin" A "v25: ビット反転 ~"
-"$IWAC" 'putc((char)65); putc((int)(unsigned char)66 - 1);' > "$TMP/v25c.bin"
+"$IWAC" --bare 'putc((char)65); putc((int)(unsigned char)66 - 1);' > "$TMP/v25c.bin"
 check_tail "$TMP/v25c.bin" AA "v25: キャスト (読み捨て)"
-"$IWAC" 'x = 60; x += 5; putc(x); x = 130; x >>= 1; putc(x); x = 32; x <<= 1; x += 1; putc(x);' > "$TMP/v25d.bin"
+"$IWAC" --bare 'x = 60; x += 5; putc(x); x = 130; x >>= 1; putc(x); x = 32; x <<= 1; x += 1; putc(x);' > "$TMP/v25d.bin"
 check_tail "$TMP/v25d.bin" AAA "v25: 複合代入 (+= >>= <<=)"
-"$IWAC" 'int a[4]; int main() { a[0] = 64; a[0]++; putc(a[0]); int old = a[0]++; putc(old); putc(a[0]); ++a[0]; putc(a[0]); a[0]--; putc(a[0]); return 0; }' > "$TMP/v25e.bin"
+"$IWAC" --bare 'int a[4]; int main() { a[0] = 64; a[0]++; putc(a[0]); int old = a[0]++; putc(old); putc(a[0]); ++a[0]; putc(a[0]); a[0]--; putc(a[0]); return 0; }' > "$TMP/v25e.bin"
 check_tail "$TMP/v25e.bin" AABCB "v25: 要素への ++ / -- (前置と後置、文と式)"
-"$IWAC" 'char s[8]; int main() { s[0] = 64; s[0]++; putc(s[0]); return 0; }' > "$TMP/v25f.bin"
+"$IWAC" --bare 'char s[8]; int main() { s[0] = 64; s[0]++; putc(s[0]); return 0; }' > "$TMP/v25f.bin"
 check_run "$TMP/v25f.bin" A "v25: char 要素への ++ (1バイト幅)"
-"$IWAC" 'int a[4]; int main() { int *p = &a[1]; *p = 72; putc(a[1]); return 0; }' > "$TMP/v25g.bin"
+"$IWAC" --bare 'int a[4]; int main() { int *p = &a[1]; *p = 72; putc(a[1]); return 0; }' > "$TMP/v25g.bin"
 check_run "$TMP/v25g.bin" H "v25: 要素への & (&a[1])"
-"$IWAC" 'int main() { int i = 0; while (i < 3) i++; if (i == 3) putc(65); else putc(66); for (int k = 0; k < 2; k++) putc(68); { putc(69); } return 0; }' > "$TMP/v25h.bin"
+"$IWAC" --bare 'int main() { int i = 0; while (i < 3) i++; if (i == 3) putc(65); else putc(66); for (int k = 0; k < 2; k++) putc(68); { putc(69); } return 0; }' > "$TMP/v25h.bin"
 check_tail "$TMP/v25h.bin" ADDE "v25: 単一文の本体と裸のブロック"
-"$IWAC" 'int sum8(int a, int b, int c, int d, int e, int f, int g, int h) { return a + b + c + d + e + f + g + h; } putc(sum8(1, 2, 3, 4, 5, 6, 7, 37));' > "$TMP/v25i.bin"
+"$IWAC" --bare 'int sum8(int a, int b, int c, int d, int e, int f, int g, int h) { return a + b + c + d + e + f + g + h; } putc(sum8(1, 2, 3, 4, 5, 6, 7, 37));' > "$TMP/v25i.bin"
 check_run "$TMP/v25i.bin" A "v25: 引数8つ (a0〜a7)"
-"$IWAC" 'static int helper(void) { return 65; } static int counter; int main(void) { counter = helper(); putc(counter); return 0; }' > "$TMP/v25j.bin"
+"$IWAC" --bare 'static int helper(void) { return 65; } static int counter; int main(void) { counter = helper(); putc(counter); return 0; }' > "$TMP/v25j.bin"
 check_run "$TMP/v25j.bin" A "v25: static と (void) 引数"
-"$IWAC" 'long x = 65536; putc((x >> 10) + 1); putc(65UL); putc(0x42u);' > "$TMP/v25k.bin"
+"$IWAC" --bare 'long x = 65536; putc((x >> 10) + 1); putc(65UL); putc(0x42u);' > "$TMP/v25k.bin"
 check_tail "$TMP/v25k.bin" AAB "v25: 大きな数と接尾辞 (2047 の壁を撤廃)"
-"$IWAC" 'char big[100000]; big[99999] = 65; putc(big[99999]);' > "$TMP/v25l.bin"
+"$IWAC" --bare 'char big[100000]; big[99999] = 65; putc(big[99999]);' > "$TMP/v25l.bin"
 check_run "$TMP/v25l.bin" A "v25: 大きな配列 (合計 4MB まで)"
 check_error 'int f(int a, int b, int c, int d, int e, int g, int h, int i, int j) { return a; }' "引数9つの定義"
 
 # --- v26: 配列のスコープとローカル配列 ---
-"$IWAC" 'int f(void) { char name_buf[32]; name_buf[0] = 65; return name_buf[0]; } int g(void) { char name_buf[32]; name_buf[0] = 66; return name_buf[0]; } int main(void) { putc(f()); putc(g()); return 0; }' > "$TMP/v26a.bin"
+"$IWAC" --bare 'int f(void) { char name_buf[32]; name_buf[0] = 65; return name_buf[0]; } int g(void) { char name_buf[32]; name_buf[0] = 66; return name_buf[0]; } int main(void) { putc(f()); putc(g()); return 0; }' > "$TMP/v26a.bin"
 check_tail "$TMP/v26a.bin" AB "v26: 別々の関数で同名のローカル配列"
-"$IWAC" 'char buf[4]; int main(void) { char buf[4]; buf[0] = 65; putc(buf[0]); return 0; }' > "$TMP/v26b.bin"
+"$IWAC" --bare 'char buf[4]; int main(void) { char buf[4]; buf[0] = 65; putc(buf[0]); return 0; }' > "$TMP/v26b.bin"
 check_run "$TMP/v26b.bin" A "v26: ローカル配列が同名グローバルを隠す"
-"$IWAC" 'void put_first(char *p) { putc(p[0]); } int main(void) { char m[2][3]; m[0][0] = 65; m[1][0] = 66; m[0][1] = m[1][0] + 1; putc(m[0][1]); put_first(m[1]); return 0; }' > "$TMP/v26c.bin"
+"$IWAC" --bare 'void put_first(char *p) { putc(p[0]); } int main(void) { char m[2][3]; m[0][0] = 65; m[1][0] = 66; m[0][1] = m[1][0] + 1; putc(m[0][1]); put_first(m[1]); return 0; }' > "$TMP/v26c.bin"
 check_tail "$TMP/v26c.bin" CB "v26: 2次元のローカル配列と行アドレス"
-"$IWAC" 'int rec(int n) { char b[8]; b[0] = 65 + n; if (n == 0) { putc(b[0]); return 0; } rec(n - 1); putc(b[0]); return 0; } int main(void) { rec(2); return 0; }' > "$TMP/v26d.bin"
+"$IWAC" --bare 'int rec(int n) { char b[8]; b[0] = 65 + n; if (n == 0) { putc(b[0]); return 0; } rec(n - 1); putc(b[0]); return 0; } int main(void) { rec(2); return 0; }' > "$TMP/v26d.bin"
 check_tail "$TMP/v26d.bin" ABC "v26: 再帰でもフレームごとに別の配列"
-"$IWAC" 'int main(void) { int a[4]; int x; x = 90; a[0] = 65; a[1] = 66; putc(a[0]); putc(a[1]); putc(x - 25); return 0; }' > "$TMP/v26e.bin"
+"$IWAC" --bare 'int main(void) { int a[4]; int x; x = 90; a[0] = 65; a[1] = 66; putc(a[0]); putc(a[1]); putc(x - 25); return 0; }' > "$TMP/v26e.bin"
 check_tail "$TMP/v26e.bin" ABA "v26: ローカル配列とローカル変数が重ならない"
-"$IWAC" 'int main(void) { char big[5000]; big[4999] = 65; big[0] = 66; putc(big[0]); putc(big[4999]); return 0; }' > "$TMP/v26f.bin"
+"$IWAC" --bare 'int main(void) { char big[5000]; big[4999] = 65; big[0] = 66; putc(big[0]); putc(big[4999]); return 0; }' > "$TMP/v26f.bin"
 check_tail "$TMP/v26f.bin" BA "v26: 大きなローカル配列 (フレームのオフセットが addi 範囲外)"
 check_error 'int main(void) { char b[4]; char b[8]; return 0; }' "同じ関数で同じ名前の配列を2回宣言"
 check_error 'int main(void) { char b[4]; int b; return 0; }' "配列と同じ名前の変数"
@@ -709,7 +709,7 @@ int dq(void) { return '"'; }
 #define MARK 66
 int main(void) { putc(MARK); putc(dq() == 34 ? 65 : 88); return 0; }
 EOF
-"$IWAC" "$TMP/v27pp.c" > "$TMP/v27pp.bin"
+"$IWAC" --bare "$TMP/v27pp.c" > "$TMP/v27pp.bin"
 check_tail "$TMP/v27pp.bin" BA "v27: 文字リテラルの後ろでも #define が効く (前処理)"
 # 分岐の距離: 本体が beq の届く範囲 (±4KB) を大きく超える
 # while / if でも正しく飛べること (分岐の緩和)
@@ -725,11 +725,11 @@ check_tail "$TMP/v27pp.bin" BA "v27: 文字リテラルの後ろでも #define �
     echo 'if (x == 2100) putc(66); else putc(88);'
     echo 'return 0; }'
 } > "$TMP/v27branch.c"
-"$IWAC" "$TMP/v27branch.c" > "$TMP/v27branch.bin"
+"$IWAC" --bare "$TMP/v27branch.c" > "$TMP/v27branch.bin"
 check_tail "$TMP/v27branch.bin" AB "v27: 4KB を超える本体を持つ while / if (分岐の緩和)"
-"$IWAC" 'long a = 0xFFFFFFFF; long b = 0x80200000; putc(a == 0xFFFFFFFF ? 65 : 88); putc(b == 0x80200000 ? 66 : 88); putc(2147483647 > 2147483646 ? 67 : 88); putc(0x80000000 > 2000000000 ? 68 : 88);' > "$TMP/v27const.bin"
+"$IWAC" --bare 'long a = 0xFFFFFFFF; long b = 0x80200000; putc(a == 0xFFFFFFFF ? 65 : 88); putc(b == 0x80200000 ? 66 : 88); putc(2147483647 > 2147483646 ? 67 : 88); putc(0x80000000 > 2000000000 ? 68 : 88);' > "$TMP/v27const.bin"
 check_tail "$TMP/v27const.bin" ABCD "v27: 大きな定数 (0xFFFFFFFF / 0x80200000 / INT_MAX 境界)"
-"$IWAC" 'long id(long v) { return v; } int main(void) { putc(id(2066) == 2066 ? 65 : 88); int x; int *p = &x; *p = 2066; putc(x == 2066 ? 66 : 88); putc(*p == 2066 ? 67 : 88); long y; long *q = &y; *q = 70000; putc(y == 70000 ? 68 : 88); char c; char *r = &c; *r = 69; putc(c); return 0; }' > "$TMP/v27deref.bin"
+"$IWAC" --bare 'long id(long v) { return v; } int main(void) { putc(id(2066) == 2066 ? 65 : 88); int x; int *p = &x; *p = 2066; putc(x == 2066 ? 66 : 88); putc(*p == 2066 ? 67 : 88); long y; long *q = &y; *q = 70000; putc(y == 70000 ? 68 : 88); char c; char *r = &c; *r = 69; putc(c); return 0; }' > "$TMP/v27deref.bin"
 check_tail "$TMP/v27deref.bin" ABCDE "v27: 関数をまたぐ大きな値と *p の幅 (int* / long* は8バイト、char* は1バイト)"
 # 一括コンパイルの代表: nori 本体 (+ libdashi +
 # ランタイム) を一括で訳せること。セルフホストの
@@ -870,19 +870,19 @@ fi
 # --- v35: 幅のある整数型 ---
 # 折り返し・符号拡張・符号なし演算・要素の歩幅・変換を
 # 実行で確かめる (値は putc の並びで比べる)
-"$IWAC" 'int main() { uint32 x = 0xFFFFFFFF; x = x + 1; putc(48 + (x == 0)); uint32 z = 0; z = z - 1; putc(48 + (z == 0xFFFFFFFF)); return 0; }' > "$TMP/v35a.bin"
+"$IWAC" --bare 'int main() { uint32 x = 0xFFFFFFFF; x = x + 1; putc(48 + (x == 0)); uint32 z = 0; z = z - 1; putc(48 + (z == 0xFFFFFFFF)); return 0; }' > "$TMP/v35a.bin"
 check_tail "$TMP/v35a.bin" 11 "v35: uint32 の折り返し (+1 で 0、-1 で最大)"
-"$IWAC" 'int main() { int32 y = -2147483647 - 1; putc(48 + (y == -2147483647 - 1)); y = y >> 31; putc(48 + (y == -1)); int16 s = 32767; s = s + 1; putc(48 + (s == -32767 - 1)); return 0; }' > "$TMP/v35b.bin"
+"$IWAC" --bare 'int main() { int32 y = -2147483647 - 1; putc(48 + (y == -2147483647 - 1)); y = y >> 31; putc(48 + (y == -1)); int16 s = 32767; s = s + 1; putc(48 + (s == -32767 - 1)); return 0; }' > "$TMP/v35b.bin"
 check_tail "$TMP/v35b.bin" 111 "v35: int32 の最小値と算術シフト、int16 の折り返し"
-"$IWAC" 'int main() { uint32 d = 0x80000000; d = d / 2; putc(48 + (d == 0x40000000)); uint32 m = 0xFFFFFFFF; putc(48 + (m % 7 == 3)); uint32 r = 0x80000000; r = r >> 4; putc(48 + (r == 0x08000000)); return 0; }' > "$TMP/v35c.bin"
+"$IWAC" --bare 'int main() { uint32 d = 0x80000000; d = d / 2; putc(48 + (d == 0x40000000)); uint32 m = 0xFFFFFFFF; putc(48 + (m % 7 == 3)); uint32 r = 0x80000000; r = r >> 4; putc(48 + (r == 0x08000000)); return 0; }' > "$TMP/v35c.bin"
 check_tail "$TMP/v35c.bin" 111 "v35: uint32 の除算 (divu)・剰余 (remu)・論理シフト"
-"$IWAC" 'int main() { uint16 b[4]; b[0] = 65535; b[1] = 4660; putc(48 + (b[0] == 65535)); putc(48 + (b[1] == 4660)); uint32 c[2]; uint32 *p = c; *p = 0xDEADBEEF; p[1] = 7; putc(48 + (c[0] % 256 == 239)); putc(48 + (c[1] == 7)); return 0; }' > "$TMP/v35d.bin"
+"$IWAC" --bare 'int main() { uint16 b[4]; b[0] = 65535; b[1] = 4660; putc(48 + (b[0] == 65535)); putc(48 + (b[1] == 4660)); uint32 c[2]; uint32 *p = c; *p = 0xDEADBEEF; p[1] = 7; putc(48 + (c[0] % 256 == 239)); putc(48 + (c[1] == 7)); return 0; }' > "$TMP/v35d.bin"
 check_tail "$TMP/v35d.bin" 1111 "v35: uint16 配列の歩幅、uint32 ポインタの読み書き"
-"$IWAC" 'int main() { long v = -1; uint32 u = (uint32)v; putc(48 + (u == 0xFFFFFFFF)); int32 s = (int32)0x80000000; putc(48 + (s < 0)); return 0; }' > "$TMP/v35e.bin"
+"$IWAC" --bare 'int main() { long v = -1; uint32 u = (uint32)v; putc(48 + (u == 0xFFFFFFFF)); int32 s = (int32)0x80000000; putc(48 + (s < 0)); return 0; }' > "$TMP/v35e.bin"
 check_tail "$TMP/v35e.bin" 11 "v35: 幅つきへのキャスト (切り詰めと符号拡張)"
-"$IWAC" 'int main() { uint64 w = (uint64)-1; w = w / 16; putc(48 + ((w >> 32) == 0x0FFFFFFF)); putc(48 + ((w & 0xFFFFFFFF) == 0xFFFFFFFF)); uint64 b = (uint64)-1; putc(48 + (b > 1)); putc(48 + ((b >> 60) == 0xF)); return 0; }' > "$TMP/v35f.bin"
+"$IWAC" --bare 'int main() { uint64 w = (uint64)-1; w = w / 16; putc(48 + ((w >> 32) == 0x0FFFFFFF)); putc(48 + ((w & 0xFFFFFFFF) == 0xFFFFFFFF)); uint64 b = (uint64)-1; putc(48 + (b > 1)); putc(48 + ((b >> 60) == 0xF)); return 0; }' > "$TMP/v35f.bin"
 check_tail "$TMP/v35f.bin" 1111 "v35: uint64 の除算・符号なし比較・論理シフト"
-"$IWAC" 'uint32 inc32(uint32 a) { return a + 1; } int main() { putc(48 + (inc32(0xFFFFFFFF) == 0)); uint32 g = 0xFFFFFFFF; g++; putc(48 + (g == 0)); return 0; }' > "$TMP/v35g.bin"
+"$IWAC" --bare 'uint32 inc32(uint32 a) { return a + 1; } int main() { putc(48 + (inc32(0xFFFFFFFF) == 0)); uint32 g = 0xFFFFFFFF; g++; putc(48 + (g == 0)); return 0; }' > "$TMP/v35g.bin"
 check_tail "$TMP/v35g.bin" 11 "v35: 関数の戻り値と引数の型、++ の折り返し"
 # 幅つきの型でも分割コンパイルが一括と一致する (nori が
 # ある環境では実リンクでも確かめる)
@@ -898,13 +898,13 @@ echo "ok: v35: 幅つきの型の分割コンパイルが一括と一致"
 # --- v36: typedef ---
 # 型への別名。名簿を引いて展開するので、幅つきの型の
 # 折り返しやポインタの歩幅がそのまま効くこと
-"$IWAC" 'typedef uint32 u32; u32 addwrap(u32 a, u32 b) { return a + b; } int main() { u32 x = 0xFFFFFFFF; putc(48 + (addwrap(x, 1) == 0)); u32 g = 0xFFFFFFFF; g++; putc(48 + (g == 0)); return 0; }' > "$TMP/v36a.bin"
+"$IWAC" --bare 'typedef uint32 u32; u32 addwrap(u32 a, u32 b) { return a + b; } int main() { u32 x = 0xFFFFFFFF; putc(48 + (addwrap(x, 1) == 0)); u32 g = 0xFFFFFFFF; g++; putc(48 + (g == 0)); return 0; }' > "$TMP/v36a.bin"
 check_tail "$TMP/v36a.bin" 11 "v36: typedef 名での宣言・引数・戻り値 (折り返し)"
-"$IWAC" 'typedef uint32 u32; typedef u32 word; typedef uint32 *u32ptr; typedef char *str; int main() { word w = 0xFFFFFFFF; w = w + 1; putc(48 + (w == 0)); u32 v = 5; u32ptr p = &v; *p = 0xFFFFFFFF; putc(48 + (v == 0xFFFFFFFF)); str s = "A"; putc(s[0]); return 0; }' > "$TMP/v36b.bin"
+"$IWAC" --bare 'typedef uint32 u32; typedef u32 word; typedef uint32 *u32ptr; typedef char *str; int main() { word w = 0xFFFFFFFF; w = w + 1; putc(48 + (w == 0)); u32 v = 5; u32ptr p = &v; *p = 0xFFFFFFFF; putc(48 + (v == 0xFFFFFFFF)); str s = "A"; putc(s[0]); return 0; }' > "$TMP/v36b.bin"
 check_tail "$TMP/v36b.bin" 11A "v36: 連鎖 typedef・ポインタの typedef・char * の typedef"
-"$IWAC" 'typedef uint32 u32; typedef int16 i16; int main() { u32 a[2]; a[0] = 0x12345678; putc(48 + (a[0] == 0x12345678)); u32 z = (u32)-1; putc(48 + (z == 0xFFFFFFFF)); i16 h = 32767; h = h + 1; putc(48 + (h == -32767 - 1)); return 0; }' > "$TMP/v36c.bin"
+"$IWAC" --bare 'typedef uint32 u32; typedef int16 i16; int main() { u32 a[2]; a[0] = 0x12345678; putc(48 + (a[0] == 0x12345678)); u32 z = (u32)-1; putc(48 + (z == 0xFFFFFFFF)); i16 h = 32767; h = h + 1; putc(48 + (h == -32767 - 1)); return 0; }' > "$TMP/v36c.bin"
 check_tail "$TMP/v36c.bin" 111 "v36: typedef 名の配列・キャスト・int16 の折り返し"
-"$IWAC" 'typedef long i64; typedef unsigned long usz; int main() { i64 v = -1; putc(48 + (v < 0)); usz u = 0xFFFFFFFF; u = u + 1; putc(48 + (u > 0xFFFFFFFF)); static i64 c; c = c + 5; putc(48 + (c == 5)); return 0; }' > "$TMP/v36d.bin"
+"$IWAC" --bare 'typedef long i64; typedef unsigned long usz; int main() { i64 v = -1; putc(48 + (v < 0)); usz u = 0xFFFFFFFF; u = u + 1; putc(48 + (u > 0xFFFFFFFF)); static i64 c; c = c + 5; putc(48 + (c == 5)); return 0; }' > "$TMP/v36d.bin"
 check_tail "$TMP/v36d.bin" 111 "v36: 従来の型への typedef (64ビットのまま)"
 check_error 'int main() { typedef int x; return 0; }' "v36: 関数の中の typedef"
 check_error 'typedef int x; typedef uint32 x; int main() { return 0; }' "v36: typedef 名の違う型への付け直し"
@@ -923,15 +923,15 @@ echo "ok: v36: typedef の分割コンパイルが一括と一致"
 # --- v37: 構造体 ---
 # 定義とレイアウトは C 互換 (doc/struct.md)。sizeof は
 # gcc の値と一致するはず (Point 8、Flags 16、Rect 16)
-"$IWAC" 'struct Point { int32 x; int32 y; }; struct Flags { char kind; uint32 mask; char name[8]; }; struct Rect { struct Point tl; struct Point br; }; int main() { putc(48 + sizeof(struct Point) - 8 + 1); putc(48 + (sizeof(struct Flags) == 16)); putc(48 + (sizeof(struct Rect) == 16)); putc(48 + (sizeof(char) == 1)); putc(48 + (sizeof(int) == 8)); return 0; }' > "$TMP/v37a.bin"
+"$IWAC" --bare 'struct Point { int32 x; int32 y; }; struct Flags { char kind; uint32 mask; char name[8]; }; struct Rect { struct Point tl; struct Point br; }; int main() { putc(48 + sizeof(struct Point) - 8 + 1); putc(48 + (sizeof(struct Flags) == 16)); putc(48 + (sizeof(struct Rect) == 16)); putc(48 + (sizeof(char) == 1)); putc(48 + (sizeof(int) == 8)); return 0; }' > "$TMP/v37a.bin"
 check_tail "$TMP/v37a.bin" 11111 "v37: sizeof が C と同じレイアウト"
-"$IWAC" 'struct Point { int32 x; int32 y; }; struct Flags { char kind; uint32 mask; char name[8]; }; struct Point p; struct Flags f; int main() { p.x = 3; p.y = 4; putc(48 + p.x + p.y); f.kind = 65; f.mask = 0x12345678; f.name[2] = 122; putc(f.kind); putc(48 + (f.mask == 0x12345678)); putc(f.name[2]); return 0; }' > "$TMP/v37b.bin"
+"$IWAC" --bare 'struct Point { int32 x; int32 y; }; struct Flags { char kind; uint32 mask; char name[8]; }; struct Point p; struct Flags f; int main() { p.x = 3; p.y = 4; putc(48 + p.x + p.y); f.kind = 65; f.mask = 0x12345678; f.name[2] = 122; putc(f.kind); putc(48 + (f.mask == 0x12345678)); putc(f.name[2]); return 0; }' > "$TMP/v37b.bin"
 check_tail "$TMP/v37b.bin" "7A1z" "v37: メンバの読み書き・配列メンバ・パディング"
-"$IWAC" 'struct Point { int32 x; int32 y; }; struct Node { int32 value; struct Node *next; }; struct Point pts[4]; struct Node n1; struct Node n2; int main() { struct Point *q = &pts[0]; q->x = 9; pts[3].y = 2; putc(48 + pts[0].x); putc(48 + pts[3].y); n1.value = 7; n1.next = &n2; n2.value = 8; putc(48 + n1.next->value - 1); return 0; }' > "$TMP/v37c.bin"
+"$IWAC" --bare 'struct Point { int32 x; int32 y; }; struct Node { int32 value; struct Node *next; }; struct Point pts[4]; struct Node n1; struct Node n2; int main() { struct Point *q = &pts[0]; q->x = 9; pts[3].y = 2; putc(48 + pts[0].x); putc(48 + pts[3].y); n1.value = 7; n1.next = &n2; n2.value = 8; putc(48 + n1.next->value - 1); return 0; }' > "$TMP/v37c.bin"
 check_tail "$TMP/v37c.bin" "927" "v37: -> ・構造体の配列・リンクリスト"
-"$IWAC" 'struct Mix { char a; int32 b; char c; int64 d; int16 e; char f; }; struct Mix m; typedef struct Mix Mix; int main() { m.a = 97; m.b = 0x11223344; m.c = 99; m.d = 0x01020304; m.e = 0x5566; m.f = 102; putc(m.a); putc(48 + (m.b == 0x11223344)); putc(m.c); putc(48 + (m.d == 0x01020304)); putc(48 + (m.e == 0x5566)); putc(m.f); m.c = 88; m.f = 90; putc(48 + (m.b == 0x11223344)); Mix loc; loc.b = 5; putc(48 + loc.b); return 0; }' > "$TMP/v37d.bin"
+"$IWAC" --bare 'struct Mix { char a; int32 b; char c; int64 d; int16 e; char f; }; struct Mix m; typedef struct Mix Mix; int main() { m.a = 97; m.b = 0x11223344; m.c = 99; m.d = 0x01020304; m.e = 0x5566; m.f = 102; putc(m.a); putc(48 + (m.b == 0x11223344)); putc(m.c); putc(48 + (m.d == 0x01020304)); putc(48 + (m.e == 0x5566)); putc(m.f); m.c = 88; m.f = 90; putc(48 + (m.b == 0x11223344)); Mix loc; loc.b = 5; putc(48 + loc.b); return 0; }' > "$TMP/v37d.bin"
 check_tail "$TMP/v37d.bin" "a1c11f15" "v37: パディングで隣が壊れない・typedef struct・ローカル"
-"$IWAC" 'struct Point { int32 x; int32 y; }; struct Point p; int main() { p.x = 1; p.x++; ++p.y; putc(48 + p.x + p.y); struct Point *q = &p; putc(48 + (q->x == 2)); return 0; }' > "$TMP/v37e.bin"
+"$IWAC" --bare 'struct Point { int32 x; int32 y; }; struct Point p; int main() { p.x = 1; p.x++; ++p.y; putc(48 + p.x + p.y); struct Point *q = &p; putc(48 + (q->x == 2)); return 0; }' > "$TMP/v37e.bin"
 check_tail "$TMP/v37e.bin" "31" "v37: メンバの ++ と & ・->"
 # (v37 の値渡し・値返し・丸ごと代入のエラー確認は、v45 で解禁したため v45 の節に移した)
 check_error 'struct P { int32 x; }; struct P a; int main() { a.zzz = 1; return 0; }' "v37: 無いメンバ"
@@ -1022,7 +1022,7 @@ echo "ok: v39: ELF オブジェクトが nori・Asari 自身・構造体でも�
 # --- v40: 配列の初期化子 (doc/array-init.md) ---
 # 値は実行コードではなくデータとして運ばれる。
 # まずベアメタルで「読める値・0 埋め・書き戻し」を確かめる
-"$IWAC" 'int32 t[5] = { 10, -20, 300, 0, 0 };
+"$IWAC" --bare 'int32 t[5] = { 10, -20, 300, 0, 0 };
 if (t[0] == 10) putc(65);
 if (t[1] == -20) putc(66);
 if (t[2] == 300) putc(67);
@@ -1097,7 +1097,7 @@ y = 4\
 2;
 if (y == 42) putc(68);
 V41TEST
-"$IWAC" "$TMP/v41a.c" > "$TMP/v41a.bin"
+"$IWAC" --bare "$TMP/v41a.c" > "$TMP/v41a.bin"
 check_tail "$TMP/v41a.bin" 'ABCD' "v41: 行継続が文字列・コメント・#define・数値で効く"
 # 癖4の再現: 代入文の行またぎ (バックスラッシュつき)
 cat > "$TMP/v41b.c" <<'V41TEST'
@@ -1126,19 +1126,19 @@ echo "ok: v42: nori は ELF オブジェクトだけを読む"
 
 # --- v43: switch (doc/switch.md) ---
 # 振る舞いはベア QEMU の出力で確かめる
-"$IWAC" 'x=2; switch (x) { case 1: putc(65); break; case 2: putc(66); break; default: putc(67); }' > "$TMP/v43a.bin"
+"$IWAC" --bare 'x=2; switch (x) { case 1: putc(65); break; case 2: putc(66); break; default: putc(67); }' > "$TMP/v43a.bin"
 check_tail "$TMP/v43a.bin" 'B' "v43: switch の基本の振り分け"
-"$IWAC" 'x=1; switch (x) { case 1: putc(65); case 2: putc(66); case 3: putc(67); }' > "$TMP/v43b.bin"
+"$IWAC" --bare 'x=1; switch (x) { case 1: putc(65); case 2: putc(66); case 3: putc(67); }' > "$TMP/v43b.bin"
 check_tail "$TMP/v43b.bin" 'ABC' "v43: fallthrough"
-"$IWAC" 'x=9; switch (x) { case 1: putc(65); default: putc(68); case 2: putc(66); }' > "$TMP/v43c.bin"
+"$IWAC" --bare 'x=9; switch (x) { case 1: putc(65); default: putc(68); case 2: putc(66); }' > "$TMP/v43c.bin"
 check_tail "$TMP/v43c.bin" 'DB' "v43: default が真ん中 (後ろへ落ちる)"
-"$IWAC" 'i=0; while (i < 5) { switch (i) { case 1: i = i + 1; continue; case 3: putc(35); break; default: putc(48 + i); } putc(42); i = i + 1; }' > "$TMP/v43d.bin"
+"$IWAC" --bare 'i=0; while (i < 5) { switch (i) { case 1: i = i + 1; continue; case 3: putc(35); break; default: putc(48 + i); } putc(42); i = i + 1; }' > "$TMP/v43d.bin"
 check_tail "$TMP/v43d.bin" '0*2*#*4*' "v43: ループ中の switch (continue はループへ、break は switch を抜ける)"
-"$IWAC" 'x=1; switch (x) { case 1: j=0; while (j < 3) { if (j == 1) break; putc(120); j = j + 1; } putc(89); case 2: putc(90); }' > "$TMP/v43e.bin"
+"$IWAC" --bare 'x=1; switch (x) { case 1: j=0; while (j < 3) { if (j == 1) break; putc(120); j = j + 1; } putc(89); case 2: putc(90); }' > "$TMP/v43e.bin"
 check_tail "$TMP/v43e.bin" 'xYZ' "v43: case の中のループの break はループを抜ける"
-"$IWAC" 'x=1; y=2; switch (x) { case 1: switch (y) { case 2: putc(73); break; default: putc(63); } putc(79); break; default: putc(63); }' > "$TMP/v43f.bin"
+"$IWAC" --bare 'x=1; y=2; switch (x) { case 1: switch (y) { case 2: putc(73); break; default: putc(63); } putc(79); break; default: putc(63); }' > "$TMP/v43f.bin"
 check_tail "$TMP/v43f.bin" 'IO' "v43: switch の入れ子"
-"$IWAC" 'uint32 w; w = 0xFFFFFFFF; switch (w) { case -1: putc(85); break; default: putc(63); }' > "$TMP/v43g.bin"
+"$IWAC" --bare 'uint32 w; w = 0xFFFFFFFF; switch (w) { case -1: putc(85); break; default: putc(63); }' > "$TMP/v43g.bin"
 check_tail "$TMP/v43g.bin" 'U' "v43: 幅つき型の制御式 (uint32 と case -1)"
 check_error 'x=1; switch (x) { case 1: putc(65); case 1: putc(66); }' "v43: case の重複"
 check_error 'x=1; switch (x) { default: putc(65); default: putc(66); }' "v43: default の重複"
@@ -1167,11 +1167,11 @@ int main() {
     return 0;
 }
 V44MINI
-"$IWAC" "$TMP/v44mini.c" > "$TMP/v44a.bin"
+"$IWAC" --bare "$TMP/v44mini.c" > "$TMP/v44a.bin"
 check_tail "$TMP/v44a.bin" 'Y' "v44: ハンドラ表で回す小さなインタプリタ"
-"$IWAC" 'int inc(int x) { return x + 1; } int dbl(int x) { return x * 2; } int (*fp)(int) = inc; int (*tbl[2])(int) = { inc, dbl }; putc(tbl[1](fp(10)) == 22 ? 89 : 78);' > "$TMP/v44b.bin"
+"$IWAC" --bare 'int inc(int x) { return x + 1; } int dbl(int x) { return x * 2; } int (*fp)(int) = inc; int (*tbl[2])(int) = { inc, dbl }; putc(tbl[1](fp(10)) == 22 ? 89 : 78);' > "$TMP/v44b.bin"
 check_tail "$TMP/v44b.bin" 'Y' "v44: 直接宣言子 (変数と配列、初期化子つき)"
-"$IWAC" 'int inc(int x) { return x + 1; } typedef int (*op)(int); int apply(op f, int v) { return f(v); } putc(apply(inc, 41) == 42 ? 89 : 78);' > "$TMP/v44c.bin"
+"$IWAC" --bare 'int inc(int x) { return x + 1; } typedef int (*op)(int); int apply(op f, int v) { return f(v); } putc(apply(inc, 41) == 42 ? 89 : 78);' > "$TMP/v44c.bin"
 check_tail "$TMP/v44c.bin" 'Y' "v44: コールバック (関数ポインタの引数)"
 cat > "$TMP/v44d.c" <<'V44D'
 typedef int (*op)(int);
@@ -1184,7 +1184,7 @@ int main() {
     return 0;
 }
 V44D
-"$IWAC" "$TMP/v44d.c" > "$TMP/v44d.bin"
+"$IWAC" --bare "$TMP/v44d.c" > "$TMP/v44d.bin"
 check_tail "$TMP/v44d.bin" 'Y' "v44: (*h)(x) の形と NULL チェック"
 cat > "$TMP/v44mem.c" <<'V44MEM'
 typedef int (*op)(int);
@@ -1203,7 +1203,7 @@ int main() {
     return 0;
 }
 V44MEM
-"$IWAC" "$TMP/v44mem.c" > "$TMP/v44e.bin"
+"$IWAC" --bare "$TMP/v44mem.c" > "$TMP/v44e.bin"
 check_tail "$TMP/v44e.bin" 'Y' "v44: 構造体のメンバの関数ポインタ"
 cat > "$TMP/v44rec.c" <<'V44REC'
 typedef int (*op)(int);
@@ -1220,7 +1220,7 @@ int main() {
     return 0;
 }
 V44REC
-"$IWAC" "$TMP/v44rec.c" > "$TMP/v44f.bin"
+"$IWAC" --bare "$TMP/v44rec.c" > "$TMP/v44f.bin"
 check_tail "$TMP/v44f.bin" 'Y' "v44: 再帰するハンドラと、ハンドラを返す関数"
 check_error 'typedef int (*A)(int); typedef int (*B)(int, int); int f(int x) { return x; } A a = f; B b; b = a;' "v44: 署名の違う代入"
 check_error 'typedef int (*op)(int); int f(int x) { return x; } op h = f; h(1, 2);' "v44: 引数の数が違う間接呼び出し"
@@ -1280,7 +1280,7 @@ int main() {
     return 0;
 }
 V45A
-"$IWAC" "$TMP/v45a.c" > "$TMP/v45a.bin"
+"$IWAC" --bare "$TMP/v45a.c" > "$TMP/v45a.bin"
 check_tail "$TMP/v45a.bin" 'Y' "v45: 丸ごと代入 (変数・要素・メンバ・ポインタ越し)"
 cat > "$TMP/v45b.c" <<'V45B'
 struct P { int x; int y; };
@@ -1296,7 +1296,7 @@ int main() {
     return 0;
 }
 V45B
-"$IWAC" "$TMP/v45b.c" > "$TMP/v45b.bin"
+"$IWAC" --bare "$TMP/v45b.c" > "$TMP/v45b.bin"
 check_tail "$TMP/v45b.bin" 'Y' "v45: 値渡しと値返し (B 方式、呼び出し結果の引数)"
 cat > "$TMP/v45c.c" <<'V45C'
 struct Big { int a; int b; int c; };
@@ -1316,7 +1316,7 @@ int main() {
     return 0;
 }
 V45C
-"$IWAC" "$TMP/v45c.c" > "$TMP/v45c.bin"
+"$IWAC" --bare "$TMP/v45c.c" > "$TMP/v45c.bin"
 check_tail "$TMP/v45c.bin" 'Y' "v45: スカラとの混在・複写の独立・return の受け渡し・再帰"
 cat > "$TMP/v45d.c" <<'V45D'
 struct P { int x; int y; };
@@ -1338,7 +1338,7 @@ int main() {
     return 0;
 }
 V45D
-"$IWAC" "$TMP/v45d.c" > "$TMP/v45d.bin"
+"$IWAC" --bare "$TMP/v45d.c" > "$TMP/v45d.bin"
 check_tail "$TMP/v45d.bin" 'Y' "v45: 関数ポインタ越しの値渡し・値返し (ICALL の B 方式)"
 cat > "$TMP/v45e.c" <<'V45E'
 struct P { int x; int y; };
@@ -1365,7 +1365,7 @@ int main() {
     return 0;
 }
 V45E
-"$IWAC" "$TMP/v45e.c" > "$TMP/v45e.bin"
+"$IWAC" --bare "$TMP/v45e.c" > "$TMP/v45e.bin"
 check_tail "$TMP/v45e.bin" 'Y' "v45: ローカル初期化子 (入れ子・配列・文字列・0埋め・関数ポインタ)"
 check_error 'struct P { int x; }; struct Q { int x; }; int main() { struct P a; struct Q b; a = b; return 0; }' "v45: タグの違う代入"
 check_error 'struct P { int x; }; int main() { struct P a; int n; n = a; return 0; }' "v45: 構造体をスカラへ代入"
@@ -1455,7 +1455,7 @@ int main() {
     return 0;
 }
 V46A
-"$IWAC" "$TMP/v46a.c" > "$TMP/v46a.bin"
+"$IWAC" --bare "$TMP/v46a.c" > "$TMP/v46a.bin"
 check_tail "$TMP/v46a.bin" '3ff8000000000000
 3fb999999999999a
 3fc999999999999a
@@ -1521,7 +1521,7 @@ int main() {
     return 0;
 }
 V46B
-"$IWAC" "$TMP/v46b.c" > "$TMP/v46b.bin"
+"$IWAC" --bare "$TMP/v46b.c" > "$TMP/v46b.bin"
 check_tail "$TMP/v46b.bin" 'Y' "v46: 四則・混合演算・複合代入・キャスト・Inf/NaN"
 # 比較・条件・ループ
 cat > "$TMP/v46c.c" <<'V46C'
@@ -1553,7 +1553,7 @@ int main() {
     return 0;
 }
 V46C
-"$IWAC" "$TMP/v46c.c" > "$TMP/v46c.bin"
+"$IWAC" --bare "$TMP/v46c.c" > "$TMP/v46c.bin"
 check_tail "$TMP/v46c.bin" 'Y' "v46: 比較・論理・条件式・ループ条件"
 # 関数・配列・構造体・関数ポインタ・ポインタ
 cat > "$TMP/v46d.c" <<'V46D'
@@ -1602,7 +1602,7 @@ int main() {
     return 0;
 }
 V46D
-"$IWAC" "$TMP/v46d.c" > "$TMP/v46d.bin"
+"$IWAC" --bare "$TMP/v46d.c" > "$TMP/v46d.bin"
 check_tail "$TMP/v46d.bin" 'Y' "v46: 関数・配列・構造体・関数ポインタ・typedef・初期化子"
 check_error 'int main() { double d = 1.5; return (int)(d % 2.0); }' "v46: 浮動小数点の %"
 check_error 'int main() { double d = 1.5; return (int)(d & 2.0); }' "v46: 浮動小数点のビット演算"
@@ -1662,7 +1662,7 @@ int main() {
     return 0;
 }
 V47A
-"$IWAC" "$TMP/v47a.c" > "$TMP/v47a.bin"
+"$IWAC" --bare "$TMP/v47a.c" > "$TMP/v47a.bin"
 check_tail "$TMP/v47a.bin" 'Y' "v47: enum の値・自動増加・定数式・初期化子・大きさ"
 cat > "$TMP/v47b.c" <<'V47B'
 enum Color { RED, GREEN, BLUE };
@@ -1681,7 +1681,7 @@ int main() {
     return 0;
 }
 V47B
-"$IWAC" "$TMP/v47b.c" > "$TMP/v47b.bin"
+"$IWAC" --bare "$TMP/v47b.c" > "$TMP/v47b.bin"
 check_tail "$TMP/v47b.bin" 'Y' "v47: enum の型・関数・switch・sizeof・typedef"
 cat > "$TMP/v47c.c" <<'V47C'
 enum Neg { NG = -3 };
@@ -1694,7 +1694,7 @@ int main() {
     return 0;
 }
 V47C
-"$IWAC" "$TMP/v47c.c" > "$TMP/v47c.bin"
+"$IWAC" --bare "$TMP/v47c.c" > "$TMP/v47c.bin"
 check_tail "$TMP/v47c.bin" 'Y' "v47: 負の列挙子 (case ラベルと初期化)"
 cat > "$TMP/v47d.c" <<'V47D'
 union U { int i; char c[8]; double d; };
@@ -1718,7 +1718,7 @@ int main() {
     return 0;
 }
 V47D
-"$IWAC" "$TMP/v47d.c" > "$TMP/v47d.bin"
+"$IWAC" --bare "$TMP/v47d.c" > "$TMP/v47d.bin"
 check_tail "$TMP/v47d.bin" 'Y' "v47: union の大きさ・読み替え・初期化子・値渡し"
 cat > "$TMP/v47e.c" <<'V47E'
 union U { int i; char c[8]; };
@@ -1751,7 +1751,7 @@ int main() {
     return 0;
 }
 V47E
-"$IWAC" "$TMP/v47e.c" > "$TMP/v47e.bin"
+"$IWAC" --bare "$TMP/v47e.c" > "$TMP/v47e.bin"
 check_tail "$TMP/v47e.bin" 'Y' "v47: union と構造体の入れ子・配列・typedef"
 cat > "$TMP/v47f.c" <<'V47F'
 enum E { A, B };
@@ -1768,7 +1768,7 @@ int main() {
     return 0;
 }
 V47F
-"$IWAC" "$TMP/v47f.c" > "$TMP/v47f.bin"
+"$IWAC" --bare "$TMP/v47f.c" > "$TMP/v47f.bin"
 check_tail "$TMP/v47f.bin" 'Y' "v47: 同じ構成の再定義は受け付ける"
 check_error 'enum E { A }; int main() { return B; }' "v47: 未定義の列挙子"
 check_error 'enum E { A = 1 << 31 }; int main() { return 0; }' "v47: 列挙子の値が大きすぎる"
@@ -1839,7 +1839,7 @@ int main() {
     return 0;
 }
 V48A
-"$IWAC" "$TMP/v48a.c" > "$TMP/v48a.bin"
+"$IWAC" --bare "$TMP/v48a.c" > "$TMP/v48a.bin"
 check_tail "$TMP/v48a.bin" 'Y' "v48: do-while (最低1回・break・continue・入れ子)"
 cat > "$TMP/v48b.c" <<'V48B'
 struct Point { int32 x; int32 y; };
@@ -1924,7 +1924,7 @@ int main() {
     return 0;
 }
 V48B
-"$IWAC" "$TMP/v48b.c" > "$TMP/v48b.bin"
+"$IWAC" --bare "$TMP/v48b.c" > "$TMP/v48b.bin"
 check_tail "$TMP/v48b.bin" 'Y' "v48: sizeof(式) (変数・配列・メンバ・式・呼び出し・評価しない)"
 cat > "$TMP/v48c.c" <<'V48C'
 enum Color { RED, GREEN, BLUE };
@@ -1964,7 +1964,7 @@ int main() {
     return 0;
 }
 V48C
-"$IWAC" "$TMP/v48c.c" > "$TMP/v48c.bin"
+"$IWAC" --bare "$TMP/v48c.c" > "$TMP/v48c.bin"
 check_tail "$TMP/v48c.bin" 'Y' "v48: sizeof の定数文脈・enum/union・関数ポインタ・FP 条件の do-while"
 cat > "$TMP/v48d.c" <<'V48D'
 int main() {
@@ -2283,7 +2283,7 @@ int main() {
     return 0;
 }
 V48D
-"$IWAC" "$TMP/v48d.c" > "$TMP/v48d.bin"
+"$IWAC" --bare "$TMP/v48d.c" > "$TMP/v48d.bin"
 check_tail "$TMP/v48d.bin" 'Y' "v48: 4KB を超える本体を持つ do-while (分岐の緩和)"
 check_error 'int main() { int i = 0; do i++; return 0; }' "v48: do の後に while が無い"
 check_error 'int main() { int i = 0; do { i++; } while (i < 3) return 0; }' "v48: do-while の終わりの ; が無い"
@@ -2356,7 +2356,7 @@ int main() {
     return 0;
 }
 V49A
-"$IWAC" "$TMP/v49a.c" > "$TMP/v49a.bin"
+"$IWAC" --bare "$TMP/v49a.c" > "$TMP/v49a.bin"
 check_tail "$TMP/v49a.bin" 'Y' "v49: 幅のある型の p±n・++/--・+=/-= ・*(p±n)・配列名+整数"
 cat > "$TMP/v49b.c" <<'V49B'
 struct Big { int64 a; int64 b; int64 c; };
@@ -2391,7 +2391,7 @@ int main() {
     return 0;
 }
 V49B
-"$IWAC" "$TMP/v49b.c" > "$TMP/v49b.bin"
+"$IWAC" --bare "$TMP/v49b.c" > "$TMP/v49b.bin"
 check_tail "$TMP/v49b.bin" 'Y' "v49: ポインタ差・構造体ポインタ・二重ポインタ・要素/メンバの ++"
 cat > "$TMP/v49c.c" <<'V49C'
 int32 t32[6] = { 111, 222, 333, 444, 555, 666 };
@@ -2411,7 +2411,7 @@ int main() {
     return 0;
 }
 V49C
-"$IWAC" "$TMP/v49c.c" > "$TMP/v49c.bin"
+"$IWAC" --bare "$TMP/v49c.c" > "$TMP/v49c.bin"
 check_tail "$TMP/v49c.bin" 'Y' "v49: ポインタを返す関数 (直接・関数ポインタ・B方式) の戻り値"
 cat > "$TMP/v49obj.c" <<'V49OBJ'
 int32 tbl[6] = { 111, 222, 333, 444, 555, 666 };
@@ -2451,13 +2451,13 @@ echo "ok: v49: Asari のオブジェクトが iwac と一致 (ポインタ演算
 # 40 個の define を使う (16 の壁を超えることが要点)
 { i=0; while [ $i -lt 40 ]; do echo "#define K$i $((i + 1))"; i=$((i + 1)); done;
   echo 'putc(K0 + K19 + K39 + 4);'; } > "$TMP/v50a.c"
-"$IWAC" "$TMP/v50a.c" > "$TMP/v50a.bin"
+"$IWAC" --bare "$TMP/v50a.c" > "$TMP/v50a.bin"
 check_tail "$TMP/v50a.bin" A "v50: #define 40 個 (K0+K19+K39+4 = 65)"
 
 # ちょうど 64 個までは通る
 { i=0; while [ $i -lt 64 ]; do echo "#define L$i 1"; i=$((i + 1)); done;
   echo 'putc(66);'; } > "$TMP/v50b.c"
-"$IWAC" "$TMP/v50b.c" > "$TMP/v50b.bin"
+"$IWAC" --bare "$TMP/v50b.c" > "$TMP/v50b.bin"
 check_tail "$TMP/v50b.bin" B "v50: #define 64 個ちょうど"
 
 # --kosaba では定義済みが 2 個 (__IWAC__ / __KOSABA__) あるが、
@@ -2468,7 +2468,7 @@ echo "ok: v50: #define 64 個 (--kosaba でも利用者分は 64 個)"
 # 65 個目は上限エラー (文言も確かめる)
 { i=0; while [ $i -lt 65 ]; do echo "#define M$i 1"; i=$((i + 1)); done;
   echo 'putc(65);'; } > "$TMP/v50c.c"
-if "$IWAC" "$TMP/v50c.c" > "$TMP/v50c.bin" 2> "$TMP/v50c.err"; then
+if "$IWAC" --bare "$TMP/v50c.c" > "$TMP/v50c.bin" 2> "$TMP/v50c.err"; then
     fail "v50: 65 個目の #define がエラーにならなかった"
 fi
 [ ! -s "$TMP/v50c.bin" ] || fail "v50: エラーなのにバイナリが出力された"
@@ -2500,13 +2500,13 @@ cat > "$TMP/inc/main.c" <<'EOF'
 #include "helper.h"
 putc(IVAL - 1 + twice(1));
 EOF
-"$IWAC" "$TMP/inc/main.c" > "$TMP/v51a.bin"
+"$IWAC" --bare "$TMP/inc/main.c" > "$TMP/v51a.bin"
 check_run "$TMP/v51a.bin" B "v51: #include (define と関数、guard で二重取り込み可)"
 cat > "$TMP/inc/main2.c" <<'EOF'
 #include "sub/outer.h"
 putc(DEEPV);
 EOF
-"$IWAC" "$TMP/inc/main2.c" > "$TMP/v51b.bin"
+"$IWAC" --bare "$TMP/inc/main2.c" > "$TMP/v51b.bin"
 check_run "$TMP/v51b.bin" B "v51: 入れ子の #include (取り込む側のディレクトリから解決)"
 cat > "$TMP/inc/main3.c" <<'EOF'
 #ifdef NOPE
@@ -2515,13 +2515,13 @@ cat > "$TMP/inc/main3.c" <<'EOF'
 #include <common.h>
 putc(IVAL);
 EOF
-(cd "$TMP/inc" && "$IWAC" main3.c > "$TMP/v51c.bin")
+(cd "$TMP/inc" && "$IWAC" --bare main3.c > "$TMP/v51c.bin")
 check_run "$TMP/v51c.bin" A "v51: <...> はカレントから、無効な範囲の取り込みは読まない"
 cat > "$TMP/inc/main4.c" <<'EOF'
 #include "missing.h"
 putc(65);
 EOF
-if "$IWAC" "$TMP/inc/main4.c" > "$TMP/v51d.bin" 2>"$TMP/v51d.err"; then
+if "$IWAC" --bare "$TMP/inc/main4.c" > "$TMP/v51d.bin" 2>"$TMP/v51d.err"; then
     fail "v51: 無いファイルの #include はエラーになるはず"
 fi
 grep -q "#include のファイルが開けません" "$TMP/v51d.err" || fail "v51: 無いファイルのエラー文が違う"
@@ -2533,7 +2533,7 @@ cat > "$TMP/inc/main5.c" <<'EOF'
 #include "self.h"
 putc(65);
 EOF
-if "$IWAC" "$TMP/inc/main5.c" > "$TMP/v51e.bin" 2>"$TMP/v51e.err"; then
+if "$IWAC" --bare "$TMP/inc/main5.c" > "$TMP/v51e.bin" 2>"$TMP/v51e.err"; then
     fail "v51: guard 無しの自己取り込みはエラーになるはず"
 fi
 grep -q "#include の入れ子が深すぎます" "$TMP/v51e.err" || fail "v51: 深さエラーの文が違う"
@@ -2563,7 +2563,7 @@ for (i = 0; i < 4; i++) {
 }
 putc(65 + (s - 46));
 EOF
-"$IWAC" "$TMP/v52a.c" > "$TMP/v52a.bin"
+"$IWAC" --bare "$TMP/v52a.c" > "$TMP/v52a.bin"
 check_run "$TMP/v52a.bin" A "v52: peephole 後も混合プログラムの出力は不変"
 cat > "$TMP/v52b.c" <<'EOF'
 int add(int a, int b) { return a + b; }
@@ -2610,7 +2610,7 @@ if (u > 1) s = s + 1;
 if (u < 1) s = s + 50;
 putc(65 + (s - 110));
 EOF
-"$IWAC" "$TMP/v53a.c" > "$TMP/v53a.bin"
+"$IWAC" --bare "$TMP/v53a.c" > "$TMP/v53a.bin"
 check_run "$TMP/v53a.bin" A "v53: 融合後も条件まわりの出力は不変"
 cat > "$TMP/v53b.c" <<'EOF'
 int a;
@@ -2655,7 +2655,7 @@ if ((u >> 60) == 15) r = r + 16;
 if ((u % 10) == 5) r = r + 32;
 putc(65 + (r - 53));
 EOF
-"$IWAC" "$TMP/v54a.c" > "$TMP/v54a.bin"
+"$IWAC" --bare "$TMP/v54a.c" > "$TMP/v54a.bin"
 check_run "$TMP/v54a.bin" A "v54: unsigned long は符号なし、long は符号つきのまま"
 cat > "$TMP/v54b.c" <<'EOF'
 typedef unsigned long usz;
@@ -2672,7 +2672,7 @@ w = 0 - 1;
 if ((w % 7) == 1) r = r + 1;
 putc(65 + (r - 3));
 EOF
-"$IWAC" "$TMP/v54b.c" > "$TMP/v54b.bin"
+"$IWAC" --bare "$TMP/v54b.c" > "$TMP/v54b.bin"
 check_run "$TMP/v54b.bin" A "v54: typedef・unsigned char・unsigned int でも符号なし"
 
 # --- v55: 式評価の改善 (保持レジスタと即値形) ---
@@ -2722,7 +2722,7 @@ putc('0' + (r / 100) % 10);
 putc('0' + (r / 10) % 10);
 putc('0' + r % 10);
 EOF
-"$IWAC" "$TMP/v55b.c" > "$TMP/v55b.bin"
+"$IWAC" --bare "$TMP/v55b.c" > "$TMP/v55b.bin"
 check_run "$TMP/v55b.bin" 6 "v55: 式評価の混ぜ合わせ (末尾の桁、答えは 436)"
 
 # --- v56: レジスタ割り付け (設計は doc/regalloc.md) ---
@@ -2841,7 +2841,7 @@ int main(void) {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v56c.c" > "$TMP/v56c.bin"
+"$IWAC" --bare "$TMP/v56c.c" > "$TMP/v56c.bin"
 check_tail "$TMP/v56c.bin" "610 4950 90 44 394" "v56: レジスタ割り付けの機能一式"
 
 # --- v57: ループ最適化 (設計は doc/loop-opt.md) ---
@@ -3036,7 +3036,7 @@ int main(void) {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v57c.c" > "$TMP/v57c.bin"
+"$IWAC" --bare "$TMP/v57c.c" > "$TMP/v57c.bin"
 check_tail "$TMP/v57c.bin" "31 55 31 28 33 20 30 25 9 14 335 84" "v57: ループ最適化の機能一式"
 
 # --- v58: インライン化 (設計は doc/inline.md) ---
@@ -3218,7 +3218,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v58c.c" > "$TMP/v58c.bin"
+"$IWAC" --bare "$TMP/v58c.c" > "$TMP/v58c.bin"
 check_tail "$TMP/v58c.bin" "16384 1073741824 2147483647 -2147483648 1 115 16384 610 11 55 42 2 7 33 42 65 42 1110 1510" "v58: インライン化の機能一式"
 
 # --- v59: レジスタートレードオフ (設計は doc/reg-tradeoff.md) ---
@@ -3324,7 +3324,7 @@ int main(void) {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v59b.c" > "$TMP/v59b.bin"
+"$IWAC" --bare "$TMP/v59b.c" > "$TMP/v59b.bin"
 check_tail "$TMP/v59b.bin" "364" "v59: トレードオフ後の機能一式"
 # 全ての割り付けがループの中で参照される関数では
 # 明け渡しをしない (実測の教訓: ループ内で熱い
@@ -3401,7 +3401,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v60a.c" > "$TMP/v60a.bin"
+"$IWAC" --bare "$TMP/v60a.c" > "$TMP/v60a.bin"
 check_tail "$TMP/v60a.bin" "1023" "v60: W形式の境界一式"
 # W 形式の命令が実際に出ていることを Asari
 # テキストで見る
@@ -3459,7 +3459,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v61a.c" > "$TMP/v61a.bin"
+"$IWAC" --bare "$TMP/v61a.c" > "$TMP/v61a.bin"
 check_tail "$TMP/v61a.bin" "1759" "v61: 直接更新の一式"
 # 直接更新の形が実際に出ていることを Asari
 # テキストで見る (addi rd, rd, 1 の形)
@@ -3624,7 +3624,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v62a.c" > "$TMP/v62a.bin"
+"$IWAC" --bare "$TMP/v62a.c" > "$TMP/v62a.bin"
 check_tail "$TMP/v62a.bin" "23402" "v62: 貸し出しと被害変数の生存"
 # 貸し出しの退避 (s レジスタを fp 相対へ書く短い連なり)
 # が出ていることを Asari テキストで見る。序文の退避は
@@ -3743,20 +3743,20 @@ int main(void) {
     return s;
 }
 CAPSTEST
-"$IWAC" "$TMP/caps.c" > "$TMP/caps-std.bin" || fail "v65: std でコンパイルできない"
+"$IWAC" --bare "$TMP/caps.c" > "$TMP/caps-std.bin" || fail "v65: std でコンパイルできない"
 for p in shirasu frag big; do
-    "$IWAC" --caps $p "$TMP/caps.c" > "$TMP/caps-$p.bin" || fail "v65: --caps $p でコンパイルできない"
+    "$IWAC" --bare --caps $p "$TMP/caps.c" > "$TMP/caps-$p.bin" || fail "v65: --caps $p でコンパイルできない"
     cmp -s "$TMP/caps-std.bin" "$TMP/caps-$p.bin" || fail "v65: --caps $p の出力が std と違う"
 done
 echo "ok: v65: --caps (shirasu / frag / big) の出力が std と一致"
 # shirasu のソース上限 (約32KB) を超える入力は失敗する
 { echo 'int main(void) { return 0; }'; for i in $(seq 1 3000); do echo '/* 0123456789 */'; done; } > "$TMP/caps-big.c"
-"$IWAC" "$TMP/caps-big.c" > /dev/null || fail "v65: 大きいソースが std でコンパイルできない"
-if "$IWAC" --caps shirasu "$TMP/caps-big.c" > /dev/null 2>&1; then
+"$IWAC" --bare "$TMP/caps-big.c" > /dev/null || fail "v65: 大きいソースが std でコンパイルできない"
+if "$IWAC" --bare --caps shirasu "$TMP/caps-big.c" > /dev/null 2>&1; then
     fail "v65: 大きいソースが --caps shirasu で通ってしまった"
 fi
 echo "ok: v65: --caps shirasu では上限を超えるソースが失敗する"
-if "$IWAC" --caps nosuch "$TMP/caps.c" > /dev/null 2>&1; then
+if "$IWAC" --bare --caps nosuch "$TMP/caps.c" > /dev/null 2>&1; then
     fail "v65: 存在しないプリセット名が通ってしまった"
 fi
 echo "ok: v65: 存在しないプリセット名はエラー"
@@ -3825,7 +3825,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v63a.c" > "$TMP/v63a.bin" || fail "v63: ベアメタルのコンパイルに失敗"
+"$IWAC" --bare "$TMP/v63a.c" > "$TMP/v63a.bin" || fail "v63: ベアメタルのコンパイルに失敗"
 check_tail "$TMP/v63a.bin" "A" "v63: 全配列とグローバルが 8 境界 (ベアメタル実行時)"
 # kosaba 側は一括と nori 経由のバイト一致で両経路の配置が
 # 同じことを確かめ、データ像の詰め物をバイト列でも見る
@@ -3954,7 +3954,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v64a.c" > "$TMP/v64a.bin"
+"$IWAC" --bare "$TMP/v64a.c" > "$TMP/v64a.bin"
 check_tail "$TMP/v64a.bin" '11111' "v64: 関数内 static (永続・関数ごと・隠蔽・再帰)"
 
 # 関数内 static 配列 (初期化子つき、変更も残る)
@@ -3968,7 +3968,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v64b.c" > "$TMP/v64b.bin"
+"$IWAC" --bare "$TMP/v64b.c" > "$TMP/v64b.bin"
 check_tail "$TMP/v64b.bin" '1111' "v64: 関数内 static 配列 (初期化子つき)"
 check_error 'int f() { static int x = 1; static int x = 2; return x; } int main() { return f(); }' "v64: static 局所の初期化子つき二重定義"
 
@@ -4036,7 +4036,7 @@ cmp -s "$TMP/v64b1.elf" "$TMP/v64b2.elf" || fail "v64: b 側のリンク結果�
 echo "ok: v64: 各 TU が自分のファイル範囲 static を参照する"
 
 # volatile: MMIO のポーリングの形がコンパイルできて動く
-"$IWAC" 'void uputc(char c) { volatile char *lsr = (volatile char *)0x10000005; while ((*lsr & 32) == 0) { } *0x10000000 = c; } uputc(86);' > "$TMP/v64v.bin"
+"$IWAC" --bare 'void uputc(char c) { volatile char *lsr = (volatile char *)0x10000005; while ((*lsr & 32) == 0) { } *0x10000000 = c; } uputc(86);' > "$TMP/v64v.bin"
 check_tail "$TMP/v64v.bin" 'V' "v64: volatile ポインタで UART の LSR をポーリング"
 
 # volatile: 局所変数がレジスタに保持されず、書き込みが
@@ -4058,7 +4058,7 @@ nsd=$(grep -c '^i sd ' "$TMP/v64nov.ias")
 echo "ok: v64: volatile 局所はレジスタに保持されない (sd $vsd vs $nsd)"
 
 # const: 宣言初期化と読みは通り、直接の書き込みはエラー
-"$IWAC" 'const int x = 65; int main() { putc(x); return 0; }' > "$TMP/v64c.bin"
+"$IWAC" --bare 'const int x = 65; int main() { putc(x); return 0; }' > "$TMP/v64c.bin"
 check_tail "$TMP/v64c.bin" 'A' "v64: const の宣言初期化と読み"
 check_error 'const int x = 3; int main() { x = 4; return 0; }' "v64: const 変数への代入"
 check_error 'const int x = 3; int main() { x++; return 0; }' "v64: const 変数への ++"
@@ -4067,7 +4067,7 @@ check_error 'int main() { const int *p; int y; p = &y; *p = 9; return 0; }' "v64
 check_error 'const int a[2] = {1, 2}; int main() { a[0] = 3; return 0; }' "v64: const 配列の要素への書き込み"
 
 # typedef の修飾子: const は引き継がれ、static はエラー
-"$IWAC" 'typedef const int cint; cint x = 66; int main() { putc(x); return 0; }' > "$TMP/v64t.bin"
+"$IWAC" --bare 'typedef const int cint; cint x = 66; int main() { putc(x); return 0; }' > "$TMP/v64t.bin"
 check_tail "$TMP/v64t.bin" 'B' "v64: typedef の修飾子 (const) が引き継がれる"
 check_error 'typedef static int sint; sint x;' "v64: typedef への static"
 
@@ -4093,7 +4093,7 @@ int main(void) {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/cmpsum.c" > "$TMP/cmpsum.bin"
+"$IWAC" --bare "$TMP/cmpsum.c" > "$TMP/cmpsum.bin"
 check_tail "$TMP/cmpsum.bin" '44' "比較の和のチェーン (4項・呼び出し込み)"
 
 
@@ -4121,7 +4121,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v66a.c" > "$TMP/v66a.bin"
+"$IWAC" --bare "$TMP/v66a.c" > "$TMP/v66a.bin"
 check_tail "$TMP/v66a.bin" '1111' "v66: 可変長引数の基本 (0個〜複数個)"
 
 cat > "$TMP/v66b.c" <<'EOF'
@@ -4160,7 +4160,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v66b.c" > "$TMP/v66b.bin"
+"$IWAC" --bare "$TMP/v66b.c" > "$TMP/v66b.bin"
 check_tail "$TMP/v66b.bin" '11' "v66: 格上げ (char 200 / int16 -5) と long / ポインタ / double"
 
 cat > "$TMP/v66c.c" <<'EOF'
@@ -4196,7 +4196,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v66c.c" > "$TMP/v66c.bin"
+"$IWAC" --bare "$TMP/v66c.c" > "$TMP/v66c.bin"
 check_tail "$TMP/v66c.bin" '111' "v66: va_list を受け取るヘルパ、関数ポインタ経由、入れ子の呼び出し"
 
 cat > "$TMP/v66d.c" <<'EOF'
@@ -4227,7 +4227,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v66d.c" > "$TMP/v66d.bin"
+"$IWAC" --bare "$TMP/v66d.c" > "$TMP/v66d.bin"
 check_tail "$TMP/v66d.bin" '[42|hi|A|%]' "v66: printf もどき (%d %s %c %%)"
 
 # 分割コンパイル: 可変長関数の定義と呼び出しが別 TU
@@ -4278,7 +4278,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v67a.c" > "$TMP/v67a.bin"
+"$IWAC" --bare "$TMP/v67a.c" > "$TMP/v67a.bin"
 check_tail "$TMP/v67a.bin" '11111' "v67: レイアウト (共有・次のユニット・詰め物・union)"
 
 cat > "$TMP/v67b.c" <<'EOF'
@@ -4311,7 +4311,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v67b.c" > "$TMP/v67b.bin"
+"$IWAC" --bare "$TMP/v67b.c" > "$TMP/v67b.bin"
 check_tail "$TMP/v67b.bin" 'Y' "v67: 読み書き (隣・切断・符号・初期化子・40ビット)"
 
 cat > "$TMP/v67c.c" <<'EOF'
@@ -4338,7 +4338,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v67c.c" > "$TMP/v67c.bin"
+"$IWAC" --bare "$TMP/v67c.c" > "$TMP/v67c.bin"
 check_tail "$TMP/v67c.bin" 'Y' "v67: union の重なり・配列・-> "
 
 # 分割コンパイル: ビットフィールドの構造体を別 TU で使う
@@ -4374,7 +4374,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v67r.c" > "$TMP/v67r.bin"
+"$IWAC" --bare "$TMP/v67r.c" > "$TMP/v67r.bin"
 check_tail "$TMP/v67r.bin" 'Y' "v67: -> の読み 2 つの二項演算 (回帰)"
 
 check_error 'struct E { uint32 a: 33; }; int main() { return 0; }' "v67: 幅が型より大きい"
@@ -4402,7 +4402,7 @@ check_error 'struct E { int *p: 3; }; int main() { return 0; }' "v67: ポイン�
     echo 'switch (g) { case 10: g = 3; break; case 20: g = 4; break; default: g = 5; break; }'
     echo 'return g; }'
 } > "$TMP/ovf.c"
-if timeout 30 "$IWAC" "$TMP/ovf.c" > "$TMP/ovf.bin" 2> "$TMP/ovf.err"; then
+if timeout 30 "$IWAC" --bare "$TMP/ovf.c" > "$TMP/ovf.bin" 2> "$TMP/ovf.err"; then
     fail "上限超え: エラーになるはずが成功してしまった"
 fi
 grep -q '命令が多すぎます' "$TMP/ovf.err" || fail "上限超え: 「命令が多すぎます」で終わらなかった (止まったか別の失敗)"
@@ -4432,7 +4432,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v68a.c" > "$TMP/v68a.bin"
+"$IWAC" --bare "$TMP/v68a.c" > "$TMP/v68a.bin"
 check_tail "$TMP/v68a.bin" '10' "v68: 後方ジャンプのループと前方ジャンプ"
 
 cat > "$TMP/v68b.c" <<'EOF'
@@ -4472,7 +4472,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v68b.c" > "$TMP/v68b.bin"
+"$IWAC" --bare "$TMP/v68b.c" > "$TMP/v68b.bin"
 check_tail "$TMP/v68b.bin" '34955' "v68: 二重ループの脱出と後始末へのジャンプ"
 
 cat > "$TMP/v68c.c" <<'EOF'
@@ -4494,7 +4494,7 @@ out:
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v68c.c" > "$TMP/v68c.bin"
+"$IWAC" --bare "$TMP/v68c.c" > "$TMP/v68c.bin"
 check_tail "$TMP/v68c.bin" '1X2X3' "v68: ループの中へのジャンプ"
 
 cat > "$TMP/v68d.c" <<'EOF'
@@ -4520,7 +4520,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v68d.c" > "$TMP/v68d.bin"
+"$IWAC" --bare "$TMP/v68d.c" > "$TMP/v68d.bin"
 check_tail "$TMP/v68d.bin" '12414' "v68: 同じラベル名を別の関数で・繰り返し呼び出し"
 
 cat > "$TMP/v68e.c" <<'EOF'
@@ -4570,7 +4570,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v68e.c" > "$TMP/v68e.bin"
+"$IWAC" --bare "$TMP/v68e.c" > "$TMP/v68e.bin"
 check_tail "$TMP/v68e.bin" '129329' "v68: switch の中からの goto と case 群の中のラベル"
 
 cat > "$TMP/v68f.c" <<'EOF'
@@ -4601,7 +4601,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v68f.c" > "$TMP/v68f.bin"
+"$IWAC" --bare "$TMP/v68f.c" > "$TMP/v68f.bin"
 check_tail "$TMP/v68f.bin" '123' "v68: 配列を歩くループと goto の混在 (レジスタ割り付け側)"
 
 cat > "$TMP/v68s.c" <<'EOF'
@@ -4648,21 +4648,21 @@ cat > "$TMP/swr1.c" <<'EOF'
 int cls(int x) { switch (x) { case 1: return 1; case 2: return 2; default: return 9; } }
 int main() { putc(48 + cls(1)); putc(48 + cls(2)); putc(48 + cls(7)); return 0; }
 EOF
-"$IWAC" "$TMP/swr1.c" > "$TMP/swr1.bin"
+"$IWAC" --bare "$TMP/swr1.c" > "$TMP/swr1.bin"
 check_tail "$TMP/swr1.bin" "129" "switch回帰: return 式の switch を引数の中で呼ぶ"
 
 cat > "$TMP/swr2.c" <<'EOF'
 int cls(int x) { int r = 0; switch (x) { case 1: r = 1; break; case 2: r = 2; break; default: r = 9; break; } return r; }
 int main() { putc(48 + cls(1)); putc(48 + cls(2)); putc(48 + cls(7)); return 0; }
 EOF
-"$IWAC" "$TMP/swr2.c" > "$TMP/swr2.bin"
+"$IWAC" --bare "$TMP/swr2.c" > "$TMP/swr2.bin"
 check_tail "$TMP/swr2.bin" "129" "switch回帰: break 式の switch を引数の中で呼ぶ"
 
 cat > "$TMP/swr3.c" <<'EOF'
 int ft(int x) { int r = 0; switch (x) { case 1: r = r + 1; case 2: r = r + 2; break; case 3: r = r + 4; default: r = r + 8; } return r; }
 int main() { putc(48 + ft(1)); putc(48 + ft(2)); putc(48 + ft(3)); putc(48 + ft(9)); return 0; }
 EOF
-"$IWAC" "$TMP/swr3.c" > "$TMP/swr3.bin"
+"$IWAC" --bare "$TMP/swr3.c" > "$TMP/swr3.bin"
 check_tail "$TMP/swr3.bin" "32<8" "switch回帰: fallthrough と default への落ち"
 
 cat > "$TMP/swr4.c" <<'EOF'
@@ -4670,7 +4670,7 @@ int ng(int x) { switch (x) { case -1: return 1; case 0: return 2; case 100: retu
 int ch(char c) { switch (c) { case 65: return 1; case 66: return 2; default: return 9; } }
 int main() { putc(48 + ng(-1)); putc(48 + ng(0)); putc(48 + ng(100)); putc(48 + ng(5)); putc(48 + ch(65)); putc(48 + ch(66)); putc(48 + ch(67)); return 0; }
 EOF
-"$IWAC" "$TMP/swr4.c" > "$TMP/swr4.bin"
+"$IWAC" --bare "$TMP/swr4.c" > "$TMP/swr4.bin"
 check_tail "$TMP/swr4.bin" "1239129" "switch回帰: 負の case と char の switch"
 
 cat > "$TMP/swr5.c" <<'EOF'
@@ -4678,7 +4678,7 @@ int gs(int x) { switch (x) { case 1: goto one; case 2: return 2; default: return
 int nest(int x) { switch (x) { case 1: switch (x + 1) { case 2: return 5; default: return 6; } case 2: return 7; default: return 9; } }
 int main() { putc(48 + gs(1)); putc(48 + gs(2)); putc(48 + gs(5)); putc(48 + nest(1)); putc(48 + nest(2)); putc(48 + nest(3)); return 0; }
 EOF
-"$IWAC" "$TMP/swr5.c" > "$TMP/swr5.bin"
+"$IWAC" --bare "$TMP/swr5.c" > "$TMP/swr5.bin"
 check_tail "$TMP/swr5.bin" "129579" "switch回帰: goto と入れ子の switch を引数の中で呼ぶ"
 
 # --- v69: ローカル配列の初期化子 (設計は doc/local-array-init.md) ---
@@ -4693,7 +4693,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v69a.c" > "$TMP/v69a.bin"
+"$IWAC" --bare "$TMP/v69a.c" > "$TMP/v69a.bin"
 check_tail "$TMP/v69a.bin" '123' "v69: 1次元の基本"
 
 cat > "$TMP/v69b.c" <<'EOF'
@@ -4706,7 +4706,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v69b.c" > "$TMP/v69b.bin"
+"$IWAC" --bare "$TMP/v69b.c" > "$TMP/v69b.bin"
 check_tail "$TMP/v69b.bin" 'hi!' "v69: 文字列で char 配列 (末尾の 0 埋め)"
 
 cat > "$TMP/v69c.c" <<'EOF'
@@ -4718,7 +4718,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v69c.c" > "$TMP/v69c.bin"
+"$IWAC" --bare "$TMP/v69c.c" > "$TMP/v69c.bin"
 check_tail "$TMP/v69c.bin" '100' "v69: 部分初期化は 0 埋め"
 
 cat > "$TMP/v69d.c" <<'EOF'
@@ -4730,7 +4730,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v69d.c" > "$TMP/v69d.bin"
+"$IWAC" --bare "$TMP/v69d.c" > "$TMP/v69d.bin"
 check_tail "$TMP/v69d.bin" '321' "v69: 大きさの省略"
 
 cat > "$TMP/v69e.c" <<'EOF'
@@ -4745,7 +4745,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v69e.c" > "$TMP/v69e.bin"
+"$IWAC" --bare "$TMP/v69e.c" > "$TMP/v69e.bin"
 check_tail "$TMP/v69e.bin" '123456' "v69: 2次元 (入れ子の波括弧)"
 
 cat > "$TMP/v69f.c" <<'EOF'
@@ -4762,7 +4762,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v69f.c" > "$TMP/v69f.bin"
+"$IWAC" --bare "$TMP/v69f.c" > "$TMP/v69f.bin"
 check_tail "$TMP/v69f.bin" '777' "v69: 再帰でも各呼び出しが初期値を持つ"
 
 cat > "$TMP/v69g.c" <<'EOF'
@@ -4776,7 +4776,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v69g.c" > "$TMP/v69g.bin"
+"$IWAC" --bare "$TMP/v69g.c" > "$TMP/v69g.bin"
 check_tail "$TMP/v69g.bin" '42' "v69: 大きい配列はループで写す (100要素)"
 
 cat > "$TMP/v69h.c" <<'EOF'
@@ -4789,7 +4789,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v69h.c" > "$TMP/v69h.bin"
+"$IWAC" --bare "$TMP/v69h.c" > "$TMP/v69h.bin"
 check_tail "$TMP/v69h.bin" '9' "v69: char の大きい配列 (ループ経路)"
 
 cat > "$TMP/v69i.c" <<'EOF'
@@ -4805,7 +4805,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v69i.c" > "$TMP/v69i.bin"
+"$IWAC" --bare "$TMP/v69i.c" > "$TMP/v69i.bin"
 check_tail "$TMP/v69i.bin" '55' "v69: 宣言の前後の変数が生きる"
 
 cat > "$TMP/v69j.c" <<'EOF'
@@ -4821,7 +4821,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v69j.c" > "$TMP/v69j.bin"
+"$IWAC" --bare "$TMP/v69j.c" > "$TMP/v69j.bin"
 check_tail "$TMP/v69j.bin" 'aa' "v69: 書き換えても次の呼び出しでは初期値に戻る"
 
 cat > "$TMP/v69k.c" <<'EOF'
@@ -4838,7 +4838,7 @@ int main() {
     return 0;
 }
 EOF
-"$IWAC" "$TMP/v69k.c" > "$TMP/v69k.bin"
+"$IWAC" --bare "$TMP/v69k.c" > "$TMP/v69k.bin"
 check_tail "$TMP/v69k.bin" '63' "v69: ループの中の宣言 (周回ごとに初期化)"
 
 cat > "$TMP/v69s.c" <<'EOF'
@@ -4863,5 +4863,42 @@ echo "ok: v69: ローカル配列初期化の ELF オブジェクトが一括と
 check_error 'int main() { int a[2] = {1, 2, 3}; return 0; }' "v69: 要素が多すぎる"
 check_error 'int main() { int *p[2] = {0, 0}; return 0; }' "v69: ポインタの配列はまだ"
 check_error 'int main() { char s[3] = "hello"; return s[0]; }' "v69: 文字列が配列より長い"
+
+# --- v70: 出力の既定をひっくり返す (設計は doc/default-target.md) ---
+echo "== v70: 既定は KosabaOS ELF、生バイナリは --bare =="
+
+# フラグ無しで ELF が出る (マジック確認)
+"$IWAC" examples/hello-kosaba.c > "$TMP/v70d.elf" || fail "v70: 既定のコンパイルに失敗"
+[ "$(head -c 4 "$TMP/v70d.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "v70: 既定の出力が ELF ではない"
+echo "ok: v70: フラグ無しで ELF が出た"
+
+# --kosaba 明示は既定と一致する (互換)
+"$IWAC" --kosaba examples/hello-kosaba.c > "$TMP/v70k.elf" || fail "v70: --kosaba のコンパイルに失敗"
+cmp "$TMP/v70d.elf" "$TMP/v70k.elf" || fail "v70: --kosaba 明示が既定と違う"
+echo "ok: v70: --kosaba 明示は既定と一致"
+
+# --bare は生バイナリ (ELF ではなく、QEMU でそのまま走る)
+"$IWAC" --bare '65+1' > "$TMP/v70b.bin" || fail "v70: --bare のコンパイルに失敗"
+[ "$(head -c 4 "$TMP/v70b.bin" | od -An -tx1 | tr -d ' \n')" != "7f454c46" ] || fail "v70: --bare の出力が ELF になっている"
+check_run "$TMP/v70b.bin" B "v70: --bare '65+1'"
+
+# --elf は単独で使える
+"$IWAC" --elf examples/hello-kosaba.c > "$TMP/v70e.eo" || fail "v70: --elf 単独に失敗"
+[ "$(head -c 4 "$TMP/v70e.eo" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "v70: --elf の出力が ELF ではない"
+echo "ok: v70: --elf が単独で使える"
+
+# 併用のエラー
+if "$IWAC" --bare --kosaba examples/hello-kosaba.c > /dev/null 2>&1; then
+    fail "v70: --bare --kosaba が成功してしまった"
+fi
+echo "ok: v70: --bare と --kosaba の併用はエラー"
+if "$IWAC" --kosaba --bare examples/hello-kosaba.c > /dev/null 2>&1; then
+    fail "v70: --kosaba --bare が成功してしまった"
+fi
+echo "ok: v70: --kosaba と --bare の併用はエラー"
+if "$IWAC" --bare --elf examples/hello-kosaba.c > /dev/null 2>&1; then
+    fail "v70: --bare --elf が成功してしまった"
+fi
+echo "ok: v70: --bare と --elf の併用はエラー"
 
 echo "PASS"
