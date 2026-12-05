@@ -2350,6 +2350,37 @@ iwac2.elf と iwac3.elf がバイト単位で一致 ＝ 固定点！</pre>
   消せます。</p></div>
 </section>
 
+<!-- ================= v70 ================= -->
+<section class="phase" id="v70">
+  <div class="head"><span class="badge b-v4">v70</span><h2>出力の既定をひっくり返す — 既定は KosabaOS 用 ELF</h2></div>
+  <p class="goal-line">目標：<b>フラグ無しで KosabaOS 用の ELF が出て、生バイナリは <code>--bare</code> で明示する形にする。</b></p>
+  <p>iwac 誕生時は OS に ELF ローダが無く、生バイナリ
+  しか出せませんでした。v14 で KosabaOS 用が
+  <code>--kosaba</code> として後付けされ、既定は生のまま
+  残りました。今は出力の大半が KosabaOS 上で走るものに
+  なったので、既定とオプションを入れ替えました。
+  <code>--kosaba</code> は互換として残るので、既存の
+  ビルドスクリプトやレシピはそのまま動きます。
+  <code>--bare</code> の出力は旧既定とバイト一致を
+  確認済みです。きっかけは、クラウド KosabaOS で
+  <code>--kosaba</code> を付け忘れて生バイナリが
+  hello.elf に書かれ、bad magic で弾かれたことでした。
+  黙って違う形式が出るのが一番よくない、というのが
+  動機の芯です。</p>
+  <div>
+    <span class="chip">既定 = KosabaOS ELF</span><span class="chip">--bare で生バイナリ</span><span class="chip">--kosaba は互換</span><span class="chip">併用はエラー</span>
+  </div>
+  <div class="learn"><p><b class="title">ここでの学び：</b>
+  既定を変えると、テスト側にも旧規則を確かめる
+  テストが残っています。v31 の「--kosaba 無しの
+  --elf は失敗する」がそれで、初回の検証は
+  この1件だけ FAIL しました。しかもその行は、
+  fail メッセージの中に <code>--kosaba</code> の
+  文字列を含むため、移行漏れを探す grep から
+  すり抜けていました。移行の残件探しは、
+  メッセージ文まで含めて見る必要があります。</p></div>
+</section>
+
 <!-- ================= v69 ================= -->
 <section class="phase" id="v69">
   <div class="head"><span class="badge b-v4">v69</span><h2>ローカル配列の初期化子 — 値をテンプレートから写す</h2></div>

@@ -1,3 +1,31 @@
+## 2026-12-05: v70 出力の既定をひっくり返す
+
+既定の出力を KosabaOS 用 ELF にし、生バイナリ
+は `--bare` で出すようにした (設計は
+doc/default-target.md)。動機は同日の実例:
+クラウド KosabaOS で `run IWAC.ELF HELLO.C` と
+打ったら `--kosaba` 無しで生バイナリが
+hello.elf に書かれて bad magic で弾かれた。
+`--kosaba` は互換として残し、`--bare` との
+併用と `--bare` + `--elf` / `--asari` は
+エラー。`--elf` は単独で使えるようになった。
+
+追随: test.sh の素の呼び出し268箇所に
+`--bare` を明記 (check_error 系と `--caps`
+を含む)、examples/hello.c と README。
+ビルドスクリプト群は元から `--kosaba` 明示で
+無変更。`--bare` の出力が旧既定とバイト一致
+することも旧ビルドと比較して確認した。
+
+初回の検証は1件だけ FAIL: v31 の節に旧規則
+のテスト (「--kosaba 無しの --elf は失敗
+する」) が残っていた。テストを新規則へ直し、
+test.sh は **471 ok PASS** (farm run
+20261205-134634 と Actions run 47526829739
+の両方)。なお farm の shard-0 (machine1) は
+クラウド QEMU インスタンスの負荷で通常の
+2倍ほどかかったが、止まってはいなかった。
+
 ## 2026-12-03: v69 ローカル配列の初期化子
 
 関数の中の配列宣言に初期化子を書けるように
