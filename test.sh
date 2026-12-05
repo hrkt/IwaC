@@ -773,7 +773,9 @@ readelf -sW "$TMP/v31b.eo" | grep -q 'UND getg' || fail "v31: 宣言だけの関
 readelf -sW "$TMP/v31a.eo" | grep -Eq 'OBJECT +GLOBAL +DEFAULT +[0-9]+ +g$' || fail "v31: 初期値つき変数が実体のあるシンボルにならない"
 readelf -rW "$TMP/v31a.eo" | grep -q 'R_RISCV_64' || fail "v31: 文字列へのポインタ初期値の再配置が無い"
 readelf -rW "$TMP/v31a.eo" | grep -q 'R_RISCV_PCREL_HI20' || fail "v31: 住所作りの再配置が無い"
-"$IWAC" --elf "$TMP/v31a.c" >/dev/null 2>&1 && fail "v31: --kosaba 無しの --elf が通ってしまった"
+# v70 で既定が KosabaOS 用になったので --elf 単独は通る。
+# 残る禁止は --bare との併用 (v70 の節でも確認している)
+"$IWAC" --bare --elf "$TMP/v31a.c" >/dev/null 2>&1 && fail "v31: --bare つきの --elf が通ってしまった"
 "$IWAC" --kosaba --elf "$TMP/v31a.c" "$TMP/v31b.c" > "$TMP/v31ab.eo" || fail "v33: 複数ファイルの --elf に失敗"
 readelf -h "$TMP/v31ab.eo" | grep -q 'REL (Relocatable file)' || fail "v33: 複数ファイルでもオブジェクトは1つのはず"
 echo "ok: v31: オブジェクトの形と決まり"
