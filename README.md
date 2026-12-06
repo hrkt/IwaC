@@ -528,8 +528,12 @@ qemu-system-riscv64 -machine virt -bios default -kernel a.bin \
 まとめて確認する検証スクリプトもある:
 
 ```sh
-./test.sh
+./test.sh              # 全部の節を実行
+./test.sh --list       # 節の一覧
+./test.sh --only v69   # 関係する節だけ (依存する節も自動で付く)
 ```
+
+部分実行の設計は `doc/test-selection.md` にある。
 
 環境の作り方（ツールの種類・バージョン・入手方法）は
 `doc/environment.md` にメモしてある。ツール本体はこのリポジトリには
