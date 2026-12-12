@@ -5113,4 +5113,36 @@ EOF
 "$IWAC" --bare -I libc "$TMP/libc_fmt.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c "$TMP/libc_uart.c" > "$TMP/libc_fmt.bin" || fail "libc: マトリクスが訳せない"
 check_tail "$TMP/libc_fmt.bin" 'ALL OK' "libc: snprintf マトリクスと文字列系 73 件"
 
+# Misoni のマニフェストに -I 行を書くと、探索経路が
+# iwac の -I へ順番に渡る (libc のヘッダの置き場は
+# ここに書く)。同名ヘッダは先の -I が勝つ
+if [ -x "$TMP/nori" ]; then
+    mkdir -p "$TMP/libc_misoni/inc1" "$TMP/libc_misoni/inc2"
+    printf 'char *msg = "first";\n' > "$TMP/libc_misoni/inc1/answer.h"
+    printf 'char *msg = "second";\n' > "$TMP/libc_misoni/inc2/answer.h"
+    cat > "$TMP/libc_misoni/hello.c" <<'EOF'
+#include <stdio.h>
+#include <answer.h>
+int main(void) {
+    printf("%s\n", msg);
+    return 0;
+}
+EOF
+    cat > "$TMP/libc_misoni/misoni.txt" <<EOF
+out hello.elf
+-I inc1
+-Iinc2
+-I $PWD/libc
+obj hello.eo hello.c
+obj stdio.eo $PWD/libc/stdio.c
+obj string.eo $PWD/libc/string.c
+obj kosaba_io.eo $PWD/libc/kosaba_io.c
+EOF
+    IWAC="$IWAC" NORI="$TMP/nori" ./misoni/misoni.sh "$TMP/libc_misoni/misoni.txt" > "$TMP/libc_misoni/log" 2>&1 || fail "libc: Misoni の -I 行つきビルドに失敗"
+    strings "$TMP/libc_misoni/hello.elf" | grep -qx 'first' || fail "libc: -I の順番が効いていない (先の -I が勝つはず)"
+    echo "ok: libc: Misoni の -I 行 (複数・順番) で hello が組める"
+else
+    echo "skip: libc: Misoni の -I 行の確認 (nori が無いため)"
+fi
+
 echo "PASS"

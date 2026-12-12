@@ -48,6 +48,14 @@ char *obj_name[16];
 char *obj_srcs[16];
 int nobj;
 
+/* -I 行の控え: #include の探索経路。先頭が -I の
+ * 行を拾う (gcc と同じ書き方。-I dir でも -Idir
+ * でもよい)。複数書けて、書いた順に iwac の -I
+ * へ渡す (探す順もその順)。libc のヘッダの
+ * 置き場をマニフェストに書くための行 */
+char *inc_dir[8];
+int ninc;
+
 /* 行 [ls, le) の単語を ws に切り分ける。
  * 切り分けはその場で空白を 0 に潰す (mbuf は使い捨て)。
  * 戻り値 = 単語の数 */
@@ -100,6 +108,7 @@ int load_manifest(char *path) {
     pos = 0;
     have_out = 0;
     nobj = 0;
+    ninc = 0;
     while (pos <= mlen) {
         int le;
         le = pos;
@@ -122,6 +131,19 @@ int load_manifest(char *path) {
                     }
                     out_name[p] = 0;
                     have_out = 1;
+                } else if (w0[0] == 45 && w0[1] == 73) {
+                    /* -I 行 (先頭マッチ)。-Idir と
+                     * -I dir の両方を受ける */
+                    char *dir;
+                    dir = 0;
+                    if (w0[2] != 0)
+                        dir = w0 + 2;
+                    else if (nw >= 2)
+                        dir = words[1];
+                    if (dir && ninc < 8) {
+                        inc_dir[ninc] = dir;
+                        ninc = ninc + 1;
+                    }
                 } else if (ds_streq(words[0], "obj") && nw >= 3) {
                     if (nobj < 16) {
                         obj_name[nobj] = words[1];
@@ -161,6 +183,10 @@ int run_iwac(int i) {
     p = 0;
     p = ds_append(args, p, "iwac.elf --kosaba --elf --out ");
     p = ds_append(args, p, obj_name[i]);
+    for (int k = 0; k < ninc; k++) {
+        p = ds_append(args, p, " -I ");
+        p = ds_append(args, p, inc_dir[k]);
+    }
     p = ds_append(args, p, " ");
     p = ds_append(args, p, obj_srcs[i]);
     ds_puts(2, "misoni: iwac ");

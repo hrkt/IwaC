@@ -8,6 +8,10 @@
 # ディレクトリからの相対):
 #   # で始まる行はコメント
 #   out <名前.elf>                  成果物 (1回だけ)
+#   -I <dir> / -I<dir>              #include の探索経路
+#                                   (先頭マッチ、gcc と同じ
+#                                   書き方)。複数書けて、
+#                                   書いた順に iwac の -I へ
 #   obj <名前.eo> <file.c> [...]    1つの翻訳単位を
 #                                   オブジェクトにする
 # obj の並びがリンク順になる。各 obj について
@@ -29,8 +33,9 @@ NORI=${NORI:-./nori/nori}
 [ -x "$NORI" ] || { echo "misoni: nori がありません (nori/build.sh で作る)" >&2; exit 1; }
 
 mkdir -p misoni-tmp
+# 1周目: out と -I を集める (行の順序によらない)
 OUT=""
-OBJS=""
+INCS=""
 while read -r kind a b; do
     case "$kind" in
         \#*|"") ;;
@@ -38,14 +43,13 @@ while read -r kind a b; do
             [ -z "$OUT" ] || { echo "misoni: out は1つだけです" >&2; exit 1; }
             OUT=$a
             ;;
-        obj)
-            # b には行の残り全部 (入力ファイルの並び) が入る
-            files=$b
-            echo "misoni: $a を訳します"
-            # shellcheck disable=SC2086
-            "$IWAC" --kosaba --elf $files > "misoni-tmp/$a"
-            OBJS="$OBJS misoni-tmp/$a"
+        -I)
+            INCS="$INCS -I $a"
             ;;
+        -I*)
+            INCS="$INCS $kind"
+            ;;
+        obj) ;;
         *)
             echo "misoni: 知らない行です: $kind" >&2
             exit 1
@@ -53,6 +57,20 @@ while read -r kind a b; do
     esac
 done < "$MANIFEST"
 [ -n "$OUT" ] || { echo "misoni: out がありません" >&2; exit 1; }
+# 2周目: obj を訳す
+OBJS=""
+while read -r kind a b; do
+    case "$kind" in
+        obj)
+            # b には行の残り全部 (入力ファイルの並び) が入る
+            files=$b
+            echo "misoni: $a を訳します"
+            # shellcheck disable=SC2086
+            "$IWAC" --kosaba --elf $INCS $files > "misoni-tmp/$a"
+            OBJS="$OBJS misoni-tmp/$a"
+            ;;
+    esac
+done < "$MANIFEST"
 [ -n "$OBJS" ] || { echo "misoni: obj がありません" >&2; exit 1; }
 echo "misoni: つないで $OUT を作ります"
 # shellcheck disable=SC2086
