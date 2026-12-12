@@ -63,6 +63,8 @@ void print_str(int fd, char *s);
 void out_byte(int byte);
 char *errmsg;
 char *kosaba_out_name;
+char *inc_dirs[8];
+int inc_ndirs;
 int lex_failed;
 int REG_ZERO;
 int REG_T0;

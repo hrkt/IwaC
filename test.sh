@@ -4910,4 +4910,207 @@ if "$IWAC" --bare --elf examples/hello-kosaba.c > /dev/null 2>&1; then
 fi
 echo "ok: v70: --bare と --elf の併用はエラー"
 
+# --- libc 段1: 標準名の小さい C ライブラリ (設計は doc/libc.md) ---
+echo "== libc 段1: printf 一族と文字列 =="
+
+# 入門 C 言語の hello world がそのまま書ける。
+# write の相手は QEMU virt の UART 直書き (テスト用)。
+# KosabaOS では libc/kosaba_io.c が相手になる
+cat > "$TMP/libc_uart.c" <<'EOF'
+long write(int fd, char *buf, long len) {
+    long i;
+    for (i = 0; i < len; i++) {
+        while ((*0x10000005 & 32) == 0) {
+        }
+        *0x10000000 = buf[i];
+    }
+    return len;
+}
+EOF
+cat > "$TMP/libc_hello.c" <<'EOF'
+#include <stdio.h>
+
+int main(void) {
+    printf("Hello, World!\n");
+    return 0;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/libc_hello.c" libc/stdio.c libc/string.c "$TMP/libc_uart.c" > "$TMP/libc_hello.bin" || fail "libc: hello world が訳せない"
+timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_hello.bin" \
+    -m 128M -display none -monitor none -serial "file:$TMP/libc_serial.log" \
+    >/dev/null 2>&1 || true
+grep -q 'Hello, World!' "$TMP/libc_serial.log" || fail "libc: hello world が出ていない"
+echo "ok: libc: hello world そのまま"
+
+# -I が無いと <stdio.h> は見つからない
+if "$IWAC" --bare "$TMP/libc_hello.c" libc/stdio.c libc/string.c "$TMP/libc_uart.c" > /dev/null 2>&1; then
+    fail "libc: -I 無しで <stdio.h> が見つかってしまった"
+fi
+echo "ok: libc: -I 無しでは <stdio.h> が見つからない"
+
+# KosabaOS 向け: kosaba_io.c を相手に ELF が出る
+"$IWAC" -I libc "$TMP/libc_hello.c" libc/stdio.c libc/string.c libc/kosaba_io.c > "$TMP/libc_hello.elf" || fail "libc: KosabaOS 向け ELF が出ない"
+[ "$(head -c 4 "$TMP/libc_hello.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: 出力が ELF ではない"
+echo "ok: libc: KosabaOS 向け ELF"
+
+# snprintf マトリクスと文字列系 (73 件)。
+# チェックは関数に分けてある: 73 件を 1 つの main に
+# 並べると誤コンパイルする件が未解決のため
+# (2026-12-12 発見)
+cat > "$TMP/libc_fmt.c" <<'EOF'
+/* libc 段1 の検証: snprintf マトリクスと文字列系 */
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <ctype.h>
+
+int fails;
+int total;
+
+void check(char *got, char *want) {
+    total = total + 1;
+    if (strcmp(got, want) != 0) {
+        fails = fails + 1;
+        printf("NG: got [%s] want [%s]\n", got, want);
+    }
+}
+
+void check_n(long got, long want) {
+    total = total + 1;
+    if (got != want) {
+        fails = fails + 1;
+        printf("NG: got %d want %d\n", got, want);
+    }
+}
+
+void test_fmt(void) {
+    char buf[128];
+    long big;
+    big = 1;
+    big = (big << 62) + 12345;
+
+    snprintf(buf, 128, "%d", 0); check(buf, "0");
+    snprintf(buf, 128, "%d", 42); check(buf, "42");
+    snprintf(buf, 128, "%d", -42); check(buf, "-42");
+    snprintf(buf, 128, "%d", big); check(buf, "4611686018427400249");
+    snprintf(buf, 128, "%5d", 42); check(buf, "   42");
+    snprintf(buf, 128, "%-5d|", 42); check(buf, "42   |");
+    snprintf(buf, 128, "%05d", 42); check(buf, "00042");
+    snprintf(buf, 128, "%05d", -42); check(buf, "-0042");
+    snprintf(buf, 128, "%+d", 42); check(buf, "+42");
+    snprintf(buf, 128, "% d", 42); check(buf, " 42");
+    snprintf(buf, 128, "%.5d", 42); check(buf, "00042");
+    snprintf(buf, 128, "%8.5d", 42); check(buf, "   00042");
+    snprintf(buf, 128, "%-8.5d|", 42); check(buf, "00042   |");
+    snprintf(buf, 128, "%08.5d", 42); check(buf, "   00042");
+    snprintf(buf, 128, "%.0d", 0); check(buf, "");
+    snprintf(buf, 128, "%5.0d|", 0); check(buf, "     |");
+    snprintf(buf, 128, "%x", 255); check(buf, "ff");
+    snprintf(buf, 128, "%X", 255); check(buf, "FF");
+    snprintf(buf, 128, "%#x", 255); check(buf, "0xff");
+    snprintf(buf, 128, "%#x", 0); check(buf, "0");
+    snprintf(buf, 128, "%#08x", 255); check(buf, "0x0000ff");
+    snprintf(buf, 128, "%o", 8); check(buf, "10");
+    snprintf(buf, 128, "%#o", 8); check(buf, "010");
+    snprintf(buf, 128, "%u", 42); check(buf, "42");
+    snprintf(buf, 128, "%ld %lld %zu %ju", 1, 2, 3, 4);
+    check(buf, "1 2 3 4");
+    snprintf(buf, 128, "%s", "hello"); check(buf, "hello");
+    snprintf(buf, 128, "%10s", "hi"); check(buf, "        hi");
+    snprintf(buf, 128, "%-10s|", "hi"); check(buf, "hi        |");
+    snprintf(buf, 128, "%.3s", "hello"); check(buf, "hel");
+    snprintf(buf, 128, "%10.3s", "hello"); check(buf, "       hel");
+    snprintf(buf, 128, "%s", NULL); check(buf, "(null)");
+    snprintf(buf, 128, "%c", 65); check(buf, "A");
+    snprintf(buf, 128, "%5c|", 65); check(buf, "    A|");
+    snprintf(buf, 128, "%-5c|", 65); check(buf, "A    |");
+    snprintf(buf, 128, "100%%"); check(buf, "100%");
+    snprintf(buf, 128, "%p", NULL); check(buf, "(nil)");
+    snprintf(buf, 128, "%*d", 5, 42); check(buf, "   42");
+    snprintf(buf, 128, "%*d|", -5, 42); check(buf, "42   |");
+    snprintf(buf, 128, "%.*s", 3, "hello"); check(buf, "hel");
+    snprintf(buf, 128, "%d-%s-%x", 7, "mid", 255);
+    check(buf, "7-mid-ff");
+
+    /* snprintf の切り詰めと戻り値 */
+    check_n(snprintf(buf, 5, "%s", "hello world"), 11);
+    check(buf, "hell");
+    check_n(snprintf(buf, 1, "%s", "hi"), 2);
+    check(buf, "");
+    check_n(snprintf(buf, 0, "%s", "hi"), 2);
+    check_n(sprintf(buf, "%d", 123), 3);
+    check(buf, "123");
+
+}
+void test_string(void) {
+    char buf[128];
+    long big;
+    big = 1;
+    big = (big << 62) + 12345;
+    /* 文字列系 */
+    strcpy(buf, "abc");
+    strcat(buf, "def");
+    check(buf, "abcdef");
+    check_n(strlen(buf), 6);
+    strncpy(buf, "xy", 5);
+    check(buf, "xy");
+    check_n(buf[4], 0);
+    check_n(strcmp("abc", "abc"), 0);
+    check_n(strcmp("abc", "abd") < 0, 1);
+    check_n(strncmp("abc", "abd", 2), 0);
+    check(strchr("hello", 'l'), "llo");
+    check_n(strchr("hello", 'z') == NULL, 1);
+    memcpy(buf, "memcpy!", 8);
+    check(buf, "memcpy!");
+    strcpy(buf, "0123456789");
+    memmove(buf + 2, buf, 6);
+    check(buf, "0101234589");
+    memset(buf, 'A', 3);
+    buf[3] = 0;
+    check(buf, "AAA");
+    check_n(memcmp("abc", "abc", 3), 0);
+    check_n(memcmp("abc", "abd", 3) < 0, 1);
+
+}
+void test_ctype(void) {
+    char buf[128];
+    long big;
+    big = 1;
+    big = (big << 62) + 12345;
+    /* ctype / stdlib */
+    check_n(isdigit('5'), 1);
+    check_n(isdigit('a'), 0);
+    check_n(isalpha('a'), 1);
+    check_n(isspace(' '), 1);
+    check_n(isspace('\t'), 1);
+    check_n(tolower('A'), 'a');
+    check_n(toupper('a'), 'A');
+    check_n(atoi("  -123abc"), -123);
+    check_n(atoi("+45"), 45);
+    check_n(atoi("xyz"), 0);
+    check_n(abs(-7), 7);
+    check_n(abs(7), 7);
+
+
+}
+
+int main(void) {
+    fails = 0;
+    total = 0;
+    test_fmt();
+    test_string();
+    test_ctype();
+    printf("total %d fails %d\n", total, fails);
+    putchar('!');
+    putchar('\n');
+    if (fails == 0)
+        printf("ALL OK");
+    else
+        printf("SOME FAILED");
+    return fails;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/libc_fmt.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c "$TMP/libc_uart.c" > "$TMP/libc_fmt.bin" || fail "libc: マトリクスが訳せない"
+check_tail "$TMP/libc_fmt.bin" 'ALL OK' "libc: snprintf マトリクスと文字列系 73 件"
+
 echo "PASS"

@@ -18,6 +18,13 @@ libdashi は「Libc とまでは言わない」共通関数の
   毎回手で書いている。浮動小数点段2の
   表示変換 (%f) も将来ここに乗る
 
+要は、gcc でも Turbo C でも printf は
+printf で、同じ気分でソースが書ける、という
+当たり前を IwaC の上にも持ってくること
+(2026-12-12、ユーザー)。違い (int がワード、
+関数マクロが無い等) は下に隠して、表面の
+書き味を揃えるのがこの層の仕事になる。
+
 部品は揃っている: 可変長引数 (v66) で
 printf が IwaC 自身で書け、数値整形の
 下地 (ds_dec / ds_hex) もある。
@@ -125,9 +132,9 @@ printf は標準出力への印字を check_tail で
 
 ## 決める点
 
-- ヘッダの探索経路: `#include <stdio.h>` を
-  どこから探すか (iwac の -I 相当が要るか、
-  決め打ちの相対経路で済ませるか)
+- ヘッダの探索経路: `-I` で解決済み
+  (段1の実装記録)。自動リンクと既定経路は
+  配布と合わせて後の段
 - FILE のバッファ方針: 行バッファか
   フルバッファか、大きさ
 - malloc の置き場: libc に入れるか、
@@ -135,3 +142,45 @@ printf は標準出力への印字を check_tail で
 - KosabaOS 側への配布 (ヘッダとオブジェクトを
   /sd に置く等) は KosabaOS チャットの領分。
   ここでは iwac リポジトリ側の形までを決める
+
+## 段1の実装記録 (2026-12-12、branch `libc`)
+
+段1を実装した。入門 C 言語の hello world
+(`#include <stdio.h>` + printf) がそのまま
+書ける (examples/hello-libc.c)。
+
+- ヘッダ: stdio / string / stdlib / ctype /
+  stddef / stdint / stdarg の 7 つ。
+  stdarg.h は va_list の typedef だけ
+  (va_start 等は組み込み)
+- ソース: stdio.c (書式エンジン fmt_core。
+  出力先は struct fmt_out で切り替え、
+  snprintf の切り詰めと戻り値は標準の約束)、
+  string.c、stdlib.c (atoi / abs)、ctype.c
+- OS への受け口は libc/kosaba_io.c に分けた
+  (write / read / open / close / exit)。
+  fd 1/2 はコンソール、が普通のプログラムの
+  約束。kosaba_rt.c (fd 1 がファイルになる
+  iwac 本体専用) とはリンクしない
+- 探索経路の決める点は `-I <dir>` の追加で
+  解決した (iwac 本体の変更。探す順は
+  取り込む側のディレクトリ、カレント、-I)。
+  自動リンクと既定の探索経路は、KosabaOS 側
+  への配布と合わせて後の段で決める
+- 検証: test.sh の libc 節 (hello world、
+  -I 無しの失敗、KosabaOS 向け ELF、
+  snprintf マトリクスと文字列系 73 件)。
+  旧ビルドでは節が失敗することも確認した
+
+実装中に見つけたコンパイラ側の件:
+
+- `o->buf[o->len] = c` の形 (ポインタメンバの
+  添字) が構文エラーになる。局所変数へ
+  受けてから添字する形で回避した
+- チェック 73 件を 1 つの main に並べると
+  誤コンパイルする (72 件でも 74 件でも
+  正常。途中の snprintf が壊れた結果を返し
+  最後はハング)。インライン化 (v58) か
+  レジスタ割り当て (v56 系) の相互作用を
+  疑う。再現一式は保存済みで、修正は
+  別トラック。テストは関数に分けてある

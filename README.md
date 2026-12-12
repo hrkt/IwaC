@@ -523,6 +523,10 @@ qemu-system-riscv64 -machine virt -bios default -kernel a.bin \
     -m 128M -nographic  # シリアルに B と出て止まる (終了は Ctrl-A x)
 
 ./iwac examples/hello-kosaba.c > hello.elf   # KosabaOS 用 (既定)
+
+# libc (doc/libc.md) を使うと入門 C 言語の形そのまま:
+./iwac -I libc examples/hello-libc.c \
+    libc/stdio.c libc/string.c libc/kosaba_io.c > hello.elf
 ```
 
 まとめて確認する検証スクリプトもある:

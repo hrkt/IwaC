@@ -1,0 +1,19 @@
+/* string.h -- 文字列とメモリ (設計は doc/libc.md) */
+#ifndef STRING_H
+#define STRING_H
+
+#include <stddef.h>
+
+size_t strlen(char *s);
+char *strcpy(char *dst, char *src);
+char *strncpy(char *dst, char *src, size_t n);
+char *strcat(char *dst, char *src);
+int strcmp(char *a, char *b);
+int strncmp(char *a, char *b, size_t n);
+char *strchr(char *s, int c);
+void *memcpy(void *dst, void *src, size_t n);
+void *memmove(void *dst, void *src, size_t n);
+void *memset(void *dst, int c, size_t n);
+int memcmp(void *a, void *b, size_t n);
+
+#endif

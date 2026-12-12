@@ -1,0 +1,38 @@
+/* ctype.c -- 文字の分類と変換 (設計は doc/libc.md) */
+#include <ctype.h>
+
+int isdigit(int c) {
+    return c >= 48 && c <= 57;
+}
+
+int islower(int c) {
+    return c >= 97 && c <= 122;
+}
+
+int isupper(int c) {
+    return c >= 65 && c <= 90;
+}
+
+int isalpha(int c) {
+    return islower(c) || isupper(c);
+}
+
+int isalnum(int c) {
+    return isalpha(c) || isdigit(c);
+}
+
+int isspace(int c) {
+    return c == 32 || (c >= 9 && c <= 13);
+}
+
+int tolower(int c) {
+    if (isupper(c))
+        return c + 32;
+    return c;
+}
+
+int toupper(int c) {
+    if (islower(c))
+        return c - 32;
+    return c;
+}

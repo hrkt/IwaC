@@ -191,10 +191,34 @@ static char inc_cand[512];
 
 static int expand_text(char *src, char *dir, int depth);
 
+/* inc_cand へ dir + inc_path をつないで入れる。
+ * dir の末尾に '/' が無ければ足す */
+static void join_inc(char *dir) {
+    int k = 0;
+    while (dir[k] != '\0' && k < 500) {
+        inc_cand[k] = dir[k];
+        k++;
+    }
+    if (k > 0 && inc_cand[k - 1] != '/' && k < 510) {
+        inc_cand[k] = '/';
+        k++;
+    }
+    int m = 0;
+    while (inc_path[m] != '\0' && k < 510) {
+        inc_cand[k] = inc_path[m];
+        k++;
+        m++;
+    }
+    inc_cand[k] = '\0';
+}
+
 /* #include の実処理: inc_path のファイルを読んで、
  * その場へ展開する。dir は取り込む側のファイルの
  * ディレクトリ (末尾に '/' を含む。無ければ空)。
- * angled は <...> の形だったか。成功したら 1 */
+ * angled は <...> の形だったか。探す順は、
+ * "..." なら取り込む側のディレクトリ、カレント
+ * ディレクトリ、-I で足した経路 (libc 段1) の順。
+ * 成功したら 1 */
 static int do_include(char *dir, int depth, int angled) {
     if (depth >= 8) {
         errmsg = "#include の入れ子が深すぎます";
@@ -206,18 +230,7 @@ static int do_include(char *dir, int depth, int angled) {
     char *used_path = inc_path;
     if (!angled && dir[0] != '\0') {
         /* "..." は取り込む側のディレクトリを先に探す */
-        int k = 0;
-        while (dir[k] != '\0' && k < 500) {
-            inc_cand[k] = dir[k];
-            k++;
-        }
-        int m = 0;
-        while (inc_path[m] != '\0' && k < 510) {
-            inc_cand[k] = inc_path[m];
-            k++;
-            m++;
-        }
-        inc_cand[k] = '\0';
+        join_inc(dir);
         len = load_include(inc_cand, inc_arena + mark, cap);
         if (len >= 0)
             used_path = inc_cand;
@@ -232,11 +245,26 @@ static int do_include(char *dir, int depth, int angled) {
             errmsg = "#include のファイルが大きすぎます";
             return 0;
         }
+        if (len >= 0)
+            used_path = inc_path;
+    }
+    if (len < 0) {
+        /* -I の経路を順に探す */
+        int d;
+        for (d = 0; d < inc_ndirs && len < 0; d++) {
+            join_inc(inc_dirs[d]);
+            len = load_include(inc_cand, inc_arena + mark, cap);
+            if (len == -2) {
+                errmsg = "#include のファイルが大きすぎます";
+                return 0;
+            }
+            if (len >= 0)
+                used_path = inc_cand;
+        }
         if (len < 0) {
             errmsg = "#include のファイルが開けません";
             return 0;
         }
-        used_path = inc_path;
     }
     /* 取り込めたパスのディレクトリを子の基準にする */
     char child_dir[512];

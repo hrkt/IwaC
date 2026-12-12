@@ -196,12 +196,35 @@ int main(int argc, char **argv) {
         caps_explicit = 1;
         argi += 2;
     }
+    /* -I <dir> / -I<dir>: #include の探索経路を足す
+     * (libc 段1)。繰り返し書ける。探す順は
+     * 取り込む側のディレクトリ、カレント、-I の順 */
+    while (argc >= argi + 1 && argv[argi][0] == '-' &&
+           argv[argi][1] == 'I') {
+        char *dir;
+        if (argv[argi][2] != '\0') {
+            dir = argv[argi] + 2;
+            argi++;
+        } else if (argc >= argi + 2) {
+            dir = argv[argi + 1];
+            argi += 2;
+        } else {
+            print_str(2, "iwac: -I にはディレクトリが要ります\n");
+            return 1;
+        }
+        if (inc_ndirs >= 8) {
+            print_str(2, "iwac: -I は 8 個までです\n");
+            return 1;
+        }
+        inc_dirs[inc_ndirs] = dir;
+        inc_ndirs++;
+    }
     if (obj_mode && !target_kosaba) {
         print_str(2, "iwac: --asari / --elf は --bare と一緒に使えません\n");
         return 1;
     }
     if (argc < argi + 1) {
-        print_str(2, "usage: iwac <ファイル.c>   (KosabaOS 用の ELF を出す。例: iwac hello.c)\n       iwac <ファイル1.c> <ファイル2.c> ...   (複数ファイルはつないで読む)\n       iwac '<プログラム>'   (従来の形: 引数そのものをコンパイル)\n       iwac --bare <ファイル.c>   (ベアメタル用の生バイナリを出す)\n       iwac --asari <ファイル.c>   (Asari 形式 (命令列のテキスト) を出す\n       iwac --elf <ファイル.c>   (ELF オブジェクトを出す (複数ファイルは連結して1つに)\n       iwac --out <名前> <ファイル.c>   (OS 上の出力名を指定)\n       iwac --stats <ファイル.c>   (成功時に各表の使用量を標準エラーへ出す)\n       iwac --kosaba <ファイル.c>   (既定と同じ。互換のために残してある)\n");
+        print_str(2, "usage: iwac <ファイル.c>   (KosabaOS 用の ELF を出す。例: iwac hello.c)\n       iwac <ファイル1.c> <ファイル2.c> ...   (複数ファイルはつないで読む)\n       iwac '<プログラム>'   (従来の形: 引数そのものをコンパイル)\n       iwac --bare <ファイル.c>   (ベアメタル用の生バイナリを出す)\n       iwac --asari <ファイル.c>   (Asari 形式 (命令列のテキスト) を出す\n       iwac --elf <ファイル.c>   (ELF オブジェクトを出す (複数ファイルは連結して1つに)\n       iwac --out <名前> <ファイル.c>   (OS 上の出力名を指定)\n       iwac --stats <ファイル.c>   (成功時に各表の使用量を標準エラーへ出す)\n       iwac --kosaba <ファイル.c>   (既定と同じ。互換のために残してある)\n       iwac -I <dir> <ファイル.c>   (#include の探索経路を足す。繰り返し可)\n");
         return 1;
     }
     if (target_kosaba)

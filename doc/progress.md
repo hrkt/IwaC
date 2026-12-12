@@ -1,3 +1,29 @@
+## 2026-12-12: libc 段1 (printf 一族と文字列)
+
+標準名の小さい C ライブラリ **libc** の段1
+(設計は doc/libc.md)。入門 C 言語の
+hello world (`#include <stdio.h>` +
+printf) がそのまま書けるようになった。
+
+- ヘッダ 7 つ (stdio / string / stdlib /
+  ctype / stddef / stdint / stdarg) と
+  ソース (stdio.c の書式エンジン、string.c、
+  stdlib.c、ctype.c)。OS への受け口は
+  libc/kosaba_io.c (write / read / open /
+  close / exit)。libdashi (ds_) とは別層で、
+  libc は KosabaOS 向け専用
+- iwac に `-I <dir>` を追加 (#include の
+  探索経路。取り込む側 → カレント → -I の順)
+- %d はワード 1 つを読む。長さ修飾子は
+  受け付けて読み飛ばすので %ju / %zu が通る
+- 検証: test.sh に libc 節を追加 (hello
+  world、-I 無しの失敗、KosabaOS 向け ELF、
+  snprintf マトリクスと文字列系 73 件)
+- 発見: チェック 73 件を 1 つの main に並べる
+  と誤コンパイルする (72 件でも 74 件でも
+  正常)。インライン化かレジスタ割り当ての
+  相互作用を疑い、再現を保存して別トラック
+
 ## 2026-12-06: test.sh の部分実行 (節の選択)
 
 `./test.sh --only v69` のように、見出しで節を

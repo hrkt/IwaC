@@ -1,0 +1,14 @@
+/* ctype.h -- 文字の分類と変換 (設計は doc/libc.md) */
+#ifndef CTYPE_H
+#define CTYPE_H
+
+int isdigit(int c);
+int isalpha(int c);
+int isalnum(int c);
+int isspace(int c);
+int islower(int c);
+int isupper(int c);
+int tolower(int c);
+int toupper(int c);
+
+#endif

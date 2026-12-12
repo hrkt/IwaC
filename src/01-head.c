@@ -1345,6 +1345,14 @@ static char *errmsg;
  * kosaba_rt.c / kosaba_lib.c が読む (v34) */
 char *kosaba_out_name;
 
+/* #include の探索経路 (-I で足す、libc 段1)。
+ * 06-preproc.c の do_include が、取り込む側の
+ * ディレクトリとカレントディレクトリの次に、
+ * ここを順に探す。入れるのは 07-main.c の -I
+ * 処理で、文字列は argv の中を指す */
+char *inc_dirs[8];
+int inc_ndirs;
+
 /* 字句レベルの失敗の印 (v16)。skip_spaces は戻り値で失敗を
  * 伝えられないので、ブロックコメントの閉じ忘れはこちらに
  * 印を置き、parse_program が最後に確認する */
