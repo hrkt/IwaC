@@ -1,0 +1,137 @@
+# libc — 標準名の小さい C ライブラリ (設計)
+
+## なぜ作るか
+
+libdashi は「Libc とまでは言わない」共通関数の
+束として、名前を ds_ で揃えてきた
+(doc/libdashi.md)。その線引きの外側に、
+標準名 (printf / strlen / fopen …) の層を
+作る。動機は2つ:
+
+- **移植を安くする**: wc (OpenBSD wc.c) の
+  ような既存コードは printf と書いてある。
+  標準名と標準ヘッダがあれば、読み替えなしに
+  通る見込みが立つ。printf すら無いのは
+  残念、というのが出発点 (2026-12-12)
+- **手組みをやめる**: nami / karei / 道具
+  プログラムが文字列組み立てと数値整形を
+  毎回手で書いている。浮動小数点段2の
+  表示変換 (%f) も将来ここに乗る
+
+部品は揃っている: 可変長引数 (v66) で
+printf が IwaC 自身で書け、数値整形の
+下地 (ds_dec / ds_hex) もある。
+
+## 線引き
+
+- **libdashi はそのまま**: ds_ の純粋関数と
+  フォント。ホストでもコンパイルできる
+  性質 (nori / Misoni / Asari のホスト
+  ビルド) は libdashi 側の価値として残す
+- **libc は KosabaOS 向け専用**: 標準名は
+  ホストの glibc と衝突するので、libc の
+  ソースは iwac --kosaba でだけ訳す。
+  移植プログラムは元々 OS の上でしか
+  動かないので、これで困らない
+- **下地は kosaba_lib / rt のまま**: fd の
+  世界 (open / read / write / close) は
+  既存の受け口に乗る。libc はその上に
+  標準の顔を付ける層
+- **iwac 本体は対象外** (libdashi と同じ):
+  本体は decls.c の自前宣言のまま
+
+## 形
+
+- 置き場は iwac リポジトリの `libc/`。
+  ヘッダ (`stdio.h` / `string.h` /
+  `stdlib.h` / `ctype.h` / `stddef.h` /
+  `stdint.h`) とソース (`stdio.c` /
+  `string.c` / …) を置く
+- 消費の形は libdashi と同じ: 一括コンパイル
+  では入力に libc のソースを足し、分割では
+  オブジェクト化して nori でつなぐ。
+  #include は v51 で入っているので、
+  プログラム側は `#include <stdio.h>` と
+  書ける (探索経路の約束は実装時に決める)
+- libc のソース自体は IwaC のサブセットで
+  書く (関数マクロと #if は使えない前提。
+  ヘッダも同じ制約で書く: NULL は
+  `#define NULL 0`、EOF は `#define EOF -1`
+  で足りる)
+
+## 型の約束 (IwaC の int はワード)
+
+IwaC の素の int は 8 バイトのワードなので、
+printf の %d はワード1つを読む。長さ修飾子
+(l / ll / z / j / t) は受け付けて、どれも
+ワードとして扱う。移植コードの %ju や %zu が
+そのまま通る形にする。size_t / ssize_t /
+off_t はワード幅の typedef とする。
+
+逆に、%d に 32 ビット int のつもりで
+int32 を渡すコードは、ワードとして読まれる
+ので上位が化ける。これは IwaC の型の約束
+そのものなので、libc 側では追わない
+(呼び手がワードで渡す)。
+
+## 段取り
+
+### 段1: printf 一族と文字列
+
+- ヘッダの宣言一式 (上の6つ)
+- printf / fprintf (fd 直結の最小形) /
+  snprintf / sprintf / vsnprintf。
+  変換は %d %i %u %x %X %o %c %s %p %%、
+  フラグは - 0 + 空白 #、幅と精度
+  (数値と * の両方)。%f は浮動小数点段2の
+  ときに足す
+- puts / putchar
+- string 基本: strlen / strcpy / strncpy /
+  strcat / strcmp / strncmp / strchr /
+  memcpy / memmove / memset / memcmp
+- stdlib 最小: atoi / exit / abs
+- ctype 最小: isdigit / isalpha / isspace /
+  tolower / toupper
+
+### 段2: FILE と malloc
+
+- FILE は fd と小さいバッファを持つ構造体。
+  stdin / stdout / stderr、fopen / fclose /
+  fread / fwrite / fgetc / fputc / fputs /
+  ferror / feof。fprintf は段1の fd 直結から
+  FILE 経由へ寄せる
+- malloc / free / calloc / realloc。
+  kosaba_malloc.c (iwac 用のアリーナ) の
+  流儀をユーザープログラム向けに一般化
+  できるか、段2の設計で見る
+
+### 段3: wc で受け入れ確認
+
+OpenBSD wc.c の移植を到達点にする。
+printf の他に getopt が要る見込みなので、
+その時点で足す。kosaba_lib に printf が
+無いことが wc 移植の残件だった
+(2026-11-30 の棚卸し)。
+
+## テスト
+
+test.sh に節を足し、`./test.sh --only` で
+部分実行できる形にする。snprintf の書式
+マトリクスはバッファを期待文字列と比べ、
+printf は標準出力への印字を check_tail で
+見る。書式の期待値はホストの glibc と
+食い違わない範囲で選ぶ (ワード幅の約束が
+効く所は除く)。
+
+## 決める点
+
+- ヘッダの探索経路: `#include <stdio.h>` を
+  どこから探すか (iwac の -I 相当が要るか、
+  決め打ちの相対経路で済ませるか)
+- FILE のバッファ方針: 行バッファか
+  フルバッファか、大きさ
+- malloc の置き場: libc に入れるか、
+  kosaba 側の受け口のままにするか
+- KosabaOS 側への配布 (ヘッダとオブジェクトを
+  /sd に置く等) は KosabaOS チャットの領分。
+  ここでは iwac リポジトリ側の形までを決める
