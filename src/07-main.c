@@ -199,11 +199,14 @@ int main(int argc, char **argv) {
     /* -I <dir> / -I<dir>: #include の探索経路を足す
      * (libc 段1)。繰り返し書ける。探す順は
      * 取り込む側のディレクトリ、カレント、-I の順 */
-    while (argc >= argi + 1 && argv[argi][0] == '-' &&
-           argv[argi][1] == 'I') {
+    while (argc >= argi + 1) {
+        char *a;
         char *dir;
-        if (argv[argi][2] != '\0') {
-            dir = argv[argi] + 2;
+        a = argv[argi];
+        if (a[0] != '-' || a[1] != 'I')
+            break;
+        if (a[2] != '\0') {
+            dir = a + 2;
             argi++;
         } else if (argc >= argi + 2) {
             dir = argv[argi + 1];
