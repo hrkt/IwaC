@@ -1294,7 +1294,10 @@ static void caps_apply(int preset) {
          * 112)、v69 で 184,693 になり 180KB を超えた
          * ので 192KB へ (実測に合わせる v65 の流儀) */
         cap_src = 196608; cap_inc = 2048; cap_nodes = 10240;
-        cap_vars = 768; cap_funcs = 384; cap_sigs = 128;
+        /* cap_vars は v73 (スコープ) で断片 TU の
+         * 変数が 820 (02b-decl) になり 768 を超えた
+         * ので 896 へ (実測に合わせる v65 の流儀) */
+        cap_vars = 896; cap_funcs = 384; cap_sigs = 128;
         cap_labels = 256;
         cap_arrs = 192; cap_arrpool = 1024; cap_fref = 512;
         cap_fpbits = 512; cap_econ = 32; cap_sl = 64;
