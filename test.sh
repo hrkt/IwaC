@@ -4958,7 +4958,7 @@ EOF
 "$IWAC" --bare "$TMP/v71.c" > "$TMP/v71.bin" || fail "v71: 構造体ポインタ返しが訳せない"
 check_tail "$TMP/v71.bin" 'v71:345676' "v71: 構造体ポインタ返しと値返しの並存"
 
-# --- libc 段1〜段3: 標準名の小さい C ライブラリ (設計は doc/libc.md) ---
+# --- libc 段1〜段4: 標準名の小さい C ライブラリ (設計は doc/libc.md) ---
 echo "== libc: printf 一族 / FILE / wc =="
 
 # 入門 C 言語の hello world がそのまま書ける。
@@ -5139,6 +5139,43 @@ void _exit(int status) {
     uart_putc(10);
     while (1) {
     }
+}
+
+/* mmap の相手: 静的アリーナからページ整列で配る。
+ * munmap は何もしない (テスト用) */
+static long mmap_arena[262144];  /* 2MB */
+static long mmap_used;
+
+void *mmap(void *addr, unsigned long length, int prot,
+           int flags, int fd, long offset) {
+    long len;
+    char *p;
+    /* 32 = MAP_ANONYMOUS、1 = MAP_SHARED
+     * (sys/mman.h を入れると #define の上限に
+     * 当たるため数値で書く) */
+    if (addr != NULL || fd != -1 || !(flags & 32) ||
+        (flags & 1)) {
+        errno = EINVAL;
+        return (void *)-1;
+    }
+    len = (length + 4095) & (-4096);
+    {
+        long base;
+        long aligned;
+        base = (long)mmap_arena;
+        aligned = (base + mmap_used + 4095) & (-4096);
+        if (aligned + len > base + 2097152) {
+            errno = ENOMEM;
+            return (void *)-1;
+        }
+        mmap_used = (aligned - base) + len;
+        p = (char *)aligned;
+    }
+    return p;
+}
+
+int munmap(void *addr, unsigned long length) {
+    return 0;
 }
 EOF
 cat > "$TMP/libc_hello.c" <<'EOF'
@@ -5563,5 +5600,174 @@ echo "ok: libc: wc -l と無いファイルの warn"
 "$IWAC" -I libc examples/wc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/kosaba_io.c > "$TMP/libc_wc.elf" || fail "libc: wc の KosabaOS 向け ELF が出ない"
 [ "$(head -c 4 "$TMP/libc_wc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: wc の出力が ELF ではない"
 echo "ok: libc: wc の KosabaOS 向け ELF"
+
+
+# malloc 一族 (段4)。土台は匿名 mmap で、検証側は
+# memio の静的アリーナが相手をする
+cat > "$TMP/libc_malloc.c" <<'EOF'
+/* libc malloc 一族の検証 */
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <errno.h>
+
+static int fails;
+
+static void check(int cond, char *name) {
+    if (!cond) {
+        printf("FAIL: %s\n", name);
+        fails = fails + 1;
+    }
+}
+
+static void fill(char *p, long n, int v) {
+    long i;
+    for (i = 0; i < n; i++)
+        p[i] = v;
+}
+
+static int filled(char *p, long n, int v) {
+    long i;
+    for (i = 0; i < n; i++) {
+        if (p[i] != v)
+            return 0;
+    }
+    return 1;
+}
+
+static void test_basic(void) {
+    char *a;
+    char *b;
+    char *c;
+
+    a = malloc(100);
+    check(a != NULL, "malloc 100");
+    check(((long)a & 15) == 0, "alignment 16");
+    fill(a, 100, 65);
+    b = malloc(200);
+    check(b != NULL && b != a, "malloc 200");
+    fill(b, 200, 66);
+    check(filled(a, 100, 65), "a intact");
+    free(a);
+    c = malloc(50);
+    check(c != NULL, "malloc after free");
+    check(filled(b, 200, 66), "b intact");
+    free(b);
+    free(c);
+    free(NULL);
+
+}
+
+static void test_calloc(void) {
+    char *a;
+    a = calloc(10, 8);
+    check(a != NULL, "calloc");
+    check(filled(a, 80, 0), "calloc zero");
+    free(a);
+    check(calloc(1073741824, 1073741824) == NULL, "calloc overflow");
+
+}
+
+static void test_realloc(void) {
+    char *a;
+    a = malloc(16);
+    strcpy(a, "hello");
+    a = realloc(a, 1000);
+    check(a != NULL, "realloc grow");
+    check(strcmp(a, "hello") == 0, "realloc keeps data");
+    a = realloc(a, 8);
+    check(a != NULL, "realloc shrink");
+    check(strcmp(a, "hello") == 0, "realloc shrink keeps data");
+    free(a);
+    check(realloc(NULL, 32) != NULL, "realloc NULL");
+
+}
+
+static void test_large(void) {
+    char *a;
+    /* 大きい確保 (mmap 直取り) */
+    a = malloc(200000);
+    check(a != NULL, "malloc large");
+    fill(a, 200000, 67);
+    check(filled(a, 200000, 67), "large intact");
+    a = realloc(a, 300000);
+    check(a != NULL, "realloc large grow");
+    check(filled(a, 200000, 67), "large realloc keeps data");
+    free(a);
+
+}
+
+static void test_fragment(void) {
+    char *a;
+    char *ptrs[64];
+    int i;
+    /* 断片化と合体: 交互に解放して大きい塊を取る */
+    for (i = 0; i < 64; i++) {
+        ptrs[i] = malloc(1024);
+        check(ptrs[i] != NULL, "many malloc");
+        fill(ptrs[i], 1024, 68 + (i & 7));
+    }
+    for (i = 0; i < 64; i = i + 2)
+        free(ptrs[i]);
+    for (i = 1; i < 64; i = i + 2) {
+        check(filled(ptrs[i], 1024, 68 + (i & 7)), "survivors intact");
+        free(ptrs[i]);
+    }
+    a = malloc(60000);
+    check(a != NULL, "malloc after coalesce");
+    free(a);
+
+}
+
+static void test_chunks(void) {
+    char *a;
+    char *b;
+    char *c;
+    /* チャンクをまたぐ確保 */
+    a = malloc(100000);
+    b = malloc(100000);
+    c = malloc(100000);
+    check(a != NULL && b != NULL && c != NULL, "chunk spanning");
+    fill(a, 100000, 69);
+    fill(b, 100000, 70);
+    fill(c, 100000, 71);
+    check(filled(a, 100000, 69), "chunk a intact");
+    check(filled(b, 100000, 70), "chunk b intact");
+    check(filled(c, 100000, 71), "chunk c intact");
+    free(a);
+    free(b);
+    free(c);
+
+}
+
+int main(void) {
+    fails = 0;
+    test_basic();
+    test_calloc();
+    test_realloc();
+    test_large();
+    test_fragment();
+    test_chunks();
+    if (fails == 0)
+        printf("ALL OK\n");
+    else
+        printf("%d FAILS\n", fails);
+    exit(fails);
+    return fails;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/libc_malloc.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_malloc.bin" || fail "libc: malloc の検証が訳せない"
+timeout 5 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_malloc.bin" \
+    -m 128M -display none -monitor none -serial "file:$TMP/libc_malloc.log" \
+    >/dev/null 2>&1 || true
+grep -qx 'ALL OK' "$TMP/libc_malloc.log" || fail "libc: malloc 一族の結果が違う ($(grep -a FAIL "$TMP/libc_malloc.log" | head -1))"
+grep -qx '\[exit 0\]' "$TMP/libc_malloc.log" || fail "libc: malloc 検証の終了ステータスが違う"
+echo "ok: libc: malloc 一族"
+
+# malloc 入りの KosabaOS 向け ELF が組める
+# (kosaba_io.c の mmap 受け口まで含む)
+"$IWAC" -I libc "$TMP/libc_malloc.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_malloc.elf" || fail "libc: malloc 入りの KosabaOS 向け ELF が出ない"
+[ "$(head -c 4 "$TMP/libc_malloc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: malloc 入りの出力が ELF ではない"
+echo "ok: libc: malloc 入りの KosabaOS 向け ELF"
 
 echo "PASS"

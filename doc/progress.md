@@ -1,3 +1,28 @@
+## 2026-12-13: libc 段4 (malloc 一族)
+
+malloc / calloc / realloc / free。ヒープの
+供給は KosabaOS の匿名 mmap (syscall 24/25、
+OS 段1 main 23da153) の上。sys/mman.h に
+POSIX の形の受け口、malloc.c は 256KB
+チャンク + boundary tag 式 free list
+(16 バイト整列、合体あり、128KB 以上は
+mmap 直取り)。設計は doc/libc.md 段4。
+
+- 検証: test.sh libc 節に malloc 一族の確認を
+  追加 (確保・解放・再利用、calloc の
+  ゼロ埋めと溢れ、realloc の伸縮、大きい
+  確保、断片化と合体、チャンクまたぎ)。
+  malloc 入りの KosabaOS 向け ELF も確認
+- 実装中に iwac の癖を2つ確認:
+  (long)ポインタ + 数 と書くとポインタ演算の
+  倍率 (8倍) が残る場合がある (long 変数を
+  経由すればよい)。引数と同名の局所変数
+  (シャドウ) も避ける。再現は
+  ~/workspace/iwac-scratch/libc/ の probe 群
+- #define の上限 64 が libc のヘッダ群で
+  近づいてきた。libc のソースは sys/mman.h を
+  入れず定数を数値で書いた
+
 ## 2026-12-13: libc 段2・段3 (FILE と wc) と v71
 
 libc の FILE 系と wc 移植 (設計は

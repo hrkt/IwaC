@@ -127,6 +127,34 @@ int32 を渡すコードは、ワードとして読まれる
 OpenBSD wc.c (v1.12) の移植が examples/wc.c。
 適応点はファイル冒頭に書いた。
 
+### 段4: malloc 一族 (実装済み、2026-12-13)
+
+ヒープの供給は libc 内の静的アリーナではなく、
+OS 側にまず手を入れることにした
+(2026-12-13、ユーザー)。KosabaOS 段1で
+匿名 mmap (syscall 24/25) が入り
+(main 23da153)、libc はその上に載せた。
+
+- sys/mman.h: POSIX の形の mmap / munmap。
+  使えるのは addr = NULL、
+  MAP_PRIVATE | MAP_ANONYMOUS、fd = -1 の
+  組み合わせだけ。受け口は kosaba_io.c
+- malloc.c: 256KB 単位のチャンクを mmap で
+  取り、boundary tag 式の free list で配る。
+  16 バイト整列、解放時は前後と合体。
+  128KB 以上は mmap 直取りで free が munmap。
+  チャンクは OS へ返さない (終了時に OS が
+  回収する)。malloc(0) は最小ブロック、
+  realloc(p, 0) は free して NULL
+- sbrk は OS に無い。移植コードが要求したら
+  libc 内で mmap アリーナの上に模倣するかを
+  その時に決める
+- 注意: libc のソースは sys/mman.h を
+  入れていない (#define の上限 64 に当たる
+  ため。定数は数値で書いた)。ヘッダを
+  たくさん入れるプログラムも上限に当たる
+  場合がある
+
 ## テスト
 
 test.sh に節を足し、`./test.sh --only` で
@@ -147,8 +175,8 @@ printf は標準出力への印字を check_tail で
   既定経路は配布と合わせて後の段
 - FILE のバッファ方針: 解決済み (段2の
   実装記録)
-- malloc の置き場: libc に入れるか、
-  kosaba 側の受け口のままにするか (後の段)
+- malloc の置き場: 解決済み (段4。libc の
+  malloc.c、土台は OS の匿名 mmap)
 - KosabaOS 側への配布 (ヘッダとオブジェクトを
   /sd に置く等) は KosabaOS チャットの領分。
   ここでは iwac リポジトリ側の形までを決める
