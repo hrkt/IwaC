@@ -23,6 +23,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <sys/mman.h>
 
 long write(int fd, void *buf, size_t count) {
     long n;
@@ -81,26 +82,23 @@ void _exit(int status) {
     }
 }
 
-/* sys/mman.h は入れない (#define の上限 64 に
- * 当たるため)。32 = MAP_ANONYMOUS、
- * 1 = MAP_SHARED、失敗は (void *)-1 */
-void *mmap(void *addr, unsigned long length, int prot,
+void *mmap(void *addr, size_t length, int prot,
            int flags, int fd, long offset) {
     long r;
     if (addr != NULL || fd != -1 || offset != 0 ||
-        !(flags & 32) || (flags & 1)) {
+        !(flags & MAP_ANONYMOUS) || (flags & MAP_SHARED)) {
         errno = EINVAL;
-        return (void *)-1;
+        return MAP_FAILED;
     }
     r = syscall3(24, length, 0, 0);
     if (r == -1) {
         errno = ENOMEM;
-        return (void *)-1;
+        return MAP_FAILED;
     }
     return (void *)r;
 }
 
-int munmap(void *addr, unsigned long length) {
+int munmap(void *addr, size_t length) {
     int r;
     r = syscall3(25, addr, length, 0);
     if (r < 0)

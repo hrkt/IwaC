@@ -18,18 +18,12 @@
  * malloc(0) は最小ブロックを返す。
  * realloc(p, 0) は free して NULL を返す。
  *
- * sys/mman.h は入れない (#define の上限 64 に
- * 当たるため)。mmap の引数は数値で書く:
- * prot 3 = PROT_READ | PROT_WRITE、
- * flags 34 = MAP_PRIVATE | MAP_ANONYMOUS、
- * 失敗は (void *)-1。
  */
-void *mmap(void *addr, unsigned long length, int prot,
-           int flags, int fd, long offset);
-int munmap(void *addr, unsigned long length);
+
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <sys/mman.h>
 
 #define FLAG_USED 1
 #define FLAG_MMAP 2
@@ -112,8 +106,9 @@ static long *grow_chunk(long need) {
     len = CHUNK_BYTES;
     while (len - 32 < need)
         len = len + CHUNK_BYTES;
-    base = mmap(NULL, len, 3, 34, -1, 0);
-    if (base == (void *)-1)
+    base = mmap(NULL, len, PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (base == MAP_FAILED)
         return NULL;
     /* 先頭と末尾に使用中の番人を置いて、
      * 合体の判定が領域の外を読まないようにする */
@@ -136,8 +131,9 @@ void *malloc(size_t size) {
         long len;
         char *base;
         len = (size + 16 + 4095) & (-4096);
-        base = mmap(NULL, len, 3, 34, -1, 0);
-        if (base == (void *)-1) {
+        base = mmap(NULL, len, PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (base == MAP_FAILED) {
             errno = ENOMEM;
             return NULL;
         }

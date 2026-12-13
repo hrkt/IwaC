@@ -1,4 +1,4 @@
-## 2026-12-13: libc 段4 (malloc 一族)
+## 2026-12-13: libc 段4 (malloc 一族) と v72
 
 malloc / calloc / realloc / free。ヒープの
 供給は KosabaOS の匿名 mmap (syscall 24/25、
@@ -19,9 +19,10 @@ mmap 直取り)。設計は doc/libc.md 段4。
   経由すればよい)。引数と同名の局所変数
   (シャドウ) も避ける。再現は
   ~/workspace/iwac-scratch/libc/ の probe 群
-- #define の上限 64 が libc のヘッダ群で
-  近づいてきた。libc のソースは sys/mman.h を
-  入れず定数を数値で書いた
+- #define の上限 64 に libc のヘッダ群が
+  当たったため、v72 で 256 へ緩和した
+  (標準プロファイルの cap_defs 66 → 258)。
+  定数は定数の名前で書く、がユーザーの方針
 
 ## 2026-12-13: libc 段2・段3 (FILE と wc) と v71
 
