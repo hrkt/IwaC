@@ -5042,6 +5042,43 @@ EOF
 "$IWAC" --bare "$TMP/v73.c" > "$TMP/v73.bin" || fail "v73: シャドーイングの検証が訳せない"
 check_tail "$TMP/v73.bin" 'BACCBDEFGAHAIJ' "v73: 内側の宣言が外側を隠し、出れば戻る"
 
+# --- v74: キャストの型が残る (倍率の残りを修正) ---
+echo "== v74: キャスト =="
+cat > "$TMP/v74.c" <<'EOF'
+/* v74 キャストの型が残ることの検証 */
+struct point {
+    long x;
+    long y;
+};
+
+static long words[8];
+
+int main(void) {
+    long *hdr;
+    char *c;
+    long addr;
+    struct point pt;
+    struct point *pp;
+    hdr = words;
+    addr = (long)hdr + 48;
+    putc(64 + (addr - (long)hdr) / 16);
+    c = (char *)hdr + 3;
+    putc(64 + (c - (char *)hdr));
+    hdr = (long *)((long)words + 16);
+    putc(64 + (hdr - words));
+    pt.x = 4;
+    pt.y = 5;
+    pp = (struct point *)((long)&pt + 0);
+    putc(64 + pp->y);
+    putc(64 + sizeof((char *)hdr));
+    putc(64 + sizeof((long)hdr));
+    putc(64 + ((struct point *)((long)&pt))->x);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/v74.c" > "$TMP/v74.bin" || fail "v74: キャストの検証が訳せない"
+check_tail "$TMP/v74.bin" 'CCBEHHD' "v74: (long)ptr + n に倍率が付かない"
+
 # --- libc 段1〜段4: 標準名の小さい C ライブラリ (設計は doc/libc.md) ---
 echo "== libc: printf 一族 / FILE / wc =="
 

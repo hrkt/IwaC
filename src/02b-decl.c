@@ -2800,8 +2800,11 @@ int size_type_of(int node) {
         return 1;
     }
     if (k == NODE_CAST) {
+        /* 変換先の型そのもの (v74)。node_rhs に
+         * 段数と構造体番号が詰めてある */
         sot_etype = node_val[node];
-        sot_plevel = 0; sot_struct = -1;
+        sot_plevel = node_rhs[node] & 15;
+        sot_struct = node_rhs[node] / 16 - 1;
         return 1;
     }
     if (k == NODE_ASSIGN || k == NODE_PREINC ||

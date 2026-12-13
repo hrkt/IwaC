@@ -113,10 +113,12 @@ static int NODE_SYSCALL3 = 53; /* 組み込み syscall3 (v27)。
                              * 値は戻り値 (a0) */
 static int NODE_CAST = 54;   /* 型変換 (v35)。node_val =
                              * 変換先の型タグ、node_lhs =
-                             * 相手の式。幅つきの型への
-                             * 変換だけがノードになり、
-                             * 従来の型への変換は今まで
-                             * どおり読み捨てる */
+                             * 相手の式、node_rhs =
+                             * ポインタ段数 + (構造体番号+1)*16
+                             * (v74)。キャストは常にノードに
+                             * する: 読み捨てると (long)ptr の
+                             * ような変換でポインタ演算の倍率が
+                             * 残ってしまうため */
 static int NODE_MEMBER = 55; /* メンバアクセス (v37)。
                              * node_val = メンバ番号、
                              * node_lhs = 基底、node_rhs =
@@ -2097,6 +2099,11 @@ static int parse_postfix_expr(void) {
             tf = sig_ret_fsig[s];
         } else if (k == NODE_FADDR) {
             tf = func_sig[node_val[node]] + 1;
+        } else if (k == NODE_CAST) {
+            /* キャスト先の型で追う (v74):
+             * ((struct S *)addr)->m の形 */
+            ts = node_rhs[node] / 16 - 1;
+            tp = node_rhs[node] & 15;
         } else if (k == NODE_MEMBER || k == NODE_MELEM) {
             int mi = node_val[node];
             tp = smem_plevel[mi];
@@ -2279,21 +2286,20 @@ static int parse_unary_expr(void) {
             if (*cur == ')') {
                 int et = parse_type_etype;
                 int pl = parse_type_plevel;
+                int st = parse_type_struct;
                 cur++;
                 int operand = parse_unary_expr();
                 if (operand < 0)
                     return -1;
-                /* 幅つきの型への変換は、正規形への
-                 * 切り詰め/拡張が要るのでノードにする
-                 * (v35)。ポインタへの変換と従来の型
-                 * への変換は今までどおり読み捨てる。
-                 * 浮動小数点が絡む変換 (v46) は値の
-                 * 置き場が変わるので、従来の型への
-                 * 変換でもノードにする */
-                if (pl == 0 && ((et & 32) || (et & 64) ||
-                                node_maybe_fp(operand)))
-                    return new_node(NODE_CAST, et, operand, 0);
-                return operand;
+                /* キャストは常にノードにする (v74)。
+                 * 以前は幅つき・浮動小数点以外を読み
+                 * 捨てていたため、(long)ptr + n で
+                 * ポインタ演算の倍率が残っていた。
+                 * 変換先の型 (型タグ・段数・構造体) を
+                 * ノードに残し、型の見積もり
+                 * (size_type_of) がそれを見る */
+                return new_node(NODE_CAST, et, operand,
+                                pl + (st + 1) * 16);
             }
         }
         cur = save;

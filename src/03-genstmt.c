@@ -216,7 +216,9 @@ static int subtree_has_sidefx(int node) {
     /* MEMBER の rhs は ./-> の印 (0/1) で子のノード
      * 番号ではない (subtree_has_call と同じ理由で
      * 辿らない。副作用は土台 lhs の側にしかない) */
-    if (k != NODE_MEMBER && subtree_has_sidefx(node_rhs[node]))
+    /* CAST の rhs は型の符号化 (v74) で子ではない */
+    if (k != NODE_MEMBER && k != NODE_CAST &&
+        subtree_has_sidefx(node_rhs[node]))
         return 1;
     if (k == NODE_COND &&
         subtree_has_sidefx(node_val[node]))

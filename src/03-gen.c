@@ -1954,6 +1954,8 @@ static int gen_expr(int node) {
         int src = node_etype[node_lhs[node]];
         if (!gen_expr(node_lhs[node]))
             return 0;
+        if ((node_rhs[node] & 15) >= 1)
+            return 1;  /* ポインタへの変換は値そのまま (v74) */
         if (dst & 64) {
             if (!(src & 64))
                 /* 整数 → double */
@@ -2423,7 +2425,10 @@ static int subtree_has_call(int node) {
      * (p->a + p->b の形で発覚。v67 の分割テストが
      * 初めて踏んだが、v55 からある素の欠陥)。
      * 呼び出しは土台 (lhs) の側にしか現れない */
-    if (k != NODE_MEMBER && subtree_has_call(node_rhs[node]))
+    /* CAST の rhs は変換先の型の符号化 (v74) で
+     * 子ノードではない (MEMBER と同じ理由) */
+    if (k != NODE_MEMBER && k != NODE_CAST &&
+        subtree_has_call(node_rhs[node]))
         return 1;
     if (k == NODE_COND && subtree_has_call(node_val[node]))
         return 1;

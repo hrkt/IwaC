@@ -35,16 +35,6 @@
 static long *free_head;  /* 空きブロックの見出しの並び。
                           * 中身の先頭2語が次/前の見出し */
 
-/* 見出しから off バイト先のアドレス。
- * (long)hdr + off と直接書くとポインタ演算の
- * 倍率 (8倍) が残る場合があるため、long の
- * 変数を経由する (実測で確認した iwac の癖) */
-static long *blk_at(long *hdr, long off) {
-    long addr;
-    addr = (long)hdr;
-    return (long *)(addr + off);
-}
-
 static long blk_size(long *hdr) {
     return hdr[0] & SIZE_MASK;
 }
@@ -52,7 +42,7 @@ static long blk_size(long *hdr) {
 static void blk_set(long *hdr, long size, long flags) {
     long *foot;
     hdr[0] = size | flags;
-    foot = blk_at(hdr, size - 8);
+    foot = (long *)((long)hdr + size - 8);
     foot[0] = size | flags;
 }
 
@@ -84,7 +74,7 @@ static void *carve(long *hdr, long size, long need) {
     list_remove(hdr);
     if (size - need >= MIN_BLOCK) {
         long *rest;
-        rest = blk_at(hdr, need);
+        rest = (long *)((long)hdr + need);
         blk_set(hdr, need, FLAG_USED);
         blk_set(rest, size - need, 0);
         list_insert(rest);
@@ -173,7 +163,7 @@ void free(void *ptr) {
     }
     size = blk_size(hdr);
     /* 後ろの空きと合体する */
-    next = blk_at(hdr, size);
+    next = (long *)((long)hdr + size);
     if (!(next[0] & FLAG_USED)) {
         list_remove(next);
         size = size + blk_size(next);
@@ -182,7 +172,7 @@ void free(void *ptr) {
     prev_foot = hdr[-1];
     if (!(prev_foot & FLAG_USED)) {
         long *prev;
-        prev = blk_at(hdr, -(prev_foot & SIZE_MASK));
+        prev = (long *)((long)hdr + -(prev_foot & SIZE_MASK));
         list_remove(prev);
         size = size + (prev_foot & SIZE_MASK);
         hdr = prev;
@@ -240,7 +230,7 @@ void *realloc(void *ptr, size_t size) {
         if (cur_size - need >= MIN_BLOCK) {
             long *rest;
             blk_set(hdr, need, FLAG_USED);
-            rest = blk_at(hdr, need);
+            rest = (long *)((long)hdr + need);
             blk_set(rest, cur_size - need, FLAG_USED);
             free((void *)(rest + 2));
         }
@@ -249,7 +239,7 @@ void *realloc(void *ptr, size_t size) {
     /* 後ろの空きを取り込んで伸ばせるか */
     {
         long *next;
-        next = blk_at(hdr, cur_size);
+        next = (long *)((long)hdr + cur_size);
         if (!(next[0] & FLAG_USED) &&
             cur_size + blk_size(next) >= need) {
             long total;
@@ -258,7 +248,7 @@ void *realloc(void *ptr, size_t size) {
             if (total - need >= MIN_BLOCK) {
                 long *rest;
                 blk_set(hdr, need, FLAG_USED);
-                rest = blk_at(hdr, need);
+                rest = (long *)((long)hdr + need);
                 blk_set(rest, total - need, 0);
                 list_insert(rest);
             } else {
