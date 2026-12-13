@@ -13,6 +13,11 @@
 int atoi(char *s);
 int abs(int v);
 void exit(int status);
+
+/* BSD のプログラム名の受け口。実体は __progname
+ * (err.h) で、スタートアップが argv[0] を入れる */
+char *getprogname(void);
+void setprogname(char *name);
 void *malloc(size_t size);
 void *calloc(size_t nmemb, size_t size);
 void *realloc(void *ptr, size_t size);

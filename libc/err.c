@@ -21,6 +21,14 @@ void kosaba_init(int argc, char *argv[]) {
         __progname = argv[0];
 }
 
+char *getprogname(void) {
+    return __progname;
+}
+
+void setprogname(char *name) {
+    __progname = name;
+}
+
 static void vwarn(char *fmt, va_list ap, int use_errno) {
     int saved;
     saved = errno;
