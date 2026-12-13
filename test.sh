@@ -5190,6 +5190,36 @@ EOF
 "$IWAC" --bare "$TMP/v75c.c" > "$TMP/v75c.bin" || fail "v75: (void) キャストの検証が訳せない"
 check_tail "$TMP/v75c.bin" 'AB' "v75: (void) キャストの文"
 
+# --- v76: 配列の形の引数 (char *argv[]) ---
+echo "== v76: 配列引数 =="
+cat > "$TMP/v76.c" <<'EOF'
+int sum(int a[], int n) {
+    int s;
+    int i;
+    s = 0;
+    for (i = 0; i < n; i++)
+        s += a[i];
+    return s;
+}
+int main(int argc, char *argv[]) {
+    int v[3];
+    char *args[2];
+    v[0] = 20;
+    v[1] = 20;
+    v[2] = 25;
+    putc(sum(v, 3));
+    args[0] = "x";
+    args[1] = "BC";
+    char *s;
+    s = args[1];
+    putc(s[0]);
+    putc(s[1]);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/v76.c" > "$TMP/v76.bin" || fail "v76: 配列引数の検証が訳せない"
+check_tail "$TMP/v76.bin" 'ABC' "v76: char *argv[] と int a[]"
+
 # --- libc 段1〜段4: 標準名の小さい C ライブラリ (設計は doc/libc.md) ---
 echo "== libc: printf 一族 / FILE / wc =="
 

@@ -1991,6 +1991,20 @@ static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
             if (!parse_ident())
                 return 0;
         }
+        skip_spaces();
+        if (*cur == '[') {
+            /* 配列の形の引数 (v76): char *argv[] は
+             * char ** と同じ署名になる */
+            cur++;
+            skip_spaces();
+            if (*cur != ']') {
+                if (parse_const_value() < 0)
+                    return 0;
+            }
+            if (!expect_char(']', "引数の [ の後には ] が必要です"))
+                return 0;
+            ppl[np]++;
+        }
         np++;
         skip_spaces();
         if (*cur == ',') {

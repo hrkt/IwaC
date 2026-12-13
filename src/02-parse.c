@@ -3234,6 +3234,24 @@ static int parse_funcdef(void) {
                 for (int i = 0; i < ident_len; i++)
                     pnames[np][i] = ident_buf[i];
             }
+            skip_spaces();
+            if (*cur == '[') {
+                /* 配列の形の引数 (v76): char *argv[] は
+                 * char **argv と同じ。C では引数の配列は
+                 * 先頭要素へのポインタに化けるので、
+                 * 段数を1つ増やす。大きさは書いても
+                 * 読み捨てる */
+                cur++;
+                skip_spaces();
+                if (*cur != ']') {
+                    if (parse_const_value() < 0)
+                        return 0;
+                }
+                if (!expect_char(']', "引数の [ の後には ] が必要です"))
+                    return 0;
+                ppl[np]++;
+                pbs[np] = 8;
+            }
             np++;
             skip_spaces();
             if (*cur == ',') {
