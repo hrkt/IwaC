@@ -703,17 +703,34 @@ static int gen_stmt(int node) {
         /* 値は指す先の型に合わせて生成する (v46:
          * double の指す先なら ft0 に残る) */
         int dst_et = deref_etype(addr);
-        if (!gen_value_as(node_rhs[node], dst_et))
-            return 0;
-        if (node_kind[addr] == NODE_NUM)
-            gen_load_addr_sym(REG_T2, 0, node_val[addr]);
-        else /* NODE_VAR: 変数の値そのものが住所 (ポインタ) */
-            gen_load_var(REG_T2, node_val[addr]);
+        if (node_kind[addr] == NODE_NUM ||
+            node_kind[addr] == NODE_VAR) {
+            if (!gen_value_as(node_rhs[node], dst_et))
+                return 0;
+            if (node_kind[addr] == NODE_NUM)
+                gen_load_addr_sym(REG_T2, 0, node_val[addr]);
+            else /* NODE_VAR: 変数の値そのものが住所 */
+                gen_load_var(REG_T2, node_val[addr]);
+        } else {
+            /* 住所が式の形 (v77: argv[i][0] = c)。
+             * 住所を先に作って退避し、値を作ってから
+             * 取り戻す (値の生成が t1/t2 を使うため) */
+            if (!gen_expr(addr))
+                return 0;
+            asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
+            asm_push(OP_SD, 0, REG_SP, REG_T1, 0);
+            if (!gen_value_as(node_rhs[node], dst_et))
+                return 0;
+            asm_push(OP_LD, REG_T2, REG_SP, 0, 0);
+            asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
+        }
         if (dst_et & 64)
             asm_push(OP_FSD, 0, REG_T2, REG_FT0, 0);
         else
             asm_push(mem_store_op(dst_et),
                      0, REG_T2, REG_T1, 0);
+        /* 代入が式のとき (v75) は値が t1 に残る。
+         * double のときは ft0 のまま */
         return 1;
     }
     if (kind == NODE_CALL || kind == NODE_ICALL) {
@@ -1526,11 +1543,15 @@ static int stmt_needs_stack(int node) {
         return need;
     }
     if (k == NODE_STORE) {
-        /* ポインタ越しの構造体の複写も退避を使う (v45) */
+        /* ポインタ越しの構造体の複写も退避を使う (v45)。
+         * 住所が式の形 (v77) も退避を使う */
         if ((node_kind[node_lhs[node]] == NODE_VAR &&
              var_plevel[node_val[node_lhs[node]]] == 1 &&
              var_struct[node_val[node_lhs[node]]] > 0) ||
             value_struct(node_rhs[node]) > 0)
+            return 1;
+        if (node_kind[node_lhs[node]] != NODE_VAR &&
+            node_kind[node_lhs[node]] != NODE_NUM)
             return 1;
         return expr_needs_stack(node_rhs[node]);
     }

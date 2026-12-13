@@ -5220,6 +5220,36 @@ EOF
 "$IWAC" --bare "$TMP/v76.c" > "$TMP/v76.bin" || fail "v76: 配列引数の検証が訳せない"
 check_tail "$TMP/v76.bin" 'ABC' "v76: char *argv[] と int a[]"
 
+# --- v77: 二重添字 (argv[i][0]) ---
+echo "== v77: 二重添字 =="
+cat > "$TMP/v77.c" <<'EOF'
+int main(int argc, char *argv[]) {
+    char *args[2];
+    char buf[4];
+    int *ptrs[2];
+    int vals[2];
+    args[0] = "x";
+    args[1] = "BC";
+    putc(args[1][0]);
+    putc(args[1][1]);
+    buf[0] = 68;
+    buf[1] = 69;
+    args[0] = buf;
+    args[0][1] = 70;
+    putc(buf[0]);
+    putc(buf[1]);
+    vals[0] = 71;
+    vals[1] = 72;
+    ptrs[0] = vals;
+    putc(ptrs[0][0]);
+    ptrs[0][1] = 73;
+    putc(vals[1]);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/v77.c" > "$TMP/v77.bin" || fail "v77: 二重添字の検証が訳せない"
+check_tail "$TMP/v77.bin" 'BCDFGI' "v77: args[1][0] の読み書き"
+
 # --- libc 段1〜段4: 標準名の小さい C ライブラリ (設計は doc/libc.md) ---
 echo "== libc: printf 一族 / FILE / wc =="
 

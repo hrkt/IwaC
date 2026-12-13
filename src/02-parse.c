@@ -1904,12 +1904,10 @@ static int parse_primary_node(void) {
                 if (!expect_char(']', "添字の後には ] が必要です"))
                     return -1;
                 skip_spaces();
-                if (*cur == '[') {
-                    /* もう1つ添字が続けば、2次元の要素 (v23) */
-                    if (arr_cols[arr] == 0) {
-                        errmsg = "1次元の配列に付けられる添字は1つだけです";
-                        return -1;
-                    }
+                if (*cur == '[' && arr_cols[arr] > 0) {
+                    /* もう1つ添字が続けば、2次元の要素 (v23)。
+                     * 1次元で要素がポインタなら、2つ目の添字は
+                     * 後置の段が読む (v77: args[1][0]) */
                     cur++;
                     int idx2 = parse_expr();
                     if (idx2 < 0)
@@ -2194,6 +2192,26 @@ static int parse_postfix_expr(void) {
             if (node < 0)
                 return -1;
             tarr = 0;  /* 要素の型 (ts / tp / tf) はメンバのまま */
+            continue;
+        }
+        if (*cur == '[' && tp >= 1 && !tarr) {
+            /* ポインタへの添字 (v77): argv[i][0] や
+             * args[1][0] の2つ目。*(相手 + 添字) と
+             * 同じ意味で、倍率は生成側が型で決める */
+            cur++;
+            int idx = parse_expr();
+            if (idx < 0)
+                return -1;
+            if (!expect_char(']', "添字の後には ] が必要です"))
+                return -1;
+            int addr = new_node(NODE_ADD, 0, node, idx);
+            if (addr < 0)
+                return -1;
+            node = new_node(NODE_DEREF, 0, addr, 0);
+            if (node < 0)
+                return -1;
+            tp--;
+            tf = 0;
             continue;
         }
         if (*cur == '(' && tf > 0 && tp == 0 && !tarr) {
@@ -2753,13 +2771,9 @@ static int parse_expr(void) {
     if (lk == NODE_VAR)
         return new_node(NODE_ASSIGN, node_val[lhs], rhs, 0);
     if (lk == NODE_DEREF) {
-        int addr = node_lhs[lhs];
-        if (node_kind[addr] != NODE_VAR &&
-            node_kind[addr] != NODE_NUM) {
-            errmsg = "* の先への代入はポインタ変数か絶対アドレスだけです";
-            return -1;
-        }
-        return new_node(NODE_STORE, 0, addr, rhs);
+        /* *式 への代入 (v77 で一般化: argv[i][0] = c
+         * の形もここに来る) */
+        return new_node(NODE_STORE, 0, node_lhs[lhs], rhs);
     }
     return new_node(NODE_ELEM_STORE, 0, lhs, rhs);
 }
@@ -4038,6 +4052,18 @@ static int parse_stmt(void) {
             if (!expect_char(']', "添字の後には ] が必要です"))
                 return -1;
             skip_spaces();
+            if (*cur == '[' && arr_cols[a] == 0 &&
+                arr_plevel[a] >= 1) {
+                /* ポインタの配列への二重添字 (v77):
+                 * args[0][1] = c。式として読み直す */
+                cur = stmt_name_start;
+                int e = parse_expr();
+                if (e < 0)
+                    return -1;
+                if (!expect_char(';', "文の終わりには ; が必要です"))
+                    return -1;
+                return e;
+            }
             if (*cur == '[') {
                 /* 2次元の要素への書き込み (v23)。
                  * 要素を表す式ノードを包んで文にする */
@@ -4082,6 +4108,18 @@ static int parse_stmt(void) {
             return -1;
         if (!expect_char(']', "添字の後には ] が必要です"))
             return -1;
+        skip_spaces();
+        if (*cur == '[' && var_plevel[var] >= 2) {
+            /* ポインタのポインタへの二重添字 (v77):
+             * argv[i][0] = c。式として読み直す */
+            cur = stmt_name_start;
+            int e = parse_expr();
+            if (e < 0)
+                return -1;
+            if (!expect_char(';', "文の終わりには ; が必要です"))
+                return -1;
+            return e;
+        }
         if (!expect_char('=', "要素への書き込みは 名前[添字] = 式 ; の形です"))
             return -1;
         int val = parse_expr();
