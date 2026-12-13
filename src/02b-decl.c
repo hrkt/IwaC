@@ -1747,6 +1747,8 @@ static char *sl_name;  /* cap_sl 行 x 32 (平らに確保、v65) */
 static int *sl_len;
 static int *sl_idx;
 static char *sl_arr;  /* 1 = 配列の実体 */
+static int *sl_scope;  /* 宣言時のスコープ深さ (v73)。
+                        * ブロックを出たものは -2 */
 
 
 /* 宣言層の表の確保 (v65)。main の setup_tables から */
@@ -1759,24 +1761,39 @@ static int alloc_decl_tables(void) {
     sl_len = (int *)xalloc((long)cap_sl * 4);
     sl_idx = (int *)xalloc((long)cap_sl * 4);
     sl_arr = xalloc(cap_sl);
-    if (!sl_func || !sl_name || !sl_len || !sl_idx || !sl_arr)
+    sl_scope = (int *)xalloc((long)cap_sl * 4);
+    if (!sl_func || !sl_name || !sl_len || !sl_idx || !sl_arr ||
+        !sl_scope)
         return 0;
     return 1;
 }
 static int nsl;
 
+/* 見えている最も内側のものを返す (v73)。
+ * 見つけた深さは sl_found_depth に置く */
 int sl_lookup(int func, char *name, int len, int is_array) {
-    for (int i = 0; i < nsl; i++) {
+    for (int i = nsl - 1; i >= 0; i--) {
         if (sl_func[i] != func || sl_arr[i] != is_array ||
-            sl_len[i] != len)
+            sl_len[i] != len || sl_scope[i] < 0)
             continue;
         int j = 0;
         while (j < len && sl_name[i * 32 + j] == name[j])
             j++;
-        if (j == len)
+        if (j == len) {
+            sl_found_depth = sl_scope[i];
             return sl_idx[i];
+        }
     }
     return -1;
+}
+
+/* ブロックを出るとき、その深さの static を
+ * 見えなくする (v73。実体は残る) */
+void sl_scope_exit(int func, int depth) {
+    for (int i = 0; i < nsl; i++) {
+        if (sl_func[i] == func && sl_scope[i] == depth)
+            sl_scope[i] = -2;
+    }
 }
 
 int sl_register(int func, char *name, int len, int idx,
@@ -1792,6 +1809,7 @@ int sl_register(int func, char *name, int len, int idx,
     sl_len[i] = len;
     sl_idx[i] = idx;
     sl_arr[i] = (char)is_array;
+    sl_scope[i] = parse_scope_depth;
     return 0;
 }
 
@@ -2038,7 +2056,7 @@ static int decl_define_var(char *name, int len, int bsize,
     quals = quals & 31;
     if ((quals & 1) && parse_cur_func >= 0) {
         int found = sl_lookup(parse_cur_func, name, len, 0);
-        if (found >= 0) {
+        if (found >= 0 && sl_found_depth == parse_scope_depth) {
             if (with_init) {
                 errmsg = "初期値は一つだけです";
                 return -1;
@@ -2075,7 +2093,8 @@ static int decl_define_var(char *name, int len, int bsize,
 static int decl_static_array_init(char *name, int len, int size,
                                   int cols, int esize, int eet,
                                   int strct, int plevel) {
-    if (sl_lookup(parse_cur_func, name, len, 1) >= 0) {
+    if (sl_lookup(parse_cur_func, name, len, 1) >= 0 &&
+        sl_found_depth == parse_scope_depth) {
         errmsg = "初期値は一つだけです";
         return -1;
     }
@@ -2148,7 +2167,8 @@ static int decl_local_array_init(char *name, int len, int size,
 static int decl_static_fptr_array_init(char *name, int len,
                                        int size, int cols,
                                        int fsig) {
-    if (sl_lookup(parse_cur_func, name, len, 1) >= 0) {
+    if (sl_lookup(parse_cur_func, name, len, 1) >= 0 &&
+        sl_found_depth == parse_scope_depth) {
         errmsg = "初期値は一つだけです";
         return -1;
     }
@@ -2429,7 +2449,8 @@ static int parse_decl_stmt(void) {
         if (is_static_local) {
             int found = sl_lookup(parse_cur_func, name_buf,
                                   name_len, 1);
-            if (found >= 0)
+            if (found >= 0 &&
+                sl_found_depth == parse_scope_depth)
                 return new_node(NODE_DECL, found, 0, 0);
             char mname[32];
             int mlen = sl_mangle(mname, parse_cur_func, name_buf,

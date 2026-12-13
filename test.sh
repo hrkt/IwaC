@@ -4959,6 +4959,89 @@ EOF
 "$IWAC" --bare "$TMP/v71.c" > "$TMP/v71.bin" || fail "v71: 構造体ポインタ返しが訳せない"
 check_tail "$TMP/v71.bin" 'v71:345676' "v71: 構造体ポインタ返しと値返しの並存"
 
+# --- v73: ブロックのスコープとシャドーイング (設計は doc/scope.md) ---
+echo "== v73: ブロックのスコープ =="
+cat > "$TMP/v73.c" <<'EOF'
+/* v73 ブロックのスコープとシャドーイングの検証 */
+static int g;
+
+static int f(int addr) {
+    int r;
+    r = addr;
+    {
+        long addr;
+        addr = 66;
+        r = addr;
+    }
+    return r + addr;
+}
+
+int main(void) {
+    int x;
+    int i;
+    x = 1;
+    {
+        int x;
+        x = 66;
+        putc(x);
+    }
+    putc(64 + x);
+    putc(f(1));
+    g = 2;
+    {
+        int g;
+        g = 67;
+        putc(g);
+    }
+    putc(64 + g);
+    {
+        int a[2];
+        a[0] = 68;
+        putc(a[0]);
+    }
+    {
+        int a[2];
+        a[0] = 69;
+        putc(a[0]);
+    }
+    if (x == 1) {
+        y = 70;
+    }
+    putc(y);
+    for (i = 0; i < 1; i++) {
+        int x;
+        x = 71;
+        putc(x);
+    }
+    putc(64 + x);
+    switch (x) {
+    case 1:
+        {
+            int x;
+            x = 72;
+            putc(x);
+        }
+        break;
+    default:
+        putc(33);
+    }
+    putc(64 + x);
+    {
+        static int s;
+        s = 73;
+        putc(s);
+    }
+    {
+        static int s;
+        s = 74;
+        putc(s);
+    }
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/v73.c" > "$TMP/v73.bin" || fail "v73: シャドーイングの検証が訳せない"
+check_tail "$TMP/v73.bin" 'BACCBDEFGAHAIJ' "v73: 内側の宣言が外側を隠し、出れば戻る"
+
 # --- libc 段1〜段4: 標準名の小さい C ライブラリ (設計は doc/libc.md) ---
 echo "== libc: printf 一族 / FILE / wc =="
 

@@ -248,6 +248,12 @@ static void decl_init_clear(int node) {
 static char *var_names;
 static int *var_name_len;
 static int *var_owner;
+/* 宣言されたスコープの深さ (v73、設計は
+ * doc/scope.md)。0 = 関数本体 (引数と同じ)、
+ * ブロックごとに +1。ブロックを出たものは
+ * -2 (見えない)。グローバルは 0 */
+static int *var_scope;
+static int parse_scope_depth;  /* 解析中の深さ */
 /* 変数が定義された入力ファイルの番号 (v58、
  * func_file と同じ印コメントの数え方)。
  * インライン化の変数予算をファイルごとに
@@ -323,22 +329,34 @@ static int var_name_eq(int i, char *name, int len) {
 }
 
 /* 関数内 static の対応表を引く (本体は宣言の節、v64。
- * find_var / find_array が使うので先に宣言だけ置く) */
+ * find_var / find_array が使うので先に宣言だけ置く)。
+ * sl_found_depth は直前の sl_lookup で見つけた
+ * もののスコープ深さ (v73) */
 int sl_lookup(int func, char *name, int len, int is_array);
+int sl_found_depth;
+void sl_scope_exit(int func, int depth);
 
-/* 今見えている範囲で名前を探す: まず解析中の関数の
- * ローカル、次に static の対応表、最後にグローバル。
+/* 今見えている範囲で名前を探す: 解析中の関数の
+ * ローカルと関数内 static のうち最も内側の
+ * スコープのもの、最後にグローバル (v73)。
  * あれば番号、無ければ -1 */
 static int find_var(char *name, int len) {
     if (parse_cur_func >= 0) {
-        for (int i = 0; i < nvar; i++) {
+        int local = -1;
+        for (int i = nvar - 1; i >= 0; i--) {
             if (var_owner[i] == parse_cur_func &&
-                var_name_eq(i, name, len))
-                return i;
+                var_scope[i] >= 0 &&
+                var_name_eq(i, name, len)) {
+                local = i;
+                break;
+            }
         }
         int s = sl_lookup(parse_cur_func, name, len, 0);
-        if (s >= 0)
+        if (s >= 0 && (local < 0 ||
+                       sl_found_depth > var_scope[local]))
             return s;
+        if (local >= 0)
+            return local;
     }
     for (int i = 0; i < nvar; i++) {
         if (var_owner[i] == -1 && var_name_eq(i, name, len))
@@ -410,6 +428,7 @@ static int define_var_full(char *name, int len, int bsize,
     if (is_decl) {
         for (int i = 0; i < nvar; i++) {
             if (var_owner[i] == parse_cur_func &&
+                var_scope[i] == parse_scope_depth &&
                 var_name_eq(i, name, len)) {
                 if (var_struct[i] != strct + 1) {
                     errmsg = "同じ名前で違う型の宣言があります";
@@ -432,6 +451,10 @@ static int define_var_full(char *name, int len, int bsize,
         var_names[i * 32 + j] = name[j];
     var_name_len[i] = len;
     var_owner[i] = parse_cur_func;
+    /* 宣言は今のスコープ、代入で暗黙に作る
+     * ものは関数スコープ (v73、doc/scope.md) */
+    var_scope[i] = (is_decl && parse_cur_func >= 0)
+        ? parse_scope_depth : 0;
     var_file[i] = (char)parse_file_idx;
     var_bsize[i] = bsize;
     var_etype[i] = etype;
@@ -674,6 +697,7 @@ static char *arr_fsig;    /* 要素が関数ポインタなら
 static char *arr_qual;    /* 修飾子ビット (v64、var_qual と
                              * 同じ符号化) */
 static int *arr_owner;
+static int *arr_scope;  /* var_scope と同じ作法 (v73) */
 static int *arr_off;
 static int *arr_foff;
 static unsigned int *arr_addr;
@@ -726,20 +750,49 @@ static int arr_name_eq(int i, char *name, int len) {
  * 同じ作法)。あれば番号、無ければ -1 */
 static int find_array(char *name, int len) {
     if (parse_cur_func >= 0) {
-        for (int i = 0; i < narr; i++) {
+        int local = -1;
+        for (int i = narr - 1; i >= 0; i--) {
             if (arr_owner[i] == parse_cur_func &&
-                arr_name_eq(i, name, len))
-                return i;
+                arr_scope[i] >= 0 &&
+                arr_name_eq(i, name, len)) {
+                local = i;
+                break;
+            }
         }
         int s = sl_lookup(parse_cur_func, name, len, 1);
-        if (s >= 0)
+        if (s >= 0 && (local < 0 ||
+                       sl_found_depth > arr_scope[local]))
             return s;
+        if (local >= 0)
+            return local;
     }
     for (int i = 0; i < narr; i++) {
         if (arr_owner[i] == -1 && arr_name_eq(i, name, len))
             return i;
     }
     return -1;
+}
+
+/* ブロックのスコープ (v73、設計は doc/scope.md)。
+ * 入るとき深さを増やし、出るときその深さで
+ * 宣言されたものを「見えない」印にする */
+static void scope_enter(void) {
+    parse_scope_depth++;
+}
+
+static void scope_exit(void) {
+    for (int i = 0; i < nvar; i++) {
+        if (var_owner[i] == parse_cur_func &&
+            var_scope[i] == parse_scope_depth)
+            var_scope[i] = -2;
+    }
+    for (int i = 0; i < narr; i++) {
+        if (arr_owner[i] == parse_cur_func &&
+            arr_scope[i] == parse_scope_depth)
+            arr_scope[i] = -2;
+    }
+    sl_scope_exit(parse_cur_func, parse_scope_depth);
+    parse_scope_depth--;
 }
 
 /* --- 構造体の名簿 (v37、設計は doc/struct.md) ---
@@ -859,6 +912,7 @@ static int define_array_s(char *name, int len, int rows, int cols,
                           int esize, int etype, int strct, int plevel) {
     for (int i = 0; i < narr; i++) {
         if (arr_owner[i] == parse_cur_func &&
+            arr_scope[i] == parse_scope_depth &&
             arr_name_eq(i, name, len)) {
             /* ファイル範囲の配列は、大きさが同じなら
              * 再宣言を合併する (v33、C の仮定義と
@@ -905,6 +959,7 @@ static int define_array_s(char *name, int len, int rows, int cols,
     arr_plevel[i] = plevel;
     arr_qual[i] = 0;  /* 修飾子は宣言側が後で付ける (v64) */
     arr_owner[i] = parse_cur_func;
+    arr_scope[i] = parse_cur_func >= 0 ? parse_scope_depth : 0;
     if (parse_cur_func < 0) {
         /* グローバル配列の先頭は 8 バイト境界に
          * 揃える (v63、doc/data-align.md。v37 の
@@ -1193,6 +1248,7 @@ static int alloc_parse_tables(void) {
     var_names = xalloc((long)cap_vars * 32);
     var_name_len = (int *)xalloc((long)cap_vars * 4);
     var_owner = (int *)xalloc((long)cap_vars * 4);
+    var_scope = (int *)xalloc((long)cap_vars * 4);
     var_file = xalloc(cap_vars);
     var_slot = (int *)xalloc((long)cap_vars * 4);
     var_bsize = (int *)xalloc((long)cap_vars * 4);
@@ -1236,7 +1292,8 @@ static int alloc_parse_tables(void) {
     sig_pfsig = xalloc((long)cap_sigs * 8);
     if (!node_kind || !node_val || !node_lhs || !node_rhs ||
         !node_next || !node_etype || !node_qual_bits ||
-        !var_names || !var_name_len || !var_owner || !var_file ||
+        !var_names || !var_name_len || !var_owner || !var_scope ||
+        !var_file ||
         !var_slot || !var_bsize || !var_etype || !var_struct ||
         !var_plevel || !var_fsig || !var_qual || !var_init_kind ||
         !var_init_val || !func_nlocals || !func_names ||
@@ -1269,6 +1326,7 @@ static int alloc_parse_tables2(void) {
     arr_fsig = xalloc(cap_arrs);
     arr_qual = xalloc(cap_arrs);
     arr_owner = (int *)xalloc((long)cap_arrs * 4);
+    arr_scope = (int *)xalloc((long)cap_arrs * 4);
     arr_off = (int *)xalloc((long)cap_arrs * 4);
     arr_foff = (int *)xalloc((long)cap_arrs * 4);
     arr_addr = (unsigned int *)xalloc((long)cap_arrs * 4);
@@ -1287,7 +1345,8 @@ static int alloc_parse_tables2(void) {
     econ_val = (int *)xalloc((long)cap_econ * 4);
     if (!arr_names || !arr_name_len || !arr_size || !arr_cols ||
         !arr_esize || !arr_etype || !arr_struct || !arr_plevel ||
-        !arr_fsig || !arr_qual || !arr_owner || !arr_off ||
+        !arr_fsig || !arr_qual || !arr_owner || !arr_scope ||
+        !arr_off ||
         !arr_foff || !arr_addr || !arr_init_off || !arr_init_cnt ||
         !arr_init_pool || !arr_fref_off || !arr_fref_func ||
         !str_pool || !str_off || !str_len || !str_addr ||
@@ -3284,7 +3343,10 @@ static int parse_body(void) {
     skip_spaces();
     if (*cur == '{') {
         cur++;
-        return parse_stmt_list(1);
+        scope_enter();
+        int body = parse_stmt_list(1);
+        scope_exit();
+        return body;
     }
     int s = parse_stmt();
     if (s < 0)
@@ -3296,9 +3358,11 @@ static int parse_stmt(void) {
     skip_spaces();
     if (*cur == '{') {
         /* 裸のブロック (v25): { 文の並び } 自体が文になる。
-         * 中身の並びをそのまま返す */
+         * 中身の並びをそのまま返す。スコープを作る (v73) */
         cur++;
+        scope_enter();
         int body = parse_stmt_list(1);
+        scope_exit();
         if (body == -2)
             return -1;
         return body;
@@ -3530,6 +3594,7 @@ static int parse_stmt(void) {
         }
         cur++;
         parse_switch_depth++;
+        scope_enter();
         int groups = -1;
         int gtail = -1;
         int group = -1;   /* 今の NODE_CASE */
@@ -3638,6 +3703,7 @@ static int parse_stmt(void) {
                 stail = node_next[stail];
         }
         parse_switch_depth--;
+        scope_exit();
         if (failed)
             return -1;
         return new_node(NODE_SWITCH, 0, cond, groups);
