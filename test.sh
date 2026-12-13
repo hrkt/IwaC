@@ -81,13 +81,61 @@ fail() {
     exit 1
 }
 
+# QEMU で実行し、期待の出力が見えたらすぐ止める。
+# プログラムは main から戻っても回り続けるため、
+# timeout 任せだと毎回上限まで待ってしまう
+# (check_run / check_tail 合わせて 250 回以上あり、
+# 待ちだけで 10 分を超えていた)。
+#   run_qemu バイナリ ログ 方式 期待 上限秒
+# 方式 tail: ログの末尾が期待と一致したら止める
+# 方式 grep: ログに期待の文字列が現れたら止める
+# 一致した後、少し待って出力が増えていないことも
+# 確かめる (後から余分な出力が来る場合を拾うため)
+run_qemu() {
+    rq_bin=$1; rq_log=$2; rq_mode=$3; rq_expect=$4; rq_limit=$5
+    rm -f "$rq_log"
+    "$QEMU" -machine virt -bios default -kernel "$rq_bin" \
+        -m 128M -display none -monitor none -serial "file:$rq_log" \
+        >/dev/null 2>&1 &
+    rq_pid=$!
+    rq_n=${#rq_expect}
+    rq_waited=0
+    rq_max=$((rq_limit * 20))
+    while [ $rq_waited -lt $rq_max ]; do
+        if [ -f "$rq_log" ]; then
+            if [ "$rq_mode" = tail ]; then
+                if [ "$(tail -c "$rq_n" "$rq_log" 2>/dev/null)" = "$rq_expect" ]; then
+                    break
+                fi
+            else
+                if grep -aqF "$rq_expect" "$rq_log" 2>/dev/null; then
+                    break
+                fi
+            fi
+        fi
+        kill -0 $rq_pid 2>/dev/null || break
+        sleep 0.05
+        rq_waited=$((rq_waited + 1))
+    done
+    if [ $rq_waited -lt $rq_max ]; then
+        rq_size1=$(wc -c < "$rq_log" 2>/dev/null || echo 0)
+        sleep 0.1
+        rq_size2=$(wc -c < "$rq_log" 2>/dev/null || echo 0)
+        if [ "$rq_size1" != "$rq_size2" ]; then
+            # まだ出力が増えている。少しだけ待ってから止める
+            sleep 0.2
+        fi
+    fi
+    kill $rq_pid 2>/dev/null
+    wait $rq_pid 2>/dev/null || true
+}
+
+
 # --- バイナリを指定して QEMU で実行し、シリアルの最後の1バイトを
 #     期待値と比べる ---
 check_run() {
     bin=$1; expect=$2; label=$3
-    timeout 3 "$QEMU" -machine virt -bios default -kernel "$bin" \
-        -m 128M -display none -monitor none -serial "file:$TMP/serial.log" \
-        >/dev/null 2>&1 || true
+    run_qemu "$bin" "$TMP/serial.log" tail "$expect" 3
     last=$(tail -c 1 "$TMP/serial.log")
     if [ "$last" != "$expect" ]; then
         fail "$label: 最後の1バイトが '$last' (期待は '$expect')"
@@ -177,9 +225,7 @@ check_error 's="Hi; *s' "文字列が閉じていない"
 # 複数バイトの出力は「シリアルの末尾が期待の文字列と一致するか」で見る
 check_tail() {
     bin=$1; expect=$2; label=$3
-    timeout 3 "$QEMU" -machine virt -bios default -kernel "$bin" \
-        -m 128M -display none -monitor none -serial "file:$TMP/serial.log" \
-        >/dev/null 2>&1 || true
+    run_qemu "$bin" "$TMP/serial.log" tail "$expect" 3
     n=${#expect}
     last=$(tail -c "$n" "$TMP/serial.log")
     if [ "$last" != "$expect" ]; then
@@ -322,9 +368,7 @@ check_tail "$TMP/v10.bin" 'file' "v10: ファイル入力 (改行・コメント
 # (末尾の改行はシェルの変数代入で消えてしまうので、
 #  check_tail ではなくログ全体から探して確かめる)
 "$IWAC" --bare examples/hello.c > "$TMP/hello.bin"
-timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/hello.bin" \
-    -m 128M -display none -monitor none -serial "file:$TMP/serial.log" \
-    >/dev/null 2>&1 || true
+run_qemu "$TMP/hello.bin" "$TMP/serial.log" grep 'Hello, World!' 3
 if grep -q 'Hello, World!' "$TMP/serial.log"; then
     echo "ok: v10: examples/hello.c → 'Hello, World!' が出た"
 else
@@ -5306,9 +5350,7 @@ int main(void) {
 }
 EOF
 "$IWAC" --bare -I libc "$TMP/libc_hello.c" libc/stdio.c libc/string.c "$TMP/libc_memio.c" > "$TMP/libc_hello.bin" || fail "libc: hello world が訳せない"
-timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_hello.bin" \
-    -m 128M -display none -monitor none -serial "file:$TMP/libc_serial.log" \
-    >/dev/null 2>&1 || true
+run_qemu "$TMP/libc_hello.bin" "$TMP/libc_serial.log" grep 'Hello, World!' 3
 grep -q 'Hello, World!' "$TMP/libc_serial.log" || fail "libc: hello world が出ていない"
 echo "ok: libc: hello world そのまま"
 
@@ -5481,9 +5523,7 @@ int main(void) {
 }
 EOF
 "$IWAC" --bare -I libc "$TMP/libc_fmt.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c "$TMP/libc_memio.c" > "$TMP/libc_fmt.bin" || fail "libc: マトリクスが訳せない"
-timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_fmt.bin" \
-    -m 128M -display none -monitor none -serial "file:$TMP/libc_fmt.log" \
-    >/dev/null 2>&1 || true
+run_qemu "$TMP/libc_fmt.bin" "$TMP/libc_fmt.log" grep 'ALL OK' 3
 grep -qx 'ALL OK' "$TMP/libc_fmt.log" || fail "libc: snprintf マトリクスと文字列系 73 件が通っていない"
 echo "ok: libc: snprintf マトリクスと文字列系 73 件"
 
@@ -5625,9 +5665,7 @@ int main(void) {
 }
 EOF
 "$IWAC" --bare -I libc "$TMP/libc_file.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c "$TMP/libc_memio.c" > "$TMP/libc_file.bin" || fail "libc: FILE の検証が訳せない"
-timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_file.bin" \
-    -m 128M -display none -monitor none -serial "file:$TMP/libc_file.log" \
-    >/dev/null 2>&1 || true
+run_qemu "$TMP/libc_file.bin" "$TMP/libc_file.log" grep 'ALL OK' 3
 grep -qx 'ALL OK' "$TMP/libc_file.log" || fail "libc: FILE / getopt の検証が通っていない"
 grep -qx 'prog: nope.txt: No such file or directory' "$TMP/libc_file.log" || fail "libc: warn の表示が違う"
 grep -qx 'prog: plain 7' "$TMP/libc_file.log" || fail "libc: warnx の表示が違う"
@@ -5666,9 +5704,7 @@ int main(void) {
 #include "wc.c"
 EOF
 "$IWAC" --bare -I libc -I examples "$TMP/libc_wc.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c "$TMP/libc_memio.c" > "$TMP/libc_wc.bin" || fail "libc: wc が訳せない"
-timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_wc.bin" \
-    -m 128M -display none -monitor none -serial "file:$TMP/libc_wc.log" \
-    >/dev/null 2>&1 || true
+run_qemu "$TMP/libc_wc.bin" "$TMP/libc_wc.log" grep '[exit 0]' 3
 grep -qx '       2       5      24 a.txt' "$TMP/libc_wc.log" || fail "libc: wc の a.txt の数が違う"
 grep -qx '       1       1       4 b.txt' "$TMP/libc_wc.log" || fail "libc: wc の b.txt の数が違う"
 grep -qx '       3       6      28 total' "$TMP/libc_wc.log" || fail "libc: wc の total が違う"
@@ -5707,9 +5743,7 @@ int main(void) {
 #include "wc.c"
 EOF
 "$IWAC" --bare -I libc -I examples "$TMP/libc_wc2.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c "$TMP/libc_memio.c" > "$TMP/libc_wc2.bin" || fail "libc: wc (-l) が訳せない"
-timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_wc2.bin" \
-    -m 128M -display none -monitor none -serial "file:$TMP/libc_wc2.log" \
-    >/dev/null 2>&1 || true
+run_qemu "$TMP/libc_wc2.bin" "$TMP/libc_wc2.log" grep '[exit 1]' 3
 grep -qx '       2 a.txt' "$TMP/libc_wc2.log" || fail "libc: wc -l の数が違う"
 grep -qx 'wc: nope.txt: No such file or directory' "$TMP/libc_wc2.log" || fail "libc: wc の warn が違う"
 grep -qx '\[exit 1\]' "$TMP/libc_wc2.log" || fail "libc: wc の終了ステータス (1) が違う"
@@ -5876,9 +5910,7 @@ int main(void) {
 }
 EOF
 "$IWAC" --bare -I libc "$TMP/libc_malloc.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_malloc.bin" || fail "libc: malloc の検証が訳せない"
-timeout 5 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_malloc.bin" \
-    -m 128M -display none -monitor none -serial "file:$TMP/libc_malloc.log" \
-    >/dev/null 2>&1 || true
+run_qemu "$TMP/libc_malloc.bin" "$TMP/libc_malloc.log" grep '[exit 0]' 5
 grep -qx 'ALL OK' "$TMP/libc_malloc.log" || fail "libc: malloc 一族の結果が違う ($(grep -a FAIL "$TMP/libc_malloc.log" | head -1))"
 grep -qx '\[exit 0\]' "$TMP/libc_malloc.log" || fail "libc: malloc 検証の終了ステータスが違う"
 echo "ok: libc: malloc 一族"
