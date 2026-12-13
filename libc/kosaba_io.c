@@ -44,11 +44,11 @@ long read(int fd, void *buf, size_t count) {
 int open(char *path, int flags) {
     int fd;
     if (flags & O_CREAT) {
-        /* create は同名があれば空にする。
-         * O_APPEND のときは開いて末尾へ寄せる
-         * (既存の中身は消えてしまう。OS に
-         * 追記専用の口が無いための割り切り) */
-        fd = syscall3(9, path, 0, 0);
+        /* create の第2引数: 0 = 同名があれば空に
+         * する、1 = 中身を保って書き込み用に開く
+         * (Nish リダイレクト段2で OS に入った)。
+         * O_APPEND は中身を保って末尾へ寄せる */
+        fd = syscall3(9, path, (flags & O_APPEND) ? 1 : 0, 0);
         if (fd >= 0 && (flags & O_APPEND))
             syscall3(17, fd, 0, 2);
     } else {
