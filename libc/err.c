@@ -12,6 +12,15 @@
 
 char *__progname = "prog";
 
+/* スタートアップ (v78): iwac の入口が main の前に
+ * 呼ぶ約束 (kosaba_init)。BSD の crt0 が __progname
+ * に argv[0] を入れるのと同じ仕事を、ここでやる。
+ * 移植する側は何もしなくてよい */
+void kosaba_init(int argc, char *argv[]) {
+    if (argc > 0 && argv[0] != NULL)
+        __progname = argv[0];
+}
+
 static void vwarn(char *fmt, va_list ap, int use_errno) {
     int saved;
     saved = errno;

@@ -1,3 +1,14 @@
+## 2026-12-14: v78 kosaba_init と __progname
+
+BSD の crt0 が __progname に argv[0] を入れる
+仕事を、移植側 (wc) に書かせていた。入口の
+約束 kosaba_flush と対になる kosaba_init
+(argc, argv) を足し、main の前に呼ぶ。
+libc の err.c が kosaba_init で __progname を
+設定する。wc.c から代入が消えた。
+分割コンパイルで定義が別ファイルにある形は
+未対応 (callopt の一般化が要る)。
+
 ## 2026-12-14: v77 二重添字
 
 argv[i][0] や args[1][0] が読めなかった。

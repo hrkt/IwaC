@@ -11,7 +11,6 @@
  *   - fstat で大きさだけ取る近道は外し、読んで数える
  *   - -h (fmt_scaled) は外した
  *   - open は引数2つ
- *   - __progname は main の頭で argv[0] を入れる
  *   - 連鎖代入、(void) キャスト、コンマ区切りの
  *     宣言、条件の中の代入は v75 で読めるように
  *     なったので、元の形に戻した
@@ -78,8 +77,6 @@ void cnt(char *);
 int main(int argc, char *argv[])
 {
 	int ch;
-
-	__progname = argv[0];
 
 	(void)setlocale(LC_ALL, "");
 

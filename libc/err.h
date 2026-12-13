@@ -2,8 +2,9 @@
  *
  * BSD の warn / err 一族。表示は stderr へ
  * 「プログラム名: メッセージ: 理由」の形。
- * プログラム名は __progname (利用者が argv[0]
- * を入れる。入れなければ "prog")。
+ * プログラム名は __progname。スタートアップ
+ * (kosaba_init) が argv[0] を入れる。main を
+ * 直接呼ぶ検証などでは "prog" のまま。
  */
 #ifndef ERR_H
 #define ERR_H

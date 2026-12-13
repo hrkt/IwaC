@@ -1892,6 +1892,48 @@ static int gen_all(void) {
          * main を呼べば main のプロローグが枠へ写す。
          * ベアメタルでは引数の届け先が無いので、main に
          * 引数があっても値は不定 (従来どおり) */
+        if (target_kosaba) {
+            /* kosaba_init の約束 (v78): プログラムが
+             * kosaba_init(argc, argv) を持っていれば、
+             * main の前に1回呼ぶ。libc のスタート
+             * アップ (__progname への argv[0] の
+             * 設定など) の置き場所。argc / argv は
+             * main にも要るので退避してから呼ぶ。
+             * 分割コンパイルで定義が別ファイルに
+             * ある形はまだ扱わない (kosaba_flush の
+             * callopt の一般化が要る) */
+            int init_f = -1;
+            for (int f = 0; f < nfunc; f++) {
+                if (!func_has_body[f])
+                    continue;
+                if (func_name_len[f] != 11)
+                    continue;
+                if (func_names[f * 32 + 0] == 'k' &&
+                    func_names[f * 32 + 1] == 'o' &&
+                    func_names[f * 32 + 2] == 's' &&
+                    func_names[f * 32 + 3] == 'a' &&
+                    func_names[f * 32 + 4] == 'b' &&
+                    func_names[f * 32 + 5] == 'a' &&
+                    func_names[f * 32 + 6] == '_' &&
+                    func_names[f * 32 + 7] == 'i' &&
+                    func_names[f * 32 + 8] == 'n' &&
+                    func_names[f * 32 + 9] == 'i' &&
+                    func_names[f * 32 + 10] == 't') {
+                    init_f = f;
+                    break;
+                }
+            }
+            if (init_f >= 0) {
+                asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
+                asm_push(OP_SD, 0, REG_SP, REG_A0, 0);
+                asm_push(OP_SD, 0, REG_SP, REG_A1, 8);
+                asm_push(OP_JAL, REG_RA, 0, 0,
+                         -(init_f + 1));
+                asm_push(OP_LD, REG_A0, REG_SP, 0, 0);
+                asm_push(OP_LD, REG_A1, REG_SP, 0, 8);
+                asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
+            }
+        }
         asm_push(OP_JAL, REG_RA, 0, 0, -(prog_main + 1));
         if (target_kosaba) {
             /* main から戻った後 (v29): 終了ステータス

@@ -5807,6 +5807,7 @@ cat > "$TMP/libc_wc.c" <<'EOF'
 #include <string.h>
 
 int wc_main(int argc, char **argv);
+void kosaba_init(int argc, char **argv);
 
 static void make_file(char *name, char *content) {
     FILE *fp;
@@ -5823,6 +5824,7 @@ int main(void) {
     argv[1] = "a.txt";
     argv[2] = "b.txt";
     argv[3] = NULL;
+    kosaba_init(3, argv);
     wc_main(3, argv);
     return 0;
 }
@@ -5845,6 +5847,7 @@ cat > "$TMP/libc_wc2.c" <<'EOF'
 #include <string.h>
 
 int wc_main(int argc, char **argv);
+void kosaba_init(int argc, char **argv);
 
 static void make_file(char *name, char *content) {
     FILE *fp;
@@ -5862,6 +5865,7 @@ int main(void) {
     argv[2] = "a.txt";
     argv[3] = "nope.txt";
     argv[4] = NULL;
+    kosaba_init(4, argv);
     wc_main(4, argv);
     return 0;
 }
