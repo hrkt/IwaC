@@ -1,0 +1,31 @@
+/* unistd.h -- POSIX の小物 (設計は doc/libc.md)
+ *
+ * fd の読み書きと getopt。fd 0/1/2 は
+ * コンソール入力 / 出力 / エラー出力として
+ * OS が予約している (KosabaOS の stderr
+ * 設計段1)。
+ */
+#ifndef UNISTD_H
+#define UNISTD_H
+
+#include <stddef.h>
+
+#define STDIN_FILENO 0
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
+
+long read(int fd, void *buf, size_t count);
+long write(int fd, void *buf, size_t count);
+int close(int fd);
+long lseek(int fd, long offset, int whence);
+void _exit(int status);
+
+/* 仮定義で宣言する (errno.h の注記参照) */
+char *optarg;
+int optind;
+int opterr;
+int optopt;
+
+int getopt(int argc, char **argv, char *optstring);
+
+#endif

@@ -2024,13 +2024,17 @@ static int parse_postfix_expr(void) {
             tf = var_fsig[v];
         } else if (k == NODE_CALL) {
             int f = node_val[node];
-            ts = func_ret_struct[f] - 1;
-            tp = ts >= 0 ? 1 : 0;
+            ts = sig_ret_struct[func_sig[f]] - 1;
+            tp = sig_ret_plevel[func_sig[f]];
+            if (ts >= 0 && tp == 0)
+                tp = 1;  /* 値返しは置き場の住所として扱う */
             tf = sig_ret_fsig[func_sig[f]];
         } else if (k == NODE_ICALL) {
             int s = node_val[node];
             ts = sig_ret_struct[s] - 1;
-            tp = ts >= 0 ? 1 : sig_ret_plevel[s];
+            tp = sig_ret_plevel[s];
+            if (ts >= 0 && tp == 0)
+                tp = 1;
             tf = sig_ret_fsig[s];
         } else if (k == NODE_FADDR) {
             tf = func_sig[node_val[node]] + 1;
@@ -2141,7 +2145,9 @@ static int parse_postfix_expr(void) {
                 return -1;
             /* 戻り値の型で追跡を続ける */
             ts = sig_ret_struct[sig] - 1;
-            tp = ts >= 0 ? 1 : sig_ret_plevel[sig];
+            tp = sig_ret_plevel[sig];
+            if (ts >= 0 && tp == 0)
+                tp = 1;
             tf = sig_ret_fsig[sig];
             tarr = 0;
             continue;
@@ -2994,8 +3000,11 @@ static int parse_funcdef(void) {
     int ret_pl = parse_type_plevel;   /* 署名用に控える (v44) */
     int ret_st = parse_type_struct;
     int ret_fs = parse_type_fsig;
-    func_ret_struct[f] = parse_type_struct + 1;  /* 戻り値の構造体 (v37、
-                                                  * v45 で値返しを解禁) */
+    /* 戻り値の構造体 (v37、v45 で値返しを解禁)。
+     * ポインタ段数が 1 以上なら構造体へのポインタ
+     * 返しで、値返し (sret) ではない (v71。FILE *
+     * fopen のような形がこれ) */
+    func_ret_struct[f] = ret_pl == 0 ? parse_type_struct + 1 : 0;
     if (!expect_char('(', "関数名の後には ( が必要です"))
         return 0;
     /* 引数はまず「型と名前」を集めるだけにする。変数

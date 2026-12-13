@@ -1,6 +1,6 @@
 /* stdlib.h -- 汎用ユーティリティ (設計は doc/libc.md)
  *
- * 段1 は atoi / abs / exit。malloc 一族は段2。
+ * atoi / abs / exit。malloc 一族は後の段。
  * abs はワード幅 (IwaC の int は 8 バイト)。
  */
 #ifndef STDLIB_H

@@ -1504,10 +1504,15 @@ static int value_struct(int node) {
             return smem_struct[node_val[b]];
         return 0;
     }
-    if (k == NODE_CALL)
-        return sig_ret_struct[func_sig[node_val[node]]];
-    if (k == NODE_ICALL)
-        return sig_ret_struct[node_val[node]];
+    if (k == NODE_CALL) {
+        int s = func_sig[node_val[node]];
+        /* 構造体へのポインタ返し (v71) は値ではない */
+        return sig_ret_plevel[s] == 0 ? sig_ret_struct[s] : 0;
+    }
+    if (k == NODE_ICALL) {
+        int s = node_val[node];
+        return sig_ret_plevel[s] == 0 ? sig_ret_struct[s] : 0;
+    }
     return 0;
 }
 
@@ -1537,7 +1542,7 @@ static int struct_slots(int tag) {
 static int call_b_mode(int sig) {
     if (sig_variadic[sig])
         return 1;  /* 可変長 (v66) も引数領域で呼ぶ */
-    if (sig_ret_struct[sig] > 0)
+    if (sig_ret_struct[sig] > 0 && sig_ret_plevel[sig] == 0)
         return 1;
     for (int i = 0; i < sig_nparams[sig]; i++)
         if (sig_pstruct[sig * 8 + i] > 0 && sig_pplevel[sig * 8 + i] == 0)
@@ -1554,7 +1559,8 @@ static int arg_slots(int sig, int i) {
 
 /* 引数領域の全スロット数 (sret のスロットを含む、v45) */
 static int call_total_slots(int sig) {
-    int n = sig_ret_struct[sig] > 0 ? 1 : 0;
+    int n = sig_ret_struct[sig] > 0 &&
+            sig_ret_plevel[sig] == 0 ? 1 : 0;
     for (int i = 0; i < sig_nparams[sig]; i++)
         n += arg_slots(sig, i);
     return n;
@@ -1762,7 +1768,8 @@ static int gen_expr(int node) {
              * ここではスカラを返すものだけを扱う
              * (構造体の戻り値は代入・引数・return の
              * 位置で gen_b_call が直接受ける) */
-            if (sig_ret_struct[func_sig[node_val[node]]] > 0) {
+            if (sig_ret_struct[func_sig[node_val[node]]] > 0 &&
+                sig_ret_plevel[func_sig[node_val[node]]] == 0) {
                 errmsg = "構造体の戻り値は代入・引数・return の位置で使ってください";
                 return 0;
             }
@@ -1817,7 +1824,8 @@ static int gen_expr(int node) {
     if (node_kind[node] == NODE_ICALL) {
         if (call_b_mode(node_val[node])) {
             /* B 方式 (v45): 直接呼び出しと同じ扱い */
-            if (sig_ret_struct[node_val[node]] > 0) {
+            if (sig_ret_struct[node_val[node]] > 0 &&
+                sig_ret_plevel[node_val[node]] == 0) {
                 errmsg = "構造体の戻り値は代入・引数・return の位置で使ってください";
                 return 0;
             }
@@ -3096,7 +3104,8 @@ static int gen_b_call(int node, int mode) {
     int is_call = node_kind[node] == NODE_CALL;
     int sig = is_call ? func_sig[node_val[node]] : node_val[node];
     int args = is_call ? node_lhs[node] : node_rhs[node];
-    int has_sret = sig_ret_struct[sig] > 0;
+    int has_sret = sig_ret_struct[sig] > 0 &&
+                   sig_ret_plevel[sig] == 0;
     int total = call_total_slots(sig);
     if (sig_variadic[sig]) {
         /* 可変長 (v66): スロット数は実際の引数の数

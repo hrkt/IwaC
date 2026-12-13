@@ -1,11 +1,11 @@
-/* stdio.c -- printf 一族 (設計は doc/libc.md)
+/* stdio.c -- printf 一族と FILE (設計は doc/libc.md)
  *
  * 書式の解釈と整形は fmt_core が1か所で担い、
  * 出力先は struct fmt_out で切り替える:
  *   buf != NULL: snprintf の宛先 (cap は終端の
  *                0 込みの容量。あふれた分は
  *                数えるだけ)
- *   buf == NULL: fd へ write で出す (printf)
+ *   buf == NULL: FILE へ fwrite で出す
  * 戻り値は「出力した (はずの) 長さ」で、
  * snprintf の約束に合わせる。
  *
@@ -14,17 +14,413 @@
  * t) は受け付けて読み飛ばし、どれもワードと
  * して扱う。%c は格上げ済みの int32 を読む。
  * %f は浮動小数点段2のときに足す。
+ *
+ * FILE は malloc がまだ無いので静的な表に
+ * 置く (最大 8 本、バッファ 512 バイト)。
+ * stdout は行バッファ、stderr はバッファ
+ * なし、他はフルバッファ。exit で全部
+ * フラッシュする。
  */
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <stdlib.h>
 
-long write(int fd, char *buf, long len);
+#define FILE_READ 1
+#define FILE_WRITE 2
+#define FILE_EOF 4
+#define FILE_ERR 8
+#define FILE_LINEBUF 16
+#define FILE_NOBUF 32
+#define FILE_OPEN 64
+
+#define NFILE 8
+#define FILE_BUFSIZE 512
+
+FILE __file_table[NFILE];
+static char file_bufs[NFILE][FILE_BUFSIZE];
+static int file_inited;
+
+static void file_init(void) {
+    int i;
+    if (file_inited)
+        return;
+    file_inited = 1;
+    for (i = 0; i < NFILE; i++) {
+        __file_table[i].fd = -1;
+        __file_table[i].flags = 0;
+        __file_table[i].buf = file_bufs[i];
+        __file_table[i].cap = FILE_BUFSIZE;
+        __file_table[i].pos = 0;
+        __file_table[i].len = 0;
+    }
+    __file_table[0].fd = 0;
+    __file_table[0].flags = FILE_OPEN | FILE_READ;
+    __file_table[1].fd = 1;
+    __file_table[1].flags = FILE_OPEN | FILE_WRITE | FILE_LINEBUF;
+    __file_table[2].fd = 2;
+    __file_table[2].flags = FILE_OPEN | FILE_WRITE | FILE_NOBUF;
+}
+
+/* バッファに溜まった書き込み分を fd へ出す */
+static int file_flush_buf(FILE *fp) {
+    long done;
+    if (fp->pos == 0)
+        return 0;
+    done = 0;
+    while (done < fp->pos) {
+        long n;
+        char *b;
+        b = fp->buf;
+        n = write(fp->fd, b + done, fp->pos - done);
+        if (n <= 0) {
+            fp->flags = fp->flags | FILE_ERR;
+            fp->pos = 0;
+            return EOF;
+        }
+        done = done + n;
+    }
+    fp->pos = 0;
+    return 0;
+}
+
+int fflush(FILE *fp) {
+    int i;
+    int r;
+    file_init();
+    if (fp != NULL) {
+        if (fp->flags & FILE_WRITE)
+            return file_flush_buf(fp);
+        return 0;
+    }
+    r = 0;
+    for (i = 0; i < NFILE; i++) {
+        if ((__file_table[i].flags & FILE_OPEN) &&
+            (__file_table[i].flags & FILE_WRITE)) {
+            if (file_flush_buf(&__file_table[i]) != 0)
+                r = EOF;
+        }
+    }
+    return r;
+}
+
+FILE *fopen(char *path, char *mode) {
+    int i;
+    int fd;
+    int flags;
+    int oflags;
+    file_init();
+    flags = 0;
+    oflags = 0;
+    if (mode[0] == 'r') {
+        flags = FILE_READ;
+        oflags = O_RDONLY;
+    } else if (mode[0] == 'w') {
+        flags = FILE_WRITE;
+        oflags = O_WRONLY | O_CREAT | O_TRUNC;
+    } else if (mode[0] == 'a') {
+        flags = FILE_WRITE;
+        oflags = O_WRONLY | O_CREAT | O_APPEND;
+    } else {
+        errno = EINVAL;
+        return NULL;
+    }
+    for (i = 1; mode[i] != 0; i++) {
+        if (mode[i] == '+')
+            flags = flags | FILE_READ | FILE_WRITE;
+    }
+    fd = open(path, oflags);
+    if (fd < 0)
+        return NULL;
+    for (i = 0; i < NFILE; i++) {
+        if (!(__file_table[i].flags & FILE_OPEN)) {
+            __file_table[i].fd = fd;
+            __file_table[i].flags = FILE_OPEN | flags;
+            __file_table[i].pos = 0;
+            __file_table[i].len = 0;
+            return &__file_table[i];
+        }
+    }
+    close(fd);
+    errno = ENOMEM;
+    return NULL;
+}
+
+int fclose(FILE *fp) {
+    int r;
+    file_init();
+    r = 0;
+    if (fp->flags & FILE_WRITE) {
+        if (file_flush_buf(fp) != 0)
+            r = EOF;
+    }
+    if (close(fp->fd) != 0)
+        r = EOF;
+    fp->fd = -1;
+    fp->flags = 0;
+    fp->pos = 0;
+    fp->len = 0;
+    return r;
+}
+
+int ferror(FILE *fp) {
+    file_init();
+    return (fp->flags & FILE_ERR) != 0;
+}
+
+int feof(FILE *fp) {
+    file_init();
+    return (fp->flags & FILE_EOF) != 0;
+}
+
+/* 読みバッファを補充する。読めたら 1、
+ * 終端か失敗なら 0 */
+static int file_fill(FILE *fp) {
+    long n;
+    char *b;
+    b = fp->buf;
+    n = read(fp->fd, b, fp->cap);
+    if (n > 0) {
+        fp->pos = 0;
+        fp->len = n;
+        return 1;
+    }
+    fp->pos = 0;
+    fp->len = 0;
+    if (n == 0)
+        fp->flags = fp->flags | FILE_EOF;
+    else
+        fp->flags = fp->flags | FILE_ERR;
+    return 0;
+}
+
+int fgetc(FILE *fp) {
+    char *b;
+    int c;
+    file_init();
+    if (fp->pos >= fp->len) {
+        if (!file_fill(fp))
+            return EOF;
+    }
+    b = fp->buf;
+    c = b[fp->pos];
+    fp->pos = fp->pos + 1;
+    return c;
+}
+
+int getchar(void) {
+    return fgetc(stdin);
+}
+
+char *fgets(char *s, int size, FILE *fp) {
+    int i;
+    int c;
+    file_init();
+    if (size <= 0)
+        return NULL;
+    i = 0;
+    while (i < size - 1) {
+        c = fgetc(fp);
+        if (c == EOF)
+            break;
+        s[i] = c;
+        i = i + 1;
+        if (c == 10)
+            break;
+    }
+    if (i == 0)
+        return NULL;
+    s[i] = 0;
+    return s;
+}
+
+size_t fread(void *ptr, size_t size, size_t nmemb, FILE *fp) {
+    char *dst;
+    long total;
+    long done;
+    file_init();
+    if (size == 0 || nmemb == 0)
+        return 0;
+    dst = ptr;
+    total = size * nmemb;
+    done = 0;
+    while (done < total) {
+        long avail;
+        long want;
+        long k;
+        char *b;
+        if (fp->pos >= fp->len) {
+            /* 大きい読みはバッファを経由しない */
+            if (total - done >= fp->cap) {
+                long n;
+                n = read(fp->fd, dst + done, total - done);
+                if (n > 0) {
+                    done = done + n;
+                    continue;
+                }
+                if (n == 0)
+                    fp->flags = fp->flags | FILE_EOF;
+                else
+                    fp->flags = fp->flags | FILE_ERR;
+                break;
+            }
+            if (!file_fill(fp))
+                break;
+        }
+        avail = fp->len - fp->pos;
+        want = total - done;
+        if (want > avail)
+            want = avail;
+        b = fp->buf;
+        for (k = 0; k < want; k++)
+            dst[done + k] = b[fp->pos + k];
+        fp->pos = fp->pos + want;
+        done = done + want;
+    }
+    return done / size;
+}
+
+int fputc(int c, FILE *fp) {
+    char *b;
+    file_init();
+    if (fp->flags & FILE_NOBUF) {
+        char ch;
+        ch = c;
+        if (write(fp->fd, &ch, 1) != 1) {
+            fp->flags = fp->flags | FILE_ERR;
+            return EOF;
+        }
+        return c;
+    }
+    b = fp->buf;
+    b[fp->pos] = c;
+    fp->pos = fp->pos + 1;
+    if (fp->pos >= fp->cap ||
+        ((fp->flags & FILE_LINEBUF) && c == 10)) {
+        if (file_flush_buf(fp) != 0)
+            return EOF;
+    }
+    return c;
+}
+
+size_t fwrite(void *ptr, size_t size, size_t nmemb, FILE *fp) {
+    char *src;
+    long total;
+    long done;
+    file_init();
+    if (size == 0 || nmemb == 0)
+        return 0;
+    src = ptr;
+    total = size * nmemb;
+    done = 0;
+    if (fp->flags & FILE_NOBUF) {
+        while (done < total) {
+            long n;
+            n = write(fp->fd, src + done, total - done);
+            if (n <= 0) {
+                fp->flags = fp->flags | FILE_ERR;
+                break;
+            }
+            done = done + n;
+        }
+        return done / size;
+    }
+    while (done < total) {
+        long room;
+        long want;
+        long k;
+        char *b;
+        int has_nl;
+        if (fp->pos >= fp->cap) {
+            if (file_flush_buf(fp) != 0)
+                break;
+        }
+        room = fp->cap - fp->pos;
+        want = total - done;
+        if (want > room)
+            want = room;
+        b = fp->buf;
+        has_nl = 0;
+        for (k = 0; k < want; k++) {
+            b[fp->pos + k] = src[done + k];
+            if (src[done + k] == 10)
+                has_nl = 1;
+        }
+        fp->pos = fp->pos + want;
+        done = done + want;
+        if (fp->pos >= fp->cap ||
+            ((fp->flags & FILE_LINEBUF) && has_nl)) {
+            if (file_flush_buf(fp) != 0)
+                break;
+        }
+    }
+    return done / size;
+}
+
+int fputs(char *s, FILE *fp) {
+    long n;
+    n = strlen(s);
+    if (fwrite(s, 1, n, fp) != n)
+        return EOF;
+    return 0;
+}
+
+int fseek(FILE *fp, long offset, int whence) {
+    long r;
+    file_init();
+    if (fp->flags & FILE_WRITE) {
+        if (file_flush_buf(fp) != 0)
+            return -1;
+    }
+    /* 読みバッファの残り分だけ現在位置を戻す */
+    if (whence == SEEK_CUR && fp->len > fp->pos)
+        offset = offset - (fp->len - fp->pos);
+    r = lseek(fp->fd, offset, whence);
+    if (r < 0)
+        return -1;
+    fp->pos = 0;
+    fp->len = 0;
+    fp->flags = fp->flags & ~FILE_EOF;
+    return 0;
+}
+
+long ftell(FILE *fp) {
+    long r;
+    file_init();
+    if (fp->flags & FILE_WRITE) {
+        if (file_flush_buf(fp) != 0)
+            return -1;
+    }
+    r = lseek(fp->fd, 0, SEEK_CUR);
+    if (r < 0)
+        return -1;
+    if (fp->len > fp->pos)
+        r = r - (fp->len - fp->pos);
+    return r;
+}
+
+/* KosabaOS 向け入口のフック (iwac の約束):
+ * main から戻った後、exit の前に呼ばれる。
+ * 改行で終わらない printf もここで出る */
+void kosaba_flush(void) {
+    fflush(NULL);
+}
+
+void exit(int status) {
+    fflush(NULL);
+    _exit(status);
+    /* 戻らないはず。戻ってきたら止まる */
+    while (1) {
+    }
+}
 
 struct fmt_out {
     char *buf;
     long cap;
     long len;
-    int fd;
+    FILE *fp;
     char tmp[128];
     int tused;
 };
@@ -42,8 +438,8 @@ struct fmt_spec {
 };
 
 static void fmt_flush(struct fmt_out *o) {
-    if (o->tused > 0) {
-        write(o->fd, o->tmp, o->tused);
+    if (o->tused > 0 && o->fp != NULL) {
+        fwrite(o->tmp, 1, o->tused, o->fp);
         o->tused = 0;
     }
 }
@@ -312,7 +708,7 @@ int vsnprintf(char *buf, size_t n, char *fmt, va_list ap) {
     o.buf = buf;
     o.cap = n;
     o.len = 0;
-    o.fd = 1;
+    o.fp = NULL;
     o.tused = 0;
     len = fmt_core(&o, fmt, ap);
     if (n > 0) {
@@ -343,17 +739,31 @@ int sprintf(char *buf, char *fmt, ...) {
     return len;
 }
 
-int printf(char *fmt, ...) {
+int vfprintf(FILE *fp, char *fmt, va_list ap) {
     struct fmt_out o;
-    va_list ap;
-    long len;
+    file_init();
     o.buf = NULL;
     o.cap = 0;
     o.len = 0;
-    o.fd = 1;
+    o.fp = fp;
     o.tused = 0;
+    return fmt_core(&o, fmt, ap);
+}
+
+int fprintf(FILE *fp, char *fmt, ...) {
+    va_list ap;
+    int len;
     va_start(ap, fmt);
-    len = fmt_core(&o, fmt, ap);
+    len = vfprintf(fp, fmt, ap);
+    va_end(ap);
+    return len;
+}
+
+int printf(char *fmt, ...) {
+    va_list ap;
+    int len;
+    va_start(ap, fmt);
+    len = vfprintf(stdout, fmt, ap);
     va_end(ap);
     return len;
 }
@@ -361,14 +771,13 @@ int printf(char *fmt, ...) {
 int puts(char *s) {
     long n;
     n = strlen(s);
-    write(1, s, n);
-    write(1, "\n", 1);
+    if (fwrite(s, 1, n, stdout) != n)
+        return EOF;
+    if (fputc(10, stdout) == EOF)
+        return EOF;
     return n + 1;
 }
 
 int putchar(int c) {
-    char ch;
-    ch = c;
-    write(1, &ch, 1);
-    return c;
+    return fputc(c, stdout);
 }

@@ -350,7 +350,8 @@ static int inl_eligible(int g) {
                   * 位置は関数単位の生成状態なので、
                   * 複製に付いて行かない。va_* と同じ
                   * 理由の割り切り) */
-    if (ok && sig_ret_struct[sig] > 0)
+    if (ok && sig_ret_struct[sig] > 0 &&
+        sig_ret_plevel[sig] == 0)
         ok = 0;
     if (ok && (func_ret_etype[g] & 64))
         ok = 0;  /* double の戻り値は対象外 */

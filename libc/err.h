@@ -1,0 +1,19 @@
+/* err.h -- エラー表示 (設計は doc/libc.md)
+ *
+ * BSD の warn / err 一族。表示は stderr へ
+ * 「プログラム名: メッセージ: 理由」の形。
+ * プログラム名は __progname (利用者が argv[0]
+ * を入れる。入れなければ "prog")。
+ */
+#ifndef ERR_H
+#define ERR_H
+
+/* 仮定義で宣言する (errno.h の注記参照) */
+char *__progname;
+
+void warn(char *fmt, ...);
+void warnx(char *fmt, ...);
+void err(int eval, char *fmt, ...);
+void errx(int eval, char *fmt, ...);
+
+#endif

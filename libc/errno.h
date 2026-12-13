@@ -1,0 +1,30 @@
+/* errno.h -- エラー番号 (設計は doc/libc.md)
+ *
+ * OS のシステムコールは失敗を -1 で返すだけで
+ * 理由を分けないので、libc の受け口
+ * (kosaba_io.c) が呼び出しの種類から大まかに
+ * 割り当てる。warn の表示に使うのが主な用途。
+ */
+#ifndef ERRNO_H
+#define ERRNO_H
+
+#define EPERM 1
+#define ENOENT 2
+#define EIO 5
+#define EBADF 9
+#define ENOMEM 12
+#define EACCES 13
+#define EEXIST 17
+#define ENOTDIR 20
+#define EISDIR 21
+#define EINVAL 22
+#define ENOSPC 28
+
+/* extern ではなく仮定義で宣言する (iwac は
+ * extern 宣言と定義が同じ TU にあると未代入
+ * 扱いになる。仮定義は合併される) */
+int errno;
+
+char *strerror(int errnum);
+
+#endif

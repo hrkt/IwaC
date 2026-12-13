@@ -1,0 +1,32 @@
+/* errno.c -- エラー番号と strerror
+ * (設計は doc/libc.md)
+ */
+#include <errno.h>
+
+int errno;
+
+char *strerror(int errnum) {
+    if (errnum == EPERM)
+        return "Operation not permitted";
+    if (errnum == ENOENT)
+        return "No such file or directory";
+    if (errnum == EIO)
+        return "Input/output error";
+    if (errnum == EBADF)
+        return "Bad file descriptor";
+    if (errnum == ENOMEM)
+        return "Cannot allocate memory";
+    if (errnum == EACCES)
+        return "Permission denied";
+    if (errnum == EEXIST)
+        return "File exists";
+    if (errnum == ENOTDIR)
+        return "Not a directory";
+    if (errnum == EISDIR)
+        return "Is a directory";
+    if (errnum == EINVAL)
+        return "Invalid argument";
+    if (errnum == ENOSPC)
+        return "No space left on device";
+    return "Unknown error";
+}

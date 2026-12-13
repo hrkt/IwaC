@@ -4910,21 +4910,235 @@ if "$IWAC" --bare --elf examples/hello-kosaba.c > /dev/null 2>&1; then
 fi
 echo "ok: v70: --bare と --elf の併用はエラー"
 
-# --- libc 段1: 標準名の小さい C ライブラリ (設計は doc/libc.md) ---
-echo "== libc 段1: printf 一族と文字列 =="
+# --- v71: 構造体ポインタを返す関数 (libc の fopen が動機) ---
+echo "== v71: 構造体ポインタを返す関数 =="
+
+# FILE *fopen の形。v45 の構造体の値返し (sret) と
+# 取り違えて「構造体を返す関数からは構造体を返します」
+# で止まっていた。値返しと並べて両方確かめる
+cat > "$TMP/v71.c" <<'EOF'
+struct Point { int x; int y; };
+struct Point origin;
+struct Point *get_origin(void) { return &origin; }
+struct Point make_point(int x, int y) {
+    struct Point p;
+    p.x = x;
+    p.y = y;
+    return p;
+}
+struct Point *pick(struct Point *a, struct Point *b, int which) {
+    if (which)
+        return a;
+    return b;
+}
+int main(void) {
+    struct Point *p;
+    struct Point q;
+    struct Point r;
+    origin.x = 3;
+    origin.y = 4;
+    putc(118);
+    putc(55);
+    putc(49);
+    putc(58);
+    p = get_origin();
+    putc(48 + p->x);
+    putc(48 + get_origin()->y);
+    q = make_point(5, 6);
+    putc(48 + q.x);
+    putc(48 + q.y);
+    r = make_point(7, 8);
+    p = pick(&q, &r, 0);
+    putc(48 + p->x);
+    p = pick(&q, &r, 1);
+    putc(48 + p->y);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/v71.c" > "$TMP/v71.bin" || fail "v71: 構造体ポインタ返しが訳せない"
+check_tail "$TMP/v71.bin" 'v71:345676' "v71: 構造体ポインタ返しと値返しの並存"
+
+# --- libc 段1〜段3: 標準名の小さい C ライブラリ (設計は doc/libc.md) ---
+echo "== libc: printf 一族 / FILE / wc =="
 
 # 入門 C 言語の hello world がそのまま書ける。
-# write の相手は QEMU virt の UART 直書き (テスト用)。
+# fd の相手はメモリ FS (テスト用。write(1/2) は
+# QEMU virt の UART へ出る)。
 # KosabaOS では libc/kosaba_io.c が相手になる
-cat > "$TMP/libc_uart.c" <<'EOF'
-long write(int fd, char *buf, long len) {
-    long i;
-    for (i = 0; i < len; i++) {
-        while ((*0x10000005 & 32) == 0) {
-        }
-        *0x10000000 = buf[i];
+cat > "$TMP/libc_memio.c" <<'EOF'
+/* テスト用のメモリ FS: fd の相手 (kosaba_io.c の代わり)。
+ * write(1/2) は UART へ、ファイルは静的な表に置く */
+#include <string.h>
+#include <errno.h>
+
+static void uart_putc(int c) {
+    while ((*0x10000005 & 32) == 0) {
     }
-    return len;
+    *0x10000000 = c;
+}
+
+#define MEM_NFILE 6
+#define MEM_SIZE 4096
+
+static char mem_names[MEM_NFILE][32];
+static char mem_data[MEM_NFILE][MEM_SIZE];
+static long mem_len[MEM_NFILE];
+static long mem_pos[MEM_NFILE];
+static int mem_used[MEM_NFILE];
+static char stdin_data[256];
+static long stdin_len;
+static long stdin_pos;
+
+void memio_set_stdin(char *s) {
+    long i;
+    i = 0;
+    while (s[i] != 0 && i < 255) {
+        stdin_data[i] = s[i];
+        i = i + 1;
+    }
+    stdin_len = i;
+    stdin_pos = 0;
+}
+
+static int mem_find(char *path) {
+    int i;
+    for (i = 0; i < MEM_NFILE; i++) {
+        if (mem_used[i] && strcmp(mem_names[i], path) == 0)
+            return i;
+    }
+    return -1;
+}
+
+int open(char *path, int flags) {
+    int i;
+    i = mem_find(path);
+    if (flags & 64) {
+        /* O_CREAT: 無ければ作り、あれば空にする */
+        if (i < 0) {
+            int j;
+            for (j = 0; j < MEM_NFILE; j++) {
+                if (!mem_used[j]) {
+                    i = j;
+                    break;
+                }
+            }
+            if (i < 0) {
+                errno = ENOMEM;
+                return -1;
+            }
+            strcpy(mem_names[i], path);
+            mem_used[i] = 1;
+        }
+        mem_len[i] = 0;
+        mem_pos[i] = 0;
+        return i + 3;
+    }
+    if (i < 0) {
+        errno = ENOENT;
+        return -1;
+    }
+    mem_pos[i] = 0;
+    return i + 3;
+}
+
+long read(int fd, void *buf, unsigned long count) {
+    char *dst;
+    long n;
+    long i;
+    dst = buf;
+    if (fd == 0) {
+        n = stdin_len - stdin_pos;
+        if (n > count)
+            n = count;
+        for (i = 0; i < n; i++)
+            dst[i] = stdin_data[stdin_pos + i];
+        stdin_pos = stdin_pos + n;
+        return n;
+    }
+    i = fd - 3;
+    if (i < 0 || i >= MEM_NFILE || !mem_used[i]) {
+        errno = EBADF;
+        return -1;
+    }
+    n = mem_len[i] - mem_pos[i];
+    if (n > count)
+        n = count;
+    {
+        long k;
+        char *src;
+        src = mem_data[i];
+        for (k = 0; k < n; k++)
+            dst[k] = src[mem_pos[i] + k];
+    }
+    mem_pos[i] = mem_pos[i] + n;
+    return n;
+}
+
+long write(int fd, void *buf, unsigned long count) {
+    char *src;
+    long i;
+    src = buf;
+    if (fd == 1 || fd == 2) {
+        for (i = 0; i < count; i++)
+            uart_putc(src[i]);
+        return count;
+    }
+    i = fd - 3;
+    if (i < 0 || i >= MEM_NFILE || !mem_used[i]) {
+        errno = EBADF;
+        return -1;
+    }
+    {
+        long k;
+        char *dst;
+        dst = mem_data[i];
+        for (k = 0; k < count; k++) {
+            if (mem_pos[i] < MEM_SIZE)
+                dst[mem_pos[i]] = src[k];
+            mem_pos[i] = mem_pos[i] + 1;
+        }
+        if (mem_pos[i] > mem_len[i])
+            mem_len[i] = mem_pos[i];
+    }
+    return count;
+}
+
+int close(int fd) {
+    if (fd < 3)
+        return 0;
+    return 0;
+}
+
+long lseek(int fd, long offset, int whence) {
+    int i;
+    long base;
+    i = fd - 3;
+    if (i < 0 || i >= MEM_NFILE || !mem_used[i]) {
+        errno = EBADF;
+        return -1;
+    }
+    base = 0;
+    if (whence == 1)
+        base = mem_pos[i];
+    if (whence == 2)
+        base = mem_len[i];
+    mem_pos[i] = base + offset;
+    if (mem_pos[i] < 0)
+        mem_pos[i] = 0;
+    return mem_pos[i];
+}
+
+void _exit(int status) {
+    char *msg;
+    int i;
+    msg = "[exit ";
+    for (i = 0; msg[i] != 0; i++)
+        uart_putc(msg[i]);
+    uart_putc(48 + status);
+    uart_putc(93);
+    uart_putc(10);
+    while (1) {
+    }
 }
 EOF
 cat > "$TMP/libc_hello.c" <<'EOF'
@@ -4935,7 +5149,7 @@ int main(void) {
     return 0;
 }
 EOF
-"$IWAC" --bare -I libc "$TMP/libc_hello.c" libc/stdio.c libc/string.c "$TMP/libc_uart.c" > "$TMP/libc_hello.bin" || fail "libc: hello world が訳せない"
+"$IWAC" --bare -I libc "$TMP/libc_hello.c" libc/stdio.c libc/string.c "$TMP/libc_memio.c" > "$TMP/libc_hello.bin" || fail "libc: hello world が訳せない"
 timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_hello.bin" \
     -m 128M -display none -monitor none -serial "file:$TMP/libc_serial.log" \
     >/dev/null 2>&1 || true
@@ -4943,7 +5157,7 @@ grep -q 'Hello, World!' "$TMP/libc_serial.log" || fail "libc: hello world が出
 echo "ok: libc: hello world そのまま"
 
 # -I が無いと <stdio.h> は見つからない
-if "$IWAC" --bare "$TMP/libc_hello.c" libc/stdio.c libc/string.c "$TMP/libc_uart.c" > /dev/null 2>&1; then
+if "$IWAC" --bare "$TMP/libc_hello.c" libc/stdio.c libc/string.c "$TMP/libc_memio.c" > /dev/null 2>&1; then
     fail "libc: -I 無しで <stdio.h> が見つかってしまった"
 fi
 echo "ok: libc: -I 無しでは <stdio.h> が見つからない"
@@ -5104,14 +5318,18 @@ int main(void) {
     putchar('!');
     putchar('\n');
     if (fails == 0)
-        printf("ALL OK");
+        printf("ALL OK\n");
     else
-        printf("SOME FAILED");
+        printf("SOME FAILED\n");
     return fails;
 }
 EOF
-"$IWAC" --bare -I libc "$TMP/libc_fmt.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c "$TMP/libc_uart.c" > "$TMP/libc_fmt.bin" || fail "libc: マトリクスが訳せない"
-check_tail "$TMP/libc_fmt.bin" 'ALL OK' "libc: snprintf マトリクスと文字列系 73 件"
+"$IWAC" --bare -I libc "$TMP/libc_fmt.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c "$TMP/libc_memio.c" > "$TMP/libc_fmt.bin" || fail "libc: マトリクスが訳せない"
+timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_fmt.bin" \
+    -m 128M -display none -monitor none -serial "file:$TMP/libc_fmt.log" \
+    >/dev/null 2>&1 || true
+grep -qx 'ALL OK' "$TMP/libc_fmt.log" || fail "libc: snprintf マトリクスと文字列系 73 件が通っていない"
+echo "ok: libc: snprintf マトリクスと文字列系 73 件"
 
 # Misoni のマニフェストに -I 行を書くと、探索経路が
 # iwac の -I へ順番に渡る (libc のヘッダの置き場は
@@ -5144,5 +5362,206 @@ EOF
 else
     echo "skip: libc: Misoni の -I 行の確認 (nori が無いため)"
 fi
+
+
+# FILE / getopt / warn (段2)。fd の相手はメモリ FS
+# (libc_memio.c) で、write(1/2) は UART へ出る
+cat > "$TMP/libc_file.c" <<'EOF'
+/* libc 段2 の検証: FILE / getopt / warn */
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <err.h>
+#include <errno.h>
+
+static int fails;
+
+static void check(int cond, char *name) {
+    if (!cond) {
+        printf("FAIL: %s\n", name);
+        fails = fails + 1;
+    }
+}
+
+static void test_file(void) {
+    FILE *fp;
+    char buf[64];
+    int c;
+    fp = fopen("out.txt", "w");
+    check(fp != NULL, "fopen w");
+    fprintf(fp, "hello %d\n", 42);
+    fputs("second line\n", fp);
+    fputc(88, fp);
+    check(fclose(fp) == 0, "fclose w");
+
+    fp = fopen("out.txt", "r");
+    check(fp != NULL, "fopen r");
+    check(fgets(buf, 64, fp) != NULL, "fgets 1");
+    check(strcmp(buf, "hello 42\n") == 0, "fgets 1 content");
+    check(fgets(buf, 64, fp) != NULL, "fgets 2");
+    check(strcmp(buf, "second line\n") == 0, "fgets 2 content");
+    c = fgetc(fp);
+    check(c == 88, "fgetc");
+    c = fgetc(fp);
+    check(c == EOF, "fgetc eof");
+    check(feof(fp) != 0, "feof");
+    check(ferror(fp) == 0, "ferror clear");
+    check(fseek(fp, 0, SEEK_SET) == 0, "fseek set");
+    check(ftell(fp) == 0, "ftell 0");
+    check(fread(buf, 1, 5, fp) == 5, "fread");
+    buf[5] = 0;
+    check(strcmp(buf, "hello") == 0, "fread content");
+    check(fseek(fp, -2, SEEK_END) == 0, "fseek end");
+    check(fgetc(fp) == 10, "fseek end read");
+    fclose(fp);
+
+    fp = fopen("nope.txt", "r");
+    check(fp == NULL, "fopen missing");
+    check(errno == ENOENT, "errno ENOENT");
+}
+
+static void test_getopt(void) {
+    char *argv[6];
+    int ch;
+    int seen_l;
+    int seen_w;
+    argv[0] = "prog";
+    argv[1] = "-lw";
+    argv[2] = "-o";
+    argv[3] = "out";
+    argv[4] = "file";
+    argv[5] = NULL;
+    seen_l = 0;
+    seen_w = 0;
+    ch = getopt(5, argv, "lwo:");
+    while (ch != -1) {
+        if (ch == 'l')
+            seen_l = 1;
+        if (ch == 'w')
+            seen_w = 1;
+        if (ch == 'o')
+            check(strcmp(optarg, "out") == 0, "optarg");
+        ch = getopt(5, argv, "lwo:");
+    }
+    check(seen_l && seen_w, "getopt lw");
+    check(optind == 4, "optind");
+    check(strcmp(argv[optind], "file") == 0, "argv rest");
+}
+
+static void test_warn(void) {
+    __progname = "prog";
+    errno = ENOENT;
+    warn("%s", "nope.txt");
+    warnx("plain %d", 7);
+}
+
+int main(void) {
+    fails = 0;
+    test_file();
+    test_getopt();
+    test_warn();
+    if (fails == 0)
+        printf("ALL OK\n");
+    else
+        printf("%d FAILS\n", fails);
+    return fails;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/libc_file.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c "$TMP/libc_memio.c" > "$TMP/libc_file.bin" || fail "libc: FILE の検証が訳せない"
+timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_file.bin" \
+    -m 128M -display none -monitor none -serial "file:$TMP/libc_file.log" \
+    >/dev/null 2>&1 || true
+grep -qx 'ALL OK' "$TMP/libc_file.log" || fail "libc: FILE / getopt の検証が通っていない"
+grep -qx 'prog: nope.txt: No such file or directory' "$TMP/libc_file.log" || fail "libc: warn の表示が違う"
+grep -qx 'prog: plain 7' "$TMP/libc_file.log" || fail "libc: warnx の表示が違う"
+echo "ok: libc: FILE / getopt / warn"
+
+# wc 移植 (段3 の受け入れ確認)。examples/wc.c を
+# main 改名で取り込み、メモリ FS のファイルで数える
+cat > "$TMP/libc_wc.c" <<'EOF'
+/* wc 移植の検証: examples/wc.c を main 改名で取り込む。
+ * #undef が無いので、取り込みはファイルの最後に置く */
+#include <stdio.h>
+#include <string.h>
+
+int wc_main(int argc, char **argv);
+
+static void make_file(char *name, char *content) {
+    FILE *fp;
+    fp = fopen(name, "w");
+    fputs(content, fp);
+    fclose(fp);
+}
+
+int main(void) {
+    char *argv[4];
+    make_file("a.txt", "hello world\nfoo bar baz\n");
+    make_file("b.txt", "one\n");
+    argv[0] = "wc";
+    argv[1] = "a.txt";
+    argv[2] = "b.txt";
+    argv[3] = NULL;
+    wc_main(3, argv);
+    return 0;
+}
+
+#define main wc_main
+#include "wc.c"
+EOF
+"$IWAC" --bare -I libc -I examples "$TMP/libc_wc.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c "$TMP/libc_memio.c" > "$TMP/libc_wc.bin" || fail "libc: wc が訳せない"
+timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_wc.bin" \
+    -m 128M -display none -monitor none -serial "file:$TMP/libc_wc.log" \
+    >/dev/null 2>&1 || true
+grep -qx '       2       5      24 a.txt' "$TMP/libc_wc.log" || fail "libc: wc の a.txt の数が違う"
+grep -qx '       1       1       4 b.txt' "$TMP/libc_wc.log" || fail "libc: wc の b.txt の数が違う"
+grep -qx '       3       6      28 total' "$TMP/libc_wc.log" || fail "libc: wc の total が違う"
+grep -qx '\[exit 0\]' "$TMP/libc_wc.log" || fail "libc: wc の終了ステータスが違う"
+echo "ok: libc: wc (2 ファイル + total)"
+
+cat > "$TMP/libc_wc2.c" <<'EOF'
+/* wc 移植の検証: examples/wc.c を main 改名で取り込む。
+ * #undef が無いので、取り込みはファイルの最後に置く */
+#include <stdio.h>
+#include <string.h>
+
+int wc_main(int argc, char **argv);
+
+static void make_file(char *name, char *content) {
+    FILE *fp;
+    fp = fopen(name, "w");
+    fputs(content, fp);
+    fclose(fp);
+}
+
+int main(void) {
+    char *argv[5];
+    make_file("a.txt", "hello world\nfoo bar baz\n");
+    make_file("b.txt", "one\n");
+    argv[0] = "wc";
+    argv[1] = "-l";
+    argv[2] = "a.txt";
+    argv[3] = "nope.txt";
+    argv[4] = NULL;
+    wc_main(4, argv);
+    return 0;
+}
+
+#define main wc_main
+#include "wc.c"
+EOF
+"$IWAC" --bare -I libc -I examples "$TMP/libc_wc2.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c "$TMP/libc_memio.c" > "$TMP/libc_wc2.bin" || fail "libc: wc (-l) が訳せない"
+timeout 3 "$QEMU" -machine virt -bios default -kernel "$TMP/libc_wc2.bin" \
+    -m 128M -display none -monitor none -serial "file:$TMP/libc_wc2.log" \
+    >/dev/null 2>&1 || true
+grep -qx '       2 a.txt' "$TMP/libc_wc2.log" || fail "libc: wc -l の数が違う"
+grep -qx 'wc: nope.txt: No such file or directory' "$TMP/libc_wc2.log" || fail "libc: wc の warn が違う"
+grep -qx '\[exit 1\]' "$TMP/libc_wc2.log" || fail "libc: wc の終了ステータス (1) が違う"
+echo "ok: libc: wc -l と無いファイルの warn"
+
+# wc の KosabaOS 向け ELF が組める
+"$IWAC" -I libc examples/wc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/kosaba_io.c > "$TMP/libc_wc.elf" || fail "libc: wc の KosabaOS 向け ELF が出ない"
+[ "$(head -c 4 "$TMP/libc_wc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: wc の出力が ELF ではない"
+echo "ok: libc: wc の KosabaOS 向け ELF"
 
 echo "PASS"

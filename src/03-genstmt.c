@@ -709,7 +709,8 @@ static int gen_stmt(int node) {
     if (kind == NODE_CALL || kind == NODE_ICALL) {
         int bsig = kind == NODE_CALL ? func_sig[node_val[node]]
                                      : node_val[node];
-        if (call_b_mode(bsig) && sig_ret_struct[bsig] > 0) {
+        if (call_b_mode(bsig) && sig_ret_struct[bsig] > 0 &&
+            sig_ret_plevel[bsig] == 0) {
             /* 構造体を返す呼び出しを文として (v45):
              * 戻り値は一時置き場に受けて捨てる */
             int n = struct_slots(sig_ret_struct[bsig]);
@@ -1262,7 +1263,8 @@ static int gen_func(int f) {
          * (戻り値の置き場の住所) で、ここでは触らない
          * (return のときに fp 相対で読む) */
         int sig = func_sig[f];
-        int slot = sig_ret_struct[sig] > 0 ? 1 : 0;
+        int slot = sig_ret_struct[sig] > 0 &&
+                   sig_ret_plevel[sig] == 0 ? 1 : 0;
         for (int k = 0; k < func_nparams[f]; k++) {
             int var = func_param_var[f * 8 + k];
             if (sig_pstruct[sig * 8 + k] > 0 &&

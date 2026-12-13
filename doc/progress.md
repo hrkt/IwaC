@@ -1,3 +1,28 @@
+## 2026-12-13: libc 段2・段3 (FILE と wc) と v71
+
+libc の FILE 系と wc 移植 (設計は
+doc/libc.md)。目安は「wc を移植するのに
+足りる最低限」。前提の stderr/fd 設計段1は
+KosabaOS 側で先に入った。
+
+- FILE は静的な表 (最大 8 本、バッファ
+  512 バイト)。stdin / stdout / stderr、
+  fopen / fclose / fread / fwrite / fgetc /
+  fgets / fputc / fputs / fflush / ferror /
+  feof / fseek / ftell。stdout は行バッファ、
+  stderr はバッファなし。exit と main から
+  の戻り (kosaba_flush フック) で全部
+  フラッシュする
+- warn / err 一族、errno / strerror、
+  getopt、setlocale の受け口も足した
+- OpenBSD wc.c (v1.12) を examples/wc.c へ
+  移植。fstat の近道と -h を外した適応で、
+  2 ファイル + total、-l、無いファイルの
+  warn と終了ステータスまで test.sh で確認
+- v71: 構造体ポインタを返す関数 (FILE *
+  fopen) が構造体の値返しと取り違えられて
+  いたのを直した
+
 ## 2026-12-13: Misoni の -I 行
 
 マニフェストに `-I` 行を追加した (先頭マッチ、

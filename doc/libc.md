@@ -100,25 +100,32 @@ int32 を渡すコードは、ワードとして読まれる
 - ctype 最小: isdigit / isalpha / isspace /
   tolower / toupper
 
-### 段2: FILE と malloc
+### 段2: FILE (実装済み、2026-12-13)
+
+目安は「wc を移植するのに足りる最低限」
+(2026-12-13、ユーザー)。malloc は段2から
+外して後の段にした (wc は使わない)。
 
 - FILE は fd と小さいバッファを持つ構造体。
   stdin / stdout / stderr、fopen / fclose /
-  fread / fwrite / fgetc / fputc / fputs /
-  ferror / feof。fprintf は段1の fd 直結から
-  FILE 経由へ寄せる
-- malloc / free / calloc / realloc。
-  kosaba_malloc.c (iwac 用のアリーナ) の
-  流儀をユーザープログラム向けに一般化
-  できるか、段2の設計で見る
+  fread / fwrite / fgetc / getchar / fgets /
+  fputc / fputs / fflush / ferror / feof /
+  fseek / ftell。fprintf / printf / puts /
+  putchar は FILE 経由
+- warn / warnx / err / errx (err.h) と
+  errno / strerror (errno.h)、getopt
+  (unistd.h)、setlocale の受け口 (locale.h)
+  もこの段で足した (wc が使う)
+- 前提として KosabaOS 側の stderr/fd 設計
+  段1 (fd 0/1/2 予約、write(1/2) は
+  コンソール経路、dup2=18、fd_kind=19) が
+  先に入った。Nish のリダイレクトは OS 側
+  段2で未実装
 
-### 段3: wc で受け入れ確認
+### 段3: wc で受け入れ確認 (実装済み、2026-12-13)
 
-OpenBSD wc.c の移植を到達点にする。
-printf の他に getopt が要る見込みなので、
-その時点で足す。kosaba_lib に printf が
-無いことが wc 移植の残件だった
-(2026-11-30 の棚卸し)。
+OpenBSD wc.c (v1.12) の移植が examples/wc.c。
+適応点はファイル冒頭に書いた。
 
 ## テスト
 
@@ -138,10 +145,10 @@ printf は標準出力への印字を check_tail で
   複数指定・書いた順に探す) ので、置き場は
   マニフェストに書けばよい。自動リンクと
   既定経路は配布と合わせて後の段
-- FILE のバッファ方針: 行バッファか
-  フルバッファか、大きさ
+- FILE のバッファ方針: 解決済み (段2の
+  実装記録)
 - malloc の置き場: libc に入れるか、
-  kosaba 側の受け口のままにするか
+  kosaba 側の受け口のままにするか (後の段)
 - KosabaOS 側への配布 (ヘッダとオブジェクトを
   /sd に置く等) は KosabaOS チャットの領分。
   ここでは iwac リポジトリ側の形までを決める
@@ -187,3 +194,55 @@ printf は標準出力への印字を check_tail で
   レジスタ割り当て (v56 系) の相互作用を
   疑う。再現一式は保存済みで、修正は
   別トラック。テストは関数に分けてある
+
+## 段2・段3の実装記録 (2026-12-13、branch `libc-file`)
+
+FILE と wc 移植を実装した。
+
+- FILE の実体は静的な表 (最大 8 本、
+  バッファ 512 バイト)。malloc がまだ無い
+  ため。stdin は読みバッファ、stdout は
+  行バッファ、stderr はバッファなし、
+  fopen したものはフルバッファ。exit と
+  main からの戻り (kosaba_flush フック) で
+  全部フラッシュする
+- stdin / stdout / stderr は BSD と同じく
+  マクロで表の要素を指す (ファイル範囲の
+  初期化子がアドレス定数を受けないため)。
+  変数の宣言は extern ではなく仮定義で
+  書く (extern 宣言と定義が同じ TU にあると
+  iwac が未代入扱いにする。errno / optind /
+  __progname も同じ)
+- kosaba_io.c は fd 1/2 の特別扱いを外し、
+  write は全部システムコール 10 へ
+  (OS がコンソールへ振り分ける)。open は
+  O_CREAT で create (9) へ振り分ける。
+  O_APPEND は既存の中身を消してしまう
+  (OS に追記専用の口が無いための割り切り)。
+  errno は呼び出しの種類から大まかに
+  割り当てる (open 失敗は ENOENT 等)
+- getopt は POSIX の素直な形 (短い
+  オプションだけ、並び替えなし、"--" で
+  終わり)。setlocale は常に "C" を返す
+  受け口だけ
+- wc は examples/wc.c。fstat の近道と -h
+  (fmt_scaled) を外し、連鎖代入・(void)
+  キャスト・コンマ区切りの宣言・条件の中の
+  代入を分けて書いた。__progname は main の
+  頭で argv[0] を入れる
+- 検証: test.sh の libc 節に FILE / getopt /
+  warn の検証と wc の実行 (2 ファイル +
+  total、-l と無いファイルの warn、終了
+  ステータス) を足した。fd の相手はメモリ
+  FS のスタブで、write(1/2) は UART へ出る
+
+実装中に見つけたコンパイラ側の件:
+
+- 構造体ポインタを返す関数 (FILE *fopen) が
+  v45 の構造体の値返し (sret) と取り違え
+  られてエラーになっていた。v71 として
+  直した (署名のポインタ段数を見て値返しと
+  分ける)。test.sh に v71 節を足した
+- #undef が無い。wc を main 改名で取り込む
+  テストは、取り込みをファイルの最後に
+  置いて回避した

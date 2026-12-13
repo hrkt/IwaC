@@ -2,55 +2,77 @@
  * (設計は doc/libc.md)
  *
  * fd の世界をシステムコールへつなぐ:
- *   write(fd=1/2) -> コンソールへ putc (番号 1)
- *   write(他)     -> システムコール 10
- *   read          -> システムコール 5
- *   open          -> システムコール 4 (読み専用。
- *                    フラグは見ない)
- *   close         -> システムコール 6
+ *   read   -> 5
+ *   write  -> 10 (fd 1/2 は OS がコンソールへ
+ *             振り分ける。stderr 設計段1)
+ *   open   -> 4 (O_CREAT のときは create の 9)
+ *   close  -> 6
+ *   lseek  -> 17
+ *   _exit  -> 3
+ *
+ * OS は失敗を -1 で返すだけで理由を分けない
+ * ので、errno は呼び出しの種類から大まかに
+ * 割り当てる (open 失敗は ENOENT 等)。
  *
  * kosaba_rt.c の write (fd=1 がファイルになる
  * iwac 本体専用の約束) とは別物。libc を使う
  * プログラムは rt ではなくこちらをリンクする。
- * 標準出力はコンソール、が普通のプログラムの
- * 約束になる。
  */
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 
-long write(int fd, char *buf, long len) {
-    long i;
-    if (fd == 1 || fd == 2) {
-        for (i = 0; i < len; i++)
-            syscall3(1, buf[i], 0, 0);
-        return len;
-    }
-    /* OS の write は「入る分だけ書いて書けた数を
-     * 返す」約束なので、書き切るまで繰り返す */
-    i = 0;
-    while (i < len) {
-        long n;
-        n = syscall3(10, fd, buf + i, len - i);
-        if (n <= 0)
-            break;
-        i = i + n;
-    }
-    if (i == 0 && len > 0)
-        return -1;
-    return i;
+long write(int fd, void *buf, size_t count) {
+    long n;
+    n = syscall3(10, fd, buf, count);
+    if (n < 0)
+        errno = EIO;
+    return n;
 }
 
-long read(int fd, char *buf, long len) {
-    return syscall3(5, fd, buf, len);
+long read(int fd, void *buf, size_t count) {
+    long n;
+    n = syscall3(5, fd, buf, count);
+    if (n < 0)
+        errno = EIO;
+    return n;
 }
 
 int open(char *path, int flags) {
-    return syscall3(4, path, 0, 0);
+    int fd;
+    if (flags & O_CREAT) {
+        /* create は同名があれば空にする。
+         * O_APPEND のときは開いて末尾へ寄せる
+         * (既存の中身は消えてしまう。OS に
+         * 追記専用の口が無いための割り切り) */
+        fd = syscall3(9, path, 0, 0);
+        if (fd >= 0 && (flags & O_APPEND))
+            syscall3(17, fd, 0, 2);
+    } else {
+        fd = syscall3(4, path, 0, 0);
+    }
+    if (fd < 0)
+        errno = ENOENT;
+    return fd;
 }
 
 int close(int fd) {
-    return syscall3(6, fd, 0, 0);
+    int r;
+    r = syscall3(6, fd, 0, 0);
+    if (r < 0)
+        errno = EBADF;
+    return r;
 }
 
-void exit(int status) {
+long lseek(int fd, long offset, int whence) {
+    long r;
+    r = syscall3(17, fd, offset, whence);
+    if (r < 0)
+        errno = EINVAL;
+    return r;
+}
+
+void _exit(int status) {
     syscall3(3, status, 0, 0);
     /* 戻らないはず。戻ってきたら止まる */
     while (1) {

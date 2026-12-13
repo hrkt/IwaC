@@ -1,6 +1,7 @@
 /* stdlib.c -- 汎用ユーティリティ (設計は doc/libc.md)
  *
- * exit は OS 依存なので kosaba_io.c 側にある。
+ * exit は FILE のフラッシュが要るので
+ * stdio.c 側にある。
  */
 #include <stdlib.h>
 #include <ctype.h>
