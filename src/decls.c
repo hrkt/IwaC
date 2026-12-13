@@ -625,6 +625,7 @@ int arg_slots(int sig, int i);
 int call_total_slots(int sig);
 int call_args_idx;
 int gen_binop_operands(int node);
+int gen_assign_expr;
 int gen_expr(int node);
 void emit_scale(int esize);
 int member_elem_size(int mi);

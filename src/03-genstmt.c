@@ -481,6 +481,11 @@ static int gen_stmt(int node) {
             return 0;
         return gen_expr(node);
     }
+    if (kind == NODE_CAST) {
+        /* 式の文 (v75): (void)f(); は式として生成し
+         * 結果は捨てる */
+        return gen_expr(node);
+    }
     if (kind == NODE_DECL) {
         /* 配列の宣言: 置き場所はコンパイラが静的に確保する
          * だけなので、実行時のコードは何も出ない */
@@ -626,7 +631,10 @@ static int gen_stmt(int node) {
          * 形は、値を t1 経由にせず v のレジスタの中で
          * 演算する */
         {
-            int du = gen_direct_update(node);
+            /* 式としての代入 (v75) は値を t1 に残す
+             * 必要があるので、直接更新はしない */
+            int du = gen_assign_expr ? 0 :
+                     gen_direct_update(node);
             if (du < 0)
                 return 0;
             if (du > 0)
@@ -1457,6 +1465,8 @@ static int list_needs_stack(int head);  /* 相互に使うので先行宣言 */
 
 static int stmt_needs_stack(int node) {
     int k = node_kind[node];
+    if (k == NODE_CAST)
+        return expr_needs_stack(node_lhs[node]);
     if (k == NODE_ASSIGN || k == NODE_PUTC) {
         /* 構造体の丸ごと代入は住所の退避にスタックを使う
          * (v45) */

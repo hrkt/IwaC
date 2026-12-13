@@ -5123,6 +5123,73 @@ EOF
 "$IWAC" --bare "$TMP/v74.c" > "$TMP/v74.bin" || fail "v74: キャストの検証が訳せない"
 check_tail "$TMP/v74.bin" 'CCBEHHD' "v74: (long)ptr + n に倍率が付かない"
 
+# --- v75: 代入が式になる・(void) キャスト・コンマ区切り宣言 ---
+echo "== v75: 代入式とコンマ宣言 =="
+cat > "$TMP/v75a.c" <<'EOF'
+static char buf[8];
+int main(void) {
+    int a;
+    int b;
+    int n;
+    char *p;
+    a = b = 66;
+    putc(a);
+    putc(b);
+    n = 3;
+    while ((n = n - 1) > 0) {
+        putc(67);
+    }
+    p = buf;
+    *p = 68;
+    putc(buf[0]);
+    buf[1] = buf[2] = 69;
+    putc(buf[1]);
+    putc(buf[2]);
+    a += 1;
+    putc(a);
+    putc((b = 70));
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/v75a.c" > "$TMP/v75a.bin" || fail "v75: 代入式の検証が訳せない"
+check_tail "$TMP/v75a.bin" 'BBCCDEECF' "v75: 連鎖代入と条件の中の代入"
+cat > "$TMP/v75b.c" <<'EOF'
+int g1, g2 = 66, g3;
+static char buf[4], other[2];
+int main(void) {
+    int a, b = 67, c;
+    char *p, *q;
+    int arr[3], n;
+    a = 65;
+    c = 68;
+    p = buf;
+    q = other;
+    *p = 69;
+    *q = 70;
+    arr[0] = 71;
+    n = 72;
+    putc(a); putc(g2); putc(b); putc(c);
+    putc(buf[0]); putc(other[0]); putc(arr[0]); putc(n);
+    putc(g1 + 73);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/v75b.c" > "$TMP/v75b.bin" || fail "v75: コンマ宣言の検証が訳せない"
+check_tail "$TMP/v75b.bin" 'ABCDEFGHI' "v75: コンマ区切りの宣言"
+cat > "$TMP/v75c.c" <<'EOF'
+int f(void) { putc(65); return 1; }
+int main(void) {
+    int x;
+    x = 66;
+    (void)f();
+    (void)x;
+    putc(x);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/v75c.c" > "$TMP/v75c.bin" || fail "v75: (void) キャストの検証が訳せない"
+check_tail "$TMP/v75c.bin" 'AB' "v75: (void) キャストの文"
+
 # --- libc 段1〜段4: 標準名の小さい C ライブラリ (設計は doc/libc.md) ---
 echo "== libc: printf 一族 / FILE / wc =="
 

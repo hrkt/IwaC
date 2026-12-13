@@ -2677,11 +2677,11 @@ static int parse_lor_expr(void) {
     }
 }
 
-/* 式の最上位 (v25 で三項演算子を追加):
+/* 三項演算子の段 (v25):
  *   条件 ? 真の式 : 偽の式
  * 三項は右結合 (? の中と : の後はまた式を読む)。
  * 成り立たない側は実行しない (短絡) のは生成の仕事 */
-static int parse_expr(void) {
+static int parse_cond_expr(void) {
     int cond = parse_lor_expr();
     if (cond < 0)
         return -1;
@@ -2698,6 +2698,70 @@ static int parse_expr(void) {
     if (fexpr < 0)
         return -1;
     return new_node(NODE_COND, texpr, cond, fexpr);
+}
+
+/* 式の最上位は代入の段 (v75): 代入が式になる。
+ *   左辺 = 式 / 左辺 op= 式 (右結合)
+ * 連鎖代入 (a = b = 1) と条件の中の代入
+ * (while ((len = read(...)) > 0)) が書ける。
+ * 左辺にできるのは変数・*ポインタ・要素・メンバ。
+ * 複合代入 (op=) は変数だけ (要素は住所を二度
+ * 計算することになるため)。文としての代入は
+ * 従来どおり parse_stmt 側でも読める */
+static int parse_expr(void) {
+    int lhs = parse_cond_expr();
+    if (lhs < 0)
+        return -1;
+    skip_spaces();
+    int cop = -1;
+    int clen = 0;
+    if (*cur == '=' && cur[1] != '=') { cop = 0; clen = 1; }
+    else if (cur[0] == '+' && cur[1] == '=') { cop = NODE_ADD; clen = 2; }
+    else if (cur[0] == '-' && cur[1] == '=') { cop = NODE_SUB; clen = 2; }
+    else if (cur[0] == '*' && cur[1] == '=') { cop = NODE_MUL; clen = 2; }
+    else if (cur[0] == '/' && cur[1] == '=') { cop = NODE_DIV; clen = 2; }
+    else if (cur[0] == '%' && cur[1] == '=') { cop = NODE_MOD; clen = 2; }
+    else if (cur[0] == '<' && cur[1] == '<' && cur[2] == '=') { cop = NODE_SHL; clen = 3; }
+    else if (cur[0] == '>' && cur[1] == '>' && cur[2] == '=') { cop = NODE_SHR; clen = 3; }
+    else if (cur[0] == '&' && cur[1] == '=') { cop = NODE_AND; clen = 2; }
+    else if (cur[0] == '|' && cur[1] == '=') { cop = NODE_OR; clen = 2; }
+    else if (cur[0] == '^' && cur[1] == '=') { cop = NODE_XOR; clen = 2; }
+    if (cop < 0)
+        return lhs;
+    int lk = node_kind[lhs];
+    if (lk != NODE_VAR && lk != NODE_DEREF &&
+        !is_elem_node(lhs)) {
+        errmsg = "代入の左辺は変数か要素だけです";
+        return -1;
+    }
+    if (cop > 0 && lk != NODE_VAR) {
+        errmsg = "複合代入 (op=) の左辺は変数だけです";
+        return -1;
+    }
+    cur += clen;
+    int rhs = parse_expr();
+    if (rhs < 0)
+        return -1;
+    if (cop > 0) {
+        int self = new_node(NODE_VAR, node_val[lhs], 0, 0);
+        if (self < 0)
+            return -1;
+        rhs = new_node(cop, 0, self, rhs);
+        if (rhs < 0)
+            return -1;
+    }
+    if (lk == NODE_VAR)
+        return new_node(NODE_ASSIGN, node_val[lhs], rhs, 0);
+    if (lk == NODE_DEREF) {
+        int addr = node_lhs[lhs];
+        if (node_kind[addr] != NODE_VAR &&
+            node_kind[addr] != NODE_NUM) {
+            errmsg = "* の先への代入はポインタ変数か絶対アドレスだけです";
+            return -1;
+        }
+        return new_node(NODE_STORE, 0, addr, rhs);
+    }
+    return new_node(NODE_ELEM_STORE, 0, lhs, rhs);
 }
 
 /* 読み取ったばかりの識別子 (ident_buf) が、指定した単語と
@@ -3372,6 +3436,16 @@ static int parse_stmt(void) {
         if (body == -2)
             return -1;
         return body;
+    }
+    if (*cur == '(') {
+        /* 式の文 (v75): (void)f(); のような形。
+         * 式を読んで ; で終わり、値は捨てる */
+        int e = parse_expr();
+        if (e < 0)
+            return -1;
+        if (!expect_char(';', "式の文の終わりには ; が必要です"))
+            return -1;
+        return e;
     }
     if (is_ident_start(*cur)) {
         /* 型で始まる文は宣言 (関数定義は頭専用で、

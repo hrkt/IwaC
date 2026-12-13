@@ -1391,6 +1391,10 @@ static void type_node(int node) {
         et = node_etype[node_lhs[node]];
     else if (k == NODE_ASSIGN)
         et = var_value_etype(node_val[node]);
+    else if (k == NODE_STORE)
+        et = deref_etype(node_lhs[node]);
+    else if (k == NODE_ELEM_STORE)
+        et = elem_etype(node_lhs[node]);
     else if (k == NODE_PREINC || k == NODE_PREDEC ||
              k == NODE_POSTINC || k == NODE_POSTDEC)
         et = var_value_etype(node_val[node]);
@@ -1566,7 +1570,29 @@ static int call_total_slots(int sig) {
     return n;
 }
 
+/* 式としての代入 (v75) の生成中かどうか。
+ * gen_stmt の直接更新を抑止するために使う */
+static int gen_assign_expr;
+static int gen_stmt(int node);  /* 本体は 03-genstmt.c */
+
 static int gen_expr(int node) {
+    if (node_kind[node] == NODE_ASSIGN ||
+        node_kind[node] == NODE_STORE ||
+        node_kind[node] == NODE_ELEM_STORE) {
+        /* 代入が式になる (v75): 文としての生成を
+         * そのまま使い、値 (t1 / ft0) を残す。
+         * 構造体の丸ごと代入は値にならないので止める */
+        if (node_kind[node] == NODE_ASSIGN &&
+            var_struct[node_val[node]] > 0 &&
+            var_plevel[node_val[node]] == 0) {
+            errmsg = "構造体の代入は式にはできません";
+            return 0;
+        }
+        gen_assign_expr = 1;
+        int ok = gen_stmt(node);
+        gen_assign_expr = 0;
+        return ok;
+    }
     if (node_kind[node] == NODE_VAR &&
         var_struct[node_val[node]] > 0 &&
         var_plevel[node_val[node]] == 0) {

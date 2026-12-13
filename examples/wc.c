@@ -12,10 +12,9 @@
  *   - -h (fmt_scaled) は外した
  *   - open は引数2つ。main の argv は char **
  *   - __progname は main の頭で argv[0] を入れる
- *   - 連鎖代入 (a = b = 1)、(void) キャスト、
- *     コンマ区切りの宣言、条件の中の代入
- *     (while ((len = read(...)) > 0)) は iwac が
- *     読めないので分けて書いた
+ *   - 連鎖代入、(void) キャスト、コンマ区切りの
+ *     宣言、条件の中の代入は v75 で読めるように
+ *     なったので、元の形に戻した
  *
  * ビルド例 (KosabaOS 用 ELF):
  *   iwac -I libc examples/wc.c libc/stdio.c libc/string.c
@@ -66,13 +65,9 @@
 
 typedef unsigned char u_char;
 
-int64_t tlinect;
-int64_t twordct;
-int64_t tcharct;
+int64_t tlinect, twordct, tcharct;
 
-int doline;
-int doword;
-int dochar;
+int doline, doword, dochar;
 
 int rval;
 
@@ -86,12 +81,9 @@ int main(int argc, char **argv)
 
 	__progname = argv[0];
 
-	setlocale(LC_ALL, "");
+	(void)setlocale(LC_ALL, "");
 
-	/* 元は while ((ch = getopt(...)) != -1) だが、
-	 * 条件の中の代入を iwac が読めないので分けた */
-	ch = getopt(argc, argv, "lwcm");
-	while (ch != -1) {
+	while ((ch = getopt(argc, argv, "lwcm")) != -1) {
 		switch ((char)ch) {
 		case 'l':
 			doline = 1;
@@ -110,7 +102,6 @@ int main(int argc, char **argv)
 			    __progname);
 			exit(1);
 		}
-		ch = getopt(argc, argv, "lwcm");
 	}
 	argv += optind;
 	argc -= optind;
@@ -120,11 +111,8 @@ int main(int argc, char **argv)
 	 * if you don't get any arguments, you have to turn them
 	 * all on.
 	 */
-	if (!doline && !doword && !dochar) {
-		doline = 1;
-		doword = 1;
-		dochar = 1;
-	}
+	if (!doline && !doword && !dochar)
+		doline = doword = dochar = 1;
 
 	if (!*argv) {
 		cnt((char *)NULL);
@@ -146,15 +134,11 @@ void cnt(char *file)
 	u_char *C;
 	short gotsp;
 	int len;
-	int64_t linect;
-	int64_t wordct;
-	int64_t charct;
+	int64_t linect, wordct, charct;
 	int fd;
 	u_char buf[MAXBSIZE];
 
-	linect = 0;
-	wordct = 0;
-	charct = 0;
+	linect = wordct = charct = 0;
 
 	if (file) {
 		fd = open(file, O_RDONLY);
@@ -174,13 +158,11 @@ void cnt(char *file)
 		 * the word count requires some logic.
 		 */
 		if (doline) {
-			len = read(fd, buf, MAXBSIZE);
-		while (len > 0) {
+			while ((len = read(fd, buf, MAXBSIZE)) > 0) {
 				charct += len;
 				for (C = buf; len--; ++C)
 					if (*C == '\n')
 						++linect;
-				len = read(fd, buf, MAXBSIZE);
 			}
 			if (len == -1) {
 				warn("%s", file);
@@ -195,11 +177,8 @@ void cnt(char *file)
 		 * stat yet.)
 		 */
 		else if (dochar) {
-			len = read(fd, buf, MAXBSIZE);
-		while (len > 0) {
+			while ((len = read(fd, buf, MAXBSIZE)) > 0)
 				charct += len;
-				len = read(fd, buf, MAXBSIZE);
-			}
 			if (len == -1) {
 				warn("%s", file);
 				rval = 1;
@@ -208,8 +187,7 @@ void cnt(char *file)
 	} else {
 		/* Do it the hard way... */
 		gotsp = 1;
-		len = read(fd, buf, MAXBSIZE);
-		while (len > 0) {
+		while ((len = read(fd, buf, MAXBSIZE)) > 0) {
 			/*
 			 * This loses in the presence of multi-byte
 			 * characters.  To do it right would require
@@ -237,7 +215,6 @@ void cnt(char *file)
 					}
 				}
 			}
-			len = read(fd, buf, MAXBSIZE);
 		}
 		if (len == -1) {
 			warn("%s", file);

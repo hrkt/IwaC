@@ -98,6 +98,20 @@ static int parse_stmt_list(int in_brace) {
             tail = stmt;
             continue;
         }
+        /* ( で始まる文 (v75): (void)f(); のような
+         * 式の文。関数の本体の中だけ (トップレベル
+         * の ( は最後の式の形と紛れるため) */
+        if (in_brace && *cur == '(') {
+            int stmt = parse_stmt();
+            if (stmt < 0)
+                return -2;
+            if (head < 0)
+                head = stmt;
+            else
+                node_next[tail] = stmt;
+            tail = stmt;
+            continue;
+        }
         /* 文の始まりかどうかを先読みする: 識別子で始まる場合、
          * 名前とその次第で「代入文・while・putc」のどれか、
          * それ以外 (式の始まり) もありうる */
@@ -202,7 +216,7 @@ static int parse_stmt_list(int in_brace) {
                     } else if (parse_ident()) {
                         skip_spaces();
                         is_decl_stmt = (*cur == '[' || *cur == '=' ||
-                                        *cur == ';');
+                                        *cur == ';' || *cur == ',');
                     }
                 }
                 cur = save;
@@ -2186,7 +2200,194 @@ static int decl_static_fptr_array_init(char *name, int len,
     return nd;
 }
 
+/* コンマ区切りの宣言 (v75):
+ *   型 名前 [= 式], *名前, 名前[大きさ], ... ;
+ * 移植元のソース (OpenBSD wc など) が普通に書く形。
+ * 各宣言子は自分の * と [ ] と初期化子を持てる。
+ * 関数ポインタの宣言子と { } の初期化子は
+ * コンマの並びでは扱わない (単独の宣言で書く) */
+static int parse_decl_comma(void) {
+    if (!parse_type()) {
+        errmsg = "宣言は 型 名前 の形で書きます";
+        return -1;
+    }
+    int bsize = parse_type_bsize;
+    int base_plevel = parse_type_plevel;
+    int etype = parse_type_etype;
+    int strct = parse_type_struct;
+    int fsig = parse_type_fsig;
+    int rawq = parse_type_quals;
+    int trailq = scan_trailing_quals();
+    int head = -1;
+    int tail = -1;
+    for (;;) {
+        skip_spaces();
+        int stars = 0;
+        while (*cur == '*') {
+            stars++;
+            cur++;
+            skip_spaces();
+        }
+        int plevel = base_plevel + stars;
+        int quals = qual_resolve(rawq, trailq, plevel);
+        int is_static_local = (quals & 1) && parse_cur_func >= 0;
+        if (!parse_ident()) {
+            errmsg = "宣言には名前が必要です";
+            return -1;
+        }
+        char name_buf[32];
+        int name_len = ident_len;
+        for (int i = 0; i < name_len; i++)
+            name_buf[i] = ident_buf[i];
+        skip_spaces();
+        int nd;
+        if (*cur == '[') {
+            cur++;
+            skip_spaces();
+            int size = parse_const_value();
+            if (size < 1 || size > 1048576) {
+                errmsg = "配列の大きさは 1 から 1048576 までです";
+                return -1;
+            }
+            if (!expect_char(']', "配列の大きさの後には ] が必要です"))
+                return -1;
+            int cols = 0;
+            skip_spaces();
+            if (*cur == '[') {
+                cur++;
+                skip_spaces();
+                cols = parse_const_value();
+                if (cols < 1 || cols > 1048576) {
+                    errmsg = "配列の大きさは 1 から 1048576 までです";
+                    return -1;
+                }
+                if (!expect_char(']', "配列の大きさの後には ] が必要です"))
+                    return -1;
+            }
+            skip_spaces();
+            if (*cur == '=') {
+                errmsg = "コンマ区切りの宣言では配列の初期化子は扱えません";
+                return -1;
+            }
+            if (is_static_local) {
+                errmsg = "コンマ区切りの宣言では static な配列は扱えません";
+                return -1;
+            }
+            int esize = plevel >= 1 ? 8 : bsize;
+            int narr_before = narr;
+            int a = define_array_s(name_buf, name_len, size,
+                                   cols, esize, etype, strct,
+                                   plevel);
+            if (a < 0)
+                return -1;
+            arr_fsig[a] = (char)fsig;
+            if (narr > narr_before)
+                arr_qual[a] = (char)quals;
+            nd = new_node(NODE_DECL, a, 0, 0);
+        } else if (*cur == '=') {
+            cur++;
+            skip_spaces();
+            if (*cur == '{') {
+                errmsg = "コンマ区切りの宣言では { } の初期化子は扱えません";
+                return -1;
+            }
+            int expr = parse_expr();
+            if (expr < 0)
+                return -1;
+            int nslots = 1;
+            if (strct >= 0 && plevel == 0)
+                nslots = (stag_size[strct] + 7) / 8;
+            int var = decl_define_var(name_buf, name_len, bsize,
+                                      plevel, etype, strct,
+                                      nslots, quals | 32);
+            if (var < 0)
+                return -1;
+            var_fsig[var] = (char)fsig;
+            if (parse_cur_func < 0 || is_static_local) {
+                long v;
+                int kind = eval_const(expr, &v);
+                if (kind == 0) {
+                    errmsg = "ファイル範囲の初期化子は定数 (数や文字列) だけです";
+                    return -1;
+                }
+                if ((etype & 64) && plevel == 0) {
+                    if (kind == 4)
+                        kind = 1;
+                    else if (kind == 1)
+                        v = fp_bits_from_long(v);
+                    else {
+                        errmsg = "double の初期化子は数だけです";
+                        return -1;
+                    }
+                } else if (kind == 4) {
+                    errmsg = "浮動小数点の初期化子は double の変数だけです";
+                    return -1;
+                }
+                if (var_init_kind[var] != 0) {
+                    errmsg = "初期値は一つだけです";
+                    return -1;
+                }
+                var_init_kind[var] = kind;
+                var_init_val[var] = v;
+                has_var_inits = 1;
+                nd = new_node(NODE_VDECL, var, 0, 0);
+            } else {
+                nd = new_node(NODE_ASSIGN, var, expr, 0);
+                if (nd >= 0)
+                    decl_init_mark(nd);
+            }
+        } else {
+            int nslots = 1;
+            if (strct >= 0 && plevel == 0)
+                nslots = (stag_size[strct] + 7) / 8;
+            int var = decl_define_var(name_buf, name_len, bsize,
+                                      plevel, etype, strct,
+                                      nslots, quals);
+            if (var < 0)
+                return -1;
+            var_fsig[var] = (char)fsig;
+            nd = new_node(NODE_VDECL, var, 0, 0);
+        }
+        if (nd < 0)
+            return -1;
+        if (head < 0)
+            head = nd;
+        else
+            node_next[tail] = nd;
+        tail = nd;
+        skip_spaces();
+        if (*cur == ',') {
+            cur++;
+            continue;
+        }
+        if (!expect_char(';', "宣言の終わりには ; が必要です"))
+            return -1;
+        return head;
+    }
+}
+
 static int parse_decl_stmt(void) {
+    /* コンマ区切りの宣言 (v75) かどうかを先読みする:
+     * ; より前に、かっこの外の , があればそちらへ。
+     * { } の初期化子や関数定義の形は対象外 */
+    {
+        char *p = cur;
+        int depth = 0;
+        int has_comma = 0;
+        while (*p != '\0') {
+            if (*p == '(' || *p == '[')
+                depth++;
+            else if (*p == ')' || *p == ']')
+                depth--;
+            else if (depth == 0 && *p == ',')
+                has_comma = 1;
+            else if (depth == 0 && (*p == ';' || *p == '{'))
+                break;
+            p++;
+        }
+        if (has_comma)
+            return parse_decl_comma();
+    }
     if (!parse_type()) {
         errmsg = "宣言は 型 名前 の形で書きます";
         return -1;
