@@ -2726,6 +2726,80 @@ static int gen_imm_binop(int node) {
     if (ptr_elem_size(node_lhs[node]) > 0 ||
         ptr_elem_size(rhs) > 0)
         return 0;
+    /* 代数的恒等式の簡約: 定数の結合。
+     * (x + c1) + c2 → x + (c1 + c2)、
+     * (x << a) << b → x << (a + b) など。
+     * 幅つき型でも剰余の世界では結合が成り立つ
+     * ので、正規形の意味論は変わらない。
+     * 結合した定数が即値に収まるときだけ行う */
+    {
+        int l = node_lhs[node];
+        int lk = node_kind[l];
+        if ((k == NODE_ADD || k == NODE_SUB) &&
+            (lk == NODE_ADD || lk == NODE_SUB) &&
+            node_kind[node_rhs[l]] == NODE_NUM &&
+            ptr_elem_size(node_lhs[l]) == 0) {
+            long c1 = node_val[node_rhs[l]];
+            long c2 = node_val[rhs];
+            if (lk == NODE_SUB)
+                c1 = -c1;
+            if (k == NODE_SUB)
+                c2 = -c2;
+            long c = c1 + c2;
+            if (c >= -2048 && c <= 2047) {
+                if (!gen_expr(node_lhs[l]))
+                    return -1;
+                int s32 = et_is_s32(node_etype[node]);
+                asm_push(s32 ? OP_ADDIW : OP_ADDI,
+                         REG_T1, REG_T1, 0, (int)c);
+                if (!s32)
+                    emit_canon(node_etype[node]);
+                return 1;
+            }
+        }
+        if ((k == NODE_SHL && lk == NODE_SHL) ||
+            (k == NODE_SHR && lk == NODE_SHR)) {
+            if (node_kind[node_rhs[l]] == NODE_NUM) {
+                long a = node_val[node_rhs[l]];
+                long b = node_val[rhs];
+                int s32 = et_is_s32(node_etype[node]);
+                long tot = a + b;
+                if (a >= 0 && b >= 0 &&
+                    tot <= (s32 ? 31 : 63)) {
+                    if (!gen_expr(node_lhs[l]))
+                        return -1;
+                    int op;
+                    if (k == NODE_SHL)
+                        op = s32 ? OP_SLLIW : OP_SLLI;
+                    else if (s32)
+                        op = OP_SRAIW;
+                    else
+                        op = ((node_etype[node] & 48) == 48)
+                            ? OP_SRLI : OP_SRAI;
+                    asm_push(op, REG_T1, REG_T1, 0,
+                             (int)tot);
+                    if (k == NODE_SHL && !s32)
+                        emit_canon(node_etype[node]);
+                    return 1;
+                }
+            }
+        }
+        /* (x & m1) & m2 → x & (m1 & m2) */
+        if (k == NODE_AND && lk == NODE_AND &&
+            node_kind[node_rhs[l]] == NODE_NUM) {
+            long m = (long)(node_val[node_rhs[l]] &
+                            node_val[rhs]);
+            if (m >= 0 && m <= 2047) {
+                if (!gen_expr(node_lhs[l]))
+                    return -1;
+                asm_push(OP_ANDI, REG_T1, REG_T1, 0,
+                         (int)m);
+                if (!et_is_s32(node_etype[node]))
+                    emit_canon(node_etype[node]);
+                return 1;
+            }
+        }
+    }
     /* 定数の値: node_val は int のビットパターン。
      * 葉の読み込み (gen_load_leaf) と同じく、負の
      * パターンは 32 ビットを 0 埋めで広げた値と見る */

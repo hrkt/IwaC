@@ -3848,6 +3848,24 @@ EOF
 "$IWAC" --bare "$TMP/opt4.c" > "$TMP/opt4.bin" || fail "opt4: 行き先指定の検証が訳せない"
 check_tail "$TMP/opt4.bin" 'J' "opt4: 行き先指定の機能"
 
+# --- 代数的恒等式の簡約 (定数の結合) ---
+echo "== algebra: 代数的恒等式の簡約 =="
+cat > "$TMP/algebra.c" <<'EOF'
+int f(int x) {
+    int a = (x + 3) + 5;
+    int b = (x << 2) << 3;
+    int c = (x & 255) & 15;
+    int d = (x - 10) + 4;
+    return a + b + c + d;
+}
+int main(void) {
+    putc(65 + (f(100) % 26));
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/algebra.c" > "$TMP/algebra.bin" || fail "algebra: 簡約の検証が訳せない"
+check_tail "$TMP/algebra.bin" 'A' "algebra: 定数の結合の機能"
+
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と
 # 断片 TU (decls.c + 各断片) の両方を測り、項目ごとに
