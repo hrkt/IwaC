@@ -3864,6 +3864,16 @@ int main(void) {
 EOF
 "$IWAC" --bare "$TMP/constprop.c" > "$TMP/constprop.bin" || fail "constprop: 定数伝播の検証が訳せない"
 check_tail "$TMP/constprop.bin" 'W' "constprop: 定数伝播の機能"
+# 負の定数と、型に収まらない定数は伝播しない
+# (数ノードの負値はゼロ拡張され、切り詰め後の
+# 値とも食い違うため)
+"$IWAC" --bare 'int main() { long v = -1; putc(48 + (v < 0)); int32 s = 0x80000000; putc(48 + (s < 0)); return 0; }' > "$TMP/constprop2.bin"
+check_tail "$TMP/constprop2.bin" 11 "constprop: 負の定数を伝播しない"
+"$IWAC" --bare 'int main() { int16 h = 40000; putc(48 + (h < 0)); uint16 w = 70000; putc(48 + (w == 4464)); unsigned char c = 300; putc(48 + (c == 44)); return 0; }' > "$TMP/constprop3.bin"
+check_tail "$TMP/constprop3.bin" 111 "constprop: 型に収まらない定数を伝播しない"
+# else の中や for の初期化での再代入を見落とさない
+"$IWAC" --bare 'int main() { int x = 5; if (1) { } else { x = 6; } putc(48 + x); int y = 5; if (0) { } else { y = 6; } putc(48 + y); int s = 0; int i = 5; for (i = 0; i < 3; i++) { s = s + i; } putc(48 + s); putc(48 + i); return 0; }' > "$TMP/constprop4.bin"
+check_tail "$TMP/constprop4.bin" 5633 "constprop: else / for 初期化での再代入"
 
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と
