@@ -2986,18 +2986,21 @@ static int xform_find_loop(int node) {
  * (loop_xform_end へ渡す)。被害変数の退避 (v62) は
  * ポインタの初期化より先に置く (退避はレジスタから
  * 読むだけで壊さないが、順序の意味を明確にする) */
-extern int xform_cd_loop[256];
-extern int xform_cd_var[256];
-extern int xform_cd_bound[256];
-extern int xform_cd_adj[256];
-extern int xform_cd_slot[256];
-extern int xform_cd_upd[256];
-extern int xform_ncd;
-extern int xform_el_loop[512];
-extern int xform_el_node[512];
-extern int xform_el_var[512];
-extern int xform_el_step[512];
-extern int xform_nel;
+/* 帰納変数の除去の計画表 (実体は 03c-regplan.c、
+ * decls.c にも宣言がある)。iwac 自身は extern を
+ * 扱えないので、仮定義の合併 (v33) で受ける */
+int xform_cd_loop[256];
+int xform_cd_var[256];
+int xform_cd_bound[256];
+int xform_cd_adj[256];
+int xform_cd_slot[256];
+int xform_cd_upd[256];
+int xform_ncd;
+int xform_el_loop[512];
+int xform_el_node[512];
+int xform_el_var[512];
+int xform_el_step[512];
+int xform_nel;
 
 /* 帰納変数の除去の生成側 (設計は
  * doc/induction-elim.md)。計画表は 03c-regplan.c */
