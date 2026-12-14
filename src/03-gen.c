@@ -350,6 +350,17 @@ static int *xform_ptr_base;   /* 基底 (配列番号か
 static char *xform_ptr_kind;  /* 0 = 配列、1 = 変数 */
 static int *xform_ptr_ind;    /* 帰納変数 */
 static char *xform_ptr_esz;   /* 要素の大きさ */
+static char *xform_ptr_coef;  /* アフィン形の係数 A
+                                   * (最適化ステップ2)。
+                                   * 従来形と基底席は 1 */
+static int *xform_ptr_rem;    /* 残りのノード。mode 1 は
+                                   * 添字全体、mode 2 は残り */
+static char *xform_ptr_mode;  /* 0 = 従来形/基底席、
+                                   * 1 = 不変の残りを畳む、
+                                   * 2 = 残りを毎回計算 */
+static int *xform_ptr_mem;    /* kind 4 (メンバ配列の
+                                   * 歩くポインタ) の
+                                   * メンバ番号。それ以外 -1 */
 static char *xform_ptr_slot;  /* ポインタの割り付け順
                                    * (v62: 末尾の空き席と
                                    * 貸し出し席が混ざる
@@ -519,6 +530,10 @@ static int alloc_gen_tables(void) {
     xform_ptr_ind = (int *)xalloc((long)cap_xptrs * 4);
     xform_ptr_esz = xalloc(cap_xptrs);
     xform_ptr_slot = xalloc(cap_xptrs);
+    xform_ptr_coef = xalloc(cap_xptrs);
+    xform_ptr_rem = (int *)xalloc((long)cap_xptrs * 4);
+    xform_ptr_mode = xalloc(cap_xptrs);
+    xform_ptr_mem = (int *)xalloc((long)cap_xptrs * 4);
     xform_mod_node = (int *)xalloc((long)cap_xmods * 4);
     xform_mod_var = (int *)xalloc((long)cap_xmods * 4);
     xform_mod_delta = (int *)xalloc((long)cap_xmods * 4);
@@ -535,7 +550,9 @@ static int alloc_gen_tables(void) {
         !xform_loop_first || !xform_loop_cnt || !xform_loop_vfirst ||
         !xform_loop_vcnt || !xform_vict_var || !xform_ptr_base ||
         !xform_ptr_kind || !xform_ptr_ind || !xform_ptr_esz ||
-        !xform_ptr_slot || !xform_mod_node || !xform_mod_var ||
+        !xform_ptr_slot || !xform_ptr_coef || !xform_ptr_rem ||
+        !xform_ptr_mode || !xform_ptr_mem ||
+        !xform_mod_node || !xform_mod_var ||
         !xform_mod_delta || !obj_reloc_site || !obj_reloc_kind ||
         !obj_reloc_idx || !dfaddr_site || !dfaddr_func ||
         !label_pos || !label_chain)
@@ -2742,11 +2759,15 @@ static int member_elem_size(int mi) {
  * 復帰の先頭に合わせる)
  * ================================================================ */
 static int xact_n;                /* 生きている数 */
-static char xact_kind[16];
-static int xact_base[16];
-static int xact_ind[16];
-static char xact_esz[16];
-static char xact_reg[16];
+static char xact_kind[24];
+static int xact_base[24];
+static int xact_ind[24];
+static char xact_esz[24];
+static char xact_reg[24];
+static char xact_coef[24];
+static int xact_rem[24];
+static char xact_mode[24];
+static int xact_mem[24];
 
 /* 帰納変数の変更 (node) の生成直後に呼ばれ、
  * 生きているポインタを歩幅ぶん進める */
@@ -2757,12 +2778,12 @@ static void loop_xform_on_mod(int node) {
         if (xform_mod_node[m] != node)
             continue;
         for (int i = 0; i < xact_n; i++) {
-            if (xact_kind[i] >= 2)
+            if (xact_kind[i] == 2 || xact_kind[i] == 3)
                 continue;  /* 基底席は歩かない (LICM) */
             if (xact_ind[i] != xform_mod_var[m])
                 continue;
             int step = xform_mod_delta[m] *
-                       xact_esz[i];
+                       xact_coef[i] * xact_esz[i];
             if (step == 0)
                 continue;
             if (step >= -2048 && step <= 2047)
@@ -2816,19 +2837,50 @@ static int loop_xform_begin(int node) {
                 asm_push(OP_ADD, reg, reg, REG_T1, 0);
             }
         } else {
+            /* 歩くポインタ。基底を作ってから添字の
+             * 帰納変数の部 (mode 1 は添字全体) を足す。
+             * 基底の組み立てで t1 を使うことがあるので、
+             * 添字の計算は基底を退避してから行う */
             if (xform_ptr_kind[e] == 0)
                 gen_load_arr_base(reg, xform_ptr_base[e]);
-            else
+            else if (xform_ptr_kind[e] == 4) {
                 gen_load_var(reg, xform_ptr_base[e]);
-            gen_load_var(REG_T1, xform_ptr_ind[e]);
-            emit_scale_r(REG_T1, xform_ptr_esz[e]);
-            asm_push(OP_ADD, reg, reg, REG_T1, 0);
+                int off = smem_off[xform_ptr_mem[e]];
+                if (off != 0) {
+                    gen_load_const(REG_T1, off);
+                    asm_push(OP_ADD, reg, reg, REG_T1, 0);
+                }
+            } else
+                gen_load_var(reg, xform_ptr_base[e]);
+            if (xform_ptr_mode[e] == 1) {
+                asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
+                asm_push(OP_SD, 0, REG_SP, reg, 0);
+                gen_expr(xform_ptr_rem[e]);
+                emit_scale_r(REG_T1, xform_ptr_esz[e]);
+                asm_push(OP_LD, reg, REG_SP, 0, 0);
+                asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
+                asm_push(OP_ADD, reg, reg, REG_T1, 0);
+            } else {
+                gen_load_var(REG_T1, xform_ptr_ind[e]);
+                if (xform_ptr_coef[e] != 1) {
+                    gen_load_const(REG_T2,
+                                   xform_ptr_coef[e]);
+                    asm_push(OP_MUL, REG_T1, REG_T1,
+                             REG_T2, 0);
+                }
+                emit_scale_r(REG_T1, xform_ptr_esz[e]);
+                asm_push(OP_ADD, reg, reg, REG_T1, 0);
+            }
         }
         xact_kind[xact_n] = xform_ptr_kind[e];
         xact_base[xact_n] = xform_ptr_base[e];
         xact_ind[xact_n] = xform_ptr_ind[e];
         xact_esz[xact_n] = xform_ptr_esz[e];
         xact_reg[xact_n] = reg;
+        xact_coef[xact_n] = xform_ptr_coef[e];
+        xact_rem[xact_n] = xform_ptr_rem[e];
+        xact_mode[xact_n] = xform_ptr_mode[e];
+        xact_mem[xact_n] = xform_ptr_mem[e];
         xact_n = xact_n + 1;
     }
     return mark;
@@ -2863,10 +2915,77 @@ static int loop_xform_restore(int node) {
  * ない要素は 0 を返し、従来の住所作りに任せる */
 static int xform_try_addr(int node) {
     int k = node_kind[node];
+    if (xact_n == 0)
+        return 0;
+    /* アフィン形 (最適化ステップ2): mode 1/2 の
+     * 歩くポインタで住所を作る。mode 1 は添字全体が
+     * ポインタに畳まれているのでそのまま、mode 2 は
+     * 残りを計算して拡大・加算する */
+    if (k == NODE_INDEX || k == NODE_PINDEX ||
+        k == NODE_INDEX_STORE || k == NODE_MELEM) {
+        int aidx = -1;
+        int akind = -1;
+        int abase = -1;
+        int amem = -1;
+        int aesz = 0;
+        if (k == NODE_MELEM) {
+            int b = node_lhs[node];
+            if (node_kind[b] == NODE_MEMBER &&
+                node_rhs[b] == 1 &&
+                node_kind[node_lhs[b]] == NODE_VAR) {
+                akind = 4;
+                abase = node_val[node_lhs[b]];
+                amem = node_val[node];
+                aidx = node_rhs[node];
+                aesz = member_elem_size(node_val[node]);
+            }
+        } else if (k == NODE_PINDEX) {
+            akind = 1;
+            abase = node_val[node];
+            aidx = node_rhs[node];
+            aesz = elem_esize(node);
+        } else {
+            akind = 0;
+            abase = node_val[node];
+            aidx = (k == NODE_INDEX) ? node_rhs[node]
+                                     : node_lhs[node];
+            aesz = elem_esize(node);
+        }
+        if (akind >= 0) {
+            for (int i = xact_n - 1; i >= 0; i--) {
+                if (xact_mode[i] == 0 ||
+                    xact_kind[i] != akind ||
+                    xact_base[i] != abase ||
+                    xact_mem[i] != amem ||
+                    xact_esz[i] != aesz)
+                    continue;
+                int coef = 0;
+                int rem = -1;
+                if (!affine_decomp(aidx, xact_ind[i],
+                                   &coef, &rem))
+                    continue;
+                if (coef != xact_coef[i])
+                    continue;
+                if (xact_mode[i] == 1) {
+                    if (!node_equal(aidx, xact_rem[i]))
+                        continue;
+                    asm_push(OP_ADDI, REG_T2,
+                             xact_reg[i], 0, 0);
+                    return 1;
+                }
+                if (!node_equal(rem, xact_rem[i]))
+                    continue;
+                if (!gen_expr(rem))
+                    return -1;
+                emit_scale(aesz);
+                asm_push(OP_ADD, REG_T2, xact_reg[i],
+                         REG_T1, 0);
+                return 1;
+            }
+        }
+    }
     if (k != NODE_INDEX && k != NODE_PINDEX &&
         k != NODE_INDEX_STORE)
-        return 0;
-    if (xact_n == 0)
         return 0;
     int idx = (k == NODE_INDEX_STORE) ? node_lhs[node]
                                       : node_rhs[node];
@@ -2904,7 +3023,7 @@ static int xform_try_addr(int node) {
     if (boff < -2048 || boff > 2047)
         return 0;
     for (int i = 0; i < xact_n; i++) {
-        if (xact_kind[i] >= 2)
+        if (xact_kind[i] == 2 || xact_kind[i] == 3)
             continue;  /* 基底席は別経路 (LICM) */
         if (xact_ind[i] != v)
             continue;

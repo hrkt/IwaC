@@ -164,6 +164,7 @@ static int reg_eligible(int v, int f) {
  * ================================================================ */
 
 /* 調べ置き場 (候補ごとに使い回す) */
+static int plan_f;
 static int scan_var;              /* 対象の帰納変数。
                                    * -1 は候補集め */
 static int scan_bad;              /* 候補を落とす印 */
@@ -171,9 +172,17 @@ static int scan_nmod;
 static int scan_mnode[128];
 static int scan_mdelta[128];
 static int scan_nbase;
-static char scan_bkind[8];
-static int scan_bid[8];
-static char scan_besz[8];
+static char scan_bkind[16];
+static int scan_bid[16];
+static char scan_besz[16];
+static char scan_bcoef[16];
+static char scan_bmode[16];
+static int scan_brem[16];
+static int scan_bmem[16];
+/* ループの中で変更される変数の控え (残りの
+ * 不変判定用。loop_plan_one の候補集めで作る) */
+static int plan_modvars[24];
+static int plan_nmodvars;
 static int scan_cand[24];
 static int scan_ncand;
 /* LICM (最適化ステップ1、設計は doc/licm.md):
@@ -257,19 +266,209 @@ static void scan_add_mod(int node, int delta) {
 }
 
 /* 基底をステージする (重複は寄せない) */
-static void scan_add_base(int kind, int id, int esz) {
+static void scan_add_base2(int kind, int id, int esz,
+                           int coef, int mode, int rem,
+                           int mem) {
     for (int i = 0; i < scan_nbase; i++) {
-        if (scan_bkind[i] == kind && scan_bid[i] == id)
+        if (scan_bkind[i] == kind && scan_bid[i] == id &&
+            scan_bcoef[i] == coef &&
+            scan_bmode[i] == mode &&
+            scan_bmem[i] == mem &&
+            node_equal(scan_brem[i], rem))
             return;
     }
-    if (scan_nbase >= 8) {
+    if (scan_nbase >= 16) {
         scan_bad = 1;
         return;
     }
     scan_bkind[scan_nbase] = kind;
     scan_bid[scan_nbase] = id;
     scan_besz[scan_nbase] = esz;
+    scan_bcoef[scan_nbase] = coef;
+    scan_bmode[scan_nbase] = mode;
+    scan_brem[scan_nbase] = rem;
+    scan_bmem[scan_nbase] = mem;
     scan_nbase = scan_nbase + 1;
+}
+
+static void scan_add_base(int kind, int id, int esz) {
+    scan_add_base2(kind, id, esz, 1, 0, -1, -1);
+}
+
+/* 残りがループ不変か: 材料は変更されない
+ * ローカル変数と定数とその演算だけ。
+ * 読み出し (要素・メンバ) は不変にしない */
+static int rem_invariant(int node) {
+    if (node < 0)
+        return 1;
+    int k = node_kind[node];
+    if (k == NODE_NUM)
+        return 1;
+    if (k == NODE_VAR) {
+        int v = node_val[node];
+        if (v == scan_var || var_owner[v] != plan_f ||
+            var_addrtaken[v])
+            return 0;
+        for (int i = 0; i < plan_nmodvars; i++) {
+            if (plan_modvars[i] == v)
+                return 0;
+        }
+        return 1;
+    }
+    if (k == NODE_NEG || k == NODE_NOT ||
+        k == NODE_BITNOT || k == NODE_CAST)
+        return rem_invariant(node_lhs[node]);
+    if (k == NODE_ADD || k == NODE_SUB ||
+        k == NODE_MUL || k == NODE_DIV ||
+        k == NODE_MOD || k == NODE_SHL ||
+        k == NODE_SHR || k == NODE_AND ||
+        k == NODE_OR || k == NODE_XOR)
+        return rem_invariant(node_lhs[node]) &&
+               rem_invariant(node_rhs[node]);
+    return 0;
+}
+
+/* 残りを毎回計算してよいか: 副作用が無く、
+ * 帰納変数そのものを含まないこと */
+static int rem_partial_ok(int node) {
+    if (node < 0)
+        return 1;
+    int k = node_kind[node];
+    if (k == NODE_CALL || k == NODE_ICALL ||
+        k == NODE_ASSIGN || k == NODE_PREINC ||
+        k == NODE_POSTINC || k == NODE_PREDEC ||
+        k == NODE_POSTDEC || k == NODE_PUTC ||
+        k == NODE_SYSCALL3)
+        return 0;
+    if (k == NODE_VAR && node_val[node] == scan_var)
+        return 0;
+    if (k == NODE_NUM || k == NODE_VAR ||
+        k == NODE_STR || k == NODE_ARRAY ||
+        k == NODE_FADDR || k == NODE_NUMFP)
+        return 1;
+    if (k == NODE_INDEX || k == NODE_PINDEX ||
+        k == NODE_ROWADDR)
+        return rem_partial_ok(node_rhs[node]);
+    if (!rem_partial_ok(node_lhs[node]))
+        return 0;
+    if (k == NODE_DEREF || k == NODE_NEG ||
+        k == NODE_NOT || k == NODE_BITNOT ||
+        k == NODE_CAST || k == NODE_MEMBER)
+        return 1;
+    return rem_partial_ok(node_rhs[node]);
+}
+
+/* アフィン形のアクセスをステージする
+ * (従来形は scan_add_base が拾うのでここでは
+ * 扱わない) */
+static void scan_affine(int kind, int id, int esz,
+                        int idx, int mem) {
+    int coef = 0;
+    int rem = -1;
+    if (!affine_decomp(idx, scan_var, &coef, &rem))
+        return;
+    if (coef == 1 && (rem < 0 ||
+                      node_kind[rem] == NODE_NUM) &&
+        kind != 4)
+        return;  /* 従来形 */
+    if (coef > 64 || coef < -64 || coef == 0)
+        return;
+    if (rem < 0 || rem_invariant(rem))
+        scan_add_base2(kind, id, esz, coef, 1, idx, mem);
+    else if (rem_partial_ok(rem))
+        scan_add_base2(kind, id, esz, coef, 2, rem, mem);
+}
+
+
+/* アフィン形の分解 (最適化ステップ2、設計は
+ * doc/strength.md): 添字 = A × 帰納変数 + 残り。
+ * 合えば 1 を返し、A を *coef、残りのノードを
+ * *rem (残りが 0 なら -1) に入れる */
+static int affine_term(int node, int ind, int *coef) {
+    if (node_kind[node] == NODE_VAR &&
+        node_val[node] == ind) {
+        *coef = 1;
+        return 1;
+    }
+    if (node_kind[node] == NODE_NEG &&
+        node_kind[node_lhs[node]] == NODE_VAR &&
+        node_val[node_lhs[node]] == ind) {
+        *coef = -1;
+        return 1;
+    }
+    if (node_kind[node] == NODE_MUL) {
+        int l = node_lhs[node];
+        int r = node_rhs[node];
+        if (node_kind[l] == NODE_NUM &&
+            node_kind[r] == NODE_VAR &&
+            node_val[r] == ind) {
+            *coef = node_val[l];
+            return 1;
+        }
+        if (node_kind[r] == NODE_NUM &&
+            node_kind[l] == NODE_VAR &&
+            node_val[l] == ind) {
+            *coef = node_val[r];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int affine_decomp(int idx, int ind, int *coef, int *rem) {
+    if (affine_term(idx, ind, coef)) {
+        *rem = -1;
+        return 1;
+    }
+    if (node_kind[idx] == NODE_ADD) {
+        int l = node_lhs[idx];
+        int r = node_rhs[idx];
+        if (affine_term(l, ind, coef)) {
+            *rem = r;
+            return 1;
+        }
+        if (affine_term(r, ind, coef)) {
+            *rem = l;
+            return 1;
+        }
+    }
+    if (node_kind[idx] == NODE_SUB) {
+        int l = node_lhs[idx];
+        int r = node_rhs[idx];
+        if (affine_term(r, ind, coef)) {
+            *coef = -*coef;
+            *rem = l;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* ノードの木が構造的に同じか (残りの照合用)。
+ * 辿る欄は種類ごとに決める (使わない欄には 0 が
+ * 入っていて、辿るとノード0 に吸い寄せられる) */
+int node_equal(int a, int b) {
+    if (a < 0 || b < 0)
+        return a == b;
+    if (node_kind[a] != node_kind[b] ||
+        node_val[a] != node_val[b])
+        return 0;
+    int k = node_kind[a];
+    if (k == NODE_NUM || k == NODE_VAR || k == NODE_STR ||
+        k == NODE_ARRAY || k == NODE_FADDR ||
+        k == NODE_NUMFP)
+        return 1;
+    if (k == NODE_INDEX || k == NODE_PINDEX ||
+        k == NODE_ROWADDR)
+        return node_equal(node_rhs[a], node_rhs[b]);
+    if (!node_equal(node_lhs[a], node_lhs[b]))
+        return 0;
+    if (k == NODE_DEREF || k == NODE_NEG ||
+        k == NODE_NOT || k == NODE_BITNOT ||
+        k == NODE_CAST || k == NODE_MEMBER ||
+        k == NODE_ADDR || k == NODE_RETURN)
+        return 1;
+    return node_equal(node_rhs[a], node_rhs[b]);
 }
 
 /* 添字の形が「帰納変数」「帰納変数 + 定数」
@@ -398,12 +597,20 @@ static void loop_scan(int node) {
             scan_index_form(node_rhs[node], &off))
             scan_add_base(0, node_val[node],
                           arr_esize[node_val[node]]);
+        else if (arr_cols[node_val[node]] == 0)
+            scan_affine(0, node_val[node],
+                        arr_esize[node_val[node]],
+                        node_rhs[node], -1);
     }
     if (scan_var >= 0 && k == NODE_PINDEX) {
         int off = 0;
         if (scan_index_form(node_rhs[node], &off))
             scan_add_base(1, node_val[node],
                           elem_esize(node));
+        else
+            scan_affine(1, node_val[node],
+                        elem_esize(node),
+                        node_rhs[node], -1);
     }
     if (scan_var >= 0 && k == NODE_INDEX_STORE) {
         int off = 0;
@@ -411,6 +618,19 @@ static void loop_scan(int node) {
             scan_index_form(node_lhs[node], &off))
             scan_add_base(0, node_val[node],
                           arr_esize[node_val[node]]);
+        else if (arr_cols[node_val[node]] == 0)
+            scan_affine(0, node_val[node],
+                        arr_esize[node_val[node]],
+                        node_lhs[node], -1);
+    }
+    if (scan_var >= 0 && k == NODE_MELEM) {
+        int b = node_lhs[node];
+        if (node_kind[b] == NODE_MEMBER &&
+            node_rhs[b] == 1 &&
+            node_kind[node_lhs[b]] == NODE_VAR)
+            scan_affine(4, node_val[node_lhs[b]],
+                        member_elem_size(node_val[node]),
+                        node_rhs[node], node_val[node]);
     }
     if (scan_collect_base) {
         if ((k == NODE_INDEX || k == NODE_INDEX_STORE) &&
@@ -487,7 +707,6 @@ static int loop_ind_eligible(int v, int f) {
     return 1;
 }
 
-static int plan_f;
 
 /* ループ1つの基底席のステージ (LICM) */
 static int st_nb;
@@ -539,6 +758,10 @@ static char st_pkind[24];
 static int st_pbase[24];
 static int st_pind[24];
 static char st_pesz[24];
+static char st_pcoef[24];
+static char st_pmode[24];
+static int st_prem[24];
+static int st_pmem[24];
 
 /* ループ (node) を調べ、ポインタの組をステージに
  * 寄せて数を返す。変更箇所の記録はその場で
@@ -549,6 +772,9 @@ static int loop_plan_one(int node) {
     scan_ncand = 0;
     loop_scan(node_lhs[node]);
     loop_scan(node_rhs[node]);
+    plan_nmodvars = scan_ncand;
+    for (int i = 0; i < scan_ncand; i++)
+        plan_modvars[i] = scan_cand[i];
     for (int ci = 0; ci < scan_ncand; ci++) {
         int v = scan_cand[ci];
         if (!loop_ind_eligible(v, plan_f))
@@ -587,7 +813,11 @@ static int loop_plan_one(int node) {
             for (int j = 0; j < st_np; j++) {
                 if (st_pkind[j] == scan_bkind[b] &&
                     st_pbase[j] == scan_bid[b] &&
-                    st_pind[j] == v)
+                    st_pind[j] == v &&
+                    st_pcoef[j] == scan_bcoef[b] &&
+                    st_pmode[j] == scan_bmode[b] &&
+                    st_pmem[j] == scan_bmem[b] &&
+                    node_equal(st_prem[j], scan_brem[b]))
                     found = 1;
             }
             if (!found && st_np < 24) {
@@ -595,6 +825,10 @@ static int loop_plan_one(int node) {
                 st_pbase[st_np] = scan_bid[b];
                 st_pind[st_np] = v;
                 st_pesz[st_np] = scan_besz[b];
+                st_pcoef[st_np] = scan_bcoef[b];
+                st_pmode[st_np] = scan_bmode[b];
+                st_prem[st_np] = scan_brem[b];
+                st_pmem[st_np] = scan_bmem[b];
                 st_np = st_np + 1;
             }
         }
@@ -765,6 +999,14 @@ static void loop_plan_visit(int head, int enclosing,
                             st_pind[j];
                         xform_ptr_esz[xform_nptrs] =
                             st_pesz[j];
+                        xform_ptr_coef[xform_nptrs] =
+                            st_pcoef[j];
+                        xform_ptr_mode[xform_nptrs] =
+                            st_pmode[j];
+                        xform_ptr_rem[xform_nptrs] =
+                            st_prem[j];
+                        xform_ptr_mem[xform_nptrs] =
+                            st_pmem[j];
                         if (j < tail_take)
                             xform_ptr_slot[xform_nptrs] =
                                 plan_assigned +
@@ -787,6 +1029,10 @@ static void loop_plan_visit(int head, int enclosing,
                         xform_ptr_ind[xform_nptrs] =
                             st_bind[j];
                         xform_ptr_esz[xform_nptrs] = 0;
+                        xform_ptr_coef[xform_nptrs] = 1;
+                        xform_ptr_mode[xform_nptrs] = 0;
+                        xform_ptr_rem[xform_nptrs] = -1;
+                        xform_ptr_mem[xform_nptrs] = -1;
                         if (jj < tail_take)
                             xform_ptr_slot[xform_nptrs] =
                                 plan_assigned +

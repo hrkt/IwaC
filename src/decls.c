@@ -526,6 +526,10 @@ char *xform_ptr_kind;
 int *xform_ptr_ind;
 char *xform_ptr_esz;
 char *xform_ptr_slot;
+char *xform_ptr_coef;
+int *xform_ptr_rem;
+char *xform_ptr_mode;
+int *xform_ptr_mem;
 int xform_nptrs;
 int *xform_loop_vfirst;
 char *xform_loop_vcnt;
@@ -772,3 +776,6 @@ void rt_puts(char *s);
 void rt_puthex(long v);
 void rt_putdec(long v);
 void kosaba_flush(void);
+
+int affine_decomp(int idx, int ind, int *coef, int *rem);
+int node_equal(int a, int b);

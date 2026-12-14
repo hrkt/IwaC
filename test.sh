@@ -3784,6 +3784,47 @@ else
     NG=1
 fi
 
+# --- 最適化ステップ2: 強さの低減 (アフィン形) ---
+echo "== opt2: 強さの低減 (アフィン形の歩くポインタ) =="
+# 添字 = A × 帰納変数 + 残り の形 (不変の残り・
+# 読み出しの残り・逆向き) で機能が不変なことを
+# 見る (設計は doc/strength.md)
+cat > "$TMP/opt2.c" <<'EOF'
+struct D { int pad[10]; int hist[512]; };
+int cosq[512];
+int row[64];
+int cmv[16];
+int synth(struct D *d, int slot, int r) {
+    int acc = 0;
+    int di = 0;
+    int soff = slot * 64;
+    int tau = 0;
+    while (tau < 8) {
+        acc = acc + d->hist[soff + row[di]];
+        di = di + 1;
+        soff = soff - 64;
+        tau = tau + 1;
+    }
+    int k = 0;
+    while (k < 8) {
+        acc = acc + cosq[r * 32 + k] * cmv[15 - k];
+        k = k + 1;
+    }
+    return acc;
+}
+struct D g;
+int main(void) {
+    int i;
+    for (i = 0; i < 512; i++) { g.hist[i] = i % 7 + 1; cosq[i] = i % 5; }
+    for (i = 0; i < 64; i++) row[i] = i % 8;
+    for (i = 0; i < 16; i++) cmv[i] = i;
+    putc(65 + (synth(&g, 7, 2) % 26));
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/opt2.c" > "$TMP/opt2.bin" || fail "opt2: 強さの低減の検証が訳せない"
+check_tail "$TMP/opt2.bin" 'E' "opt2: アフィン形の機能"
+
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と
 # 断片 TU (decls.c + 各断片) の両方を測り、項目ごとに
