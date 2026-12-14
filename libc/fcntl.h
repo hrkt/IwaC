@@ -15,6 +15,9 @@
 #define O_TRUNC 512
 #define O_APPEND 1024
 
-int open(char *path, int flags);
+/* POSIX の形: 第3引数は mode (O_CREAT のとき)。
+ * KosabaOS には mode の概念が無いので受けて
+ * 捨てる */
+int open(char *path, int flags, ...);
 
 #endif

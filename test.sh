@@ -5617,7 +5617,7 @@ static int mem_find(char *path) {
     return -1;
 }
 
-int open(char *path, int flags) {
+int open(char *path, int flags, ...) {
     int i;
     i = mem_find(path);
     if (flags & 64) {
@@ -6147,13 +6147,34 @@ int main(void) {
 #define main wc_main
 #include "wc.c"
 EOF
-"$IWAC" --bare -I libc -I examples "$TMP/libc_wc.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c "$TMP/libc_memio.c" > "$TMP/libc_wc.bin" || fail "libc: wc が訳せない"
+"$IWAC" --bare -I libc -I examples "$TMP/libc_wc.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c "$TMP/libc_memio.c" > "$TMP/libc_wc.bin" || fail "libc: wc が訳せない"
 run_qemu "$TMP/libc_wc.bin" "$TMP/libc_wc.log" grep '[exit 0]' 3
 grep -qx '       2       5      24 a.txt' "$TMP/libc_wc.log" || fail "libc: wc の a.txt の数が違う"
 grep -qx '       1       1       4 b.txt' "$TMP/libc_wc.log" || fail "libc: wc の b.txt の数が違う"
 grep -qx '       3       6      28 total' "$TMP/libc_wc.log" || fail "libc: wc の total が違う"
 grep -qx '\[exit 0\]' "$TMP/libc_wc.log" || fail "libc: wc の終了ステータスが違う"
 echo "ok: libc: wc (2 ファイル + total)"
+
+# fmt_scaled (util.h) の単体確認
+cat > "$TMP/libc_fmt.c" <<'EOF'
+#include <stdio.h>
+#include <util.h>
+int main(void) {
+    char buf[FMT_SCALED_STRSIZE];
+    fmt_scaled(512, buf); printf("%s\n", buf);
+    fmt_scaled(1536, buf); printf("%s\n", buf);
+    fmt_scaled(1048576, buf); printf("%s\n", buf);
+    fmt_scaled(123456789, buf); printf("%s\n", buf);
+    return 0;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/libc_fmt.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/fmt_scaled.c "$TMP/libc_memio.c" > "$TMP/libc_fmt.bin" || fail "libc: fmt_scaled が訳せない"
+run_qemu "$TMP/libc_fmt.bin" "$TMP/libc_fmt.log" grep '[exit 0]' 3
+grep -qx '512' "$TMP/libc_fmt.log" || fail "libc: fmt_scaled 512 が違う"
+grep -qx '1.5K' "$TMP/libc_fmt.log" || fail "libc: fmt_scaled 1536 が違う"
+grep -qx '1.0M' "$TMP/libc_fmt.log" || fail "libc: fmt_scaled 1048576 が違う"
+grep -qx '118M' "$TMP/libc_fmt.log" || fail "libc: fmt_scaled 123456789 が違う"
+echo "ok: libc: fmt_scaled"
 
 cat > "$TMP/libc_wc2.c" <<'EOF'
 /* wc 移植の検証: examples/wc.c を main 改名で取り込む。
@@ -6188,7 +6209,7 @@ int main(void) {
 #define main wc_main
 #include "wc.c"
 EOF
-"$IWAC" --bare -I libc -I examples "$TMP/libc_wc2.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c "$TMP/libc_memio.c" > "$TMP/libc_wc2.bin" || fail "libc: wc (-l) が訳せない"
+"$IWAC" --bare -I libc -I examples "$TMP/libc_wc2.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c "$TMP/libc_memio.c" > "$TMP/libc_wc2.bin" || fail "libc: wc (-l) が訳せない"
 run_qemu "$TMP/libc_wc2.bin" "$TMP/libc_wc2.log" grep '[exit 1]' 3
 grep -qx '       2 a.txt' "$TMP/libc_wc2.log" || fail "libc: wc -l の数が違う"
 grep -qx 'wc: nope.txt: No such file or directory' "$TMP/libc_wc2.log" || fail "libc: wc の warn が違う"
@@ -6197,7 +6218,7 @@ echo "ok: libc: wc -l と無いファイルの warn"
 
 # wc -c は fstat の近道を通る
 sed 's/"-l"/"-c"/; s/"nope.txt"/"b.txt"/' "$TMP/libc_wc2.c" > "$TMP/libc_wc3.c"
-"$IWAC" --bare -I libc -I examples "$TMP/libc_wc3.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c "$TMP/libc_memio.c" > "$TMP/libc_wc3.bin" || fail "libc: wc (-c) が訳せない"
+"$IWAC" --bare -I libc -I examples "$TMP/libc_wc3.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c "$TMP/libc_memio.c" > "$TMP/libc_wc3.bin" || fail "libc: wc (-c) が訳せない"
 run_qemu "$TMP/libc_wc3.bin" "$TMP/libc_wc3.log" grep '[exit 0]' 3
 grep -qx '      24 a.txt' "$TMP/libc_wc3.log" || fail "libc: wc -c の a.txt が違う"
 grep -qx '       4 b.txt' "$TMP/libc_wc3.log" || fail "libc: wc -c の b.txt が違う"
@@ -6205,7 +6226,7 @@ grep -qx '      28 total' "$TMP/libc_wc3.log" || fail "libc: wc -c の total が
 echo "ok: libc: wc -c (fstat の近道)"
 
 # wc の KosabaOS 向け ELF が組める
-"$IWAC" -I libc examples/wc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/kosaba_io.c > "$TMP/libc_wc.elf" || fail "libc: wc の KosabaOS 向け ELF が出ない"
+"$IWAC" -I libc examples/wc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/kosaba_io.c > "$TMP/libc_wc.elf" || fail "libc: wc の KosabaOS 向け ELF が出ない"
 [ "$(head -c 4 "$TMP/libc_wc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: wc の出力が ELF ではない"
 echo "ok: libc: wc の KosabaOS 向け ELF"
 
