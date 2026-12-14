@@ -3848,6 +3848,23 @@ EOF
 "$IWAC" --bare "$TMP/opt4.c" > "$TMP/opt4.bin" || fail "opt4: 行き先指定の検証が訳せない"
 check_tail "$TMP/opt4.bin" 'J' "opt4: 行き先指定の機能"
 
+# --- 定数伝播 ---
+echo "== constprop: 定数伝播 =="
+cat > "$TMP/constprop.c" <<'EOF'
+int f(int x) {
+    int k = 7;
+    int m = -3;
+    int a = x * k + m;
+    return a + k;
+}
+int main(void) {
+    putc(65 + (f(10) % 26));
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/constprop.c" > "$TMP/constprop.bin" || fail "constprop: 定数伝播の検証が訳せない"
+check_tail "$TMP/constprop.bin" 'W' "constprop: 定数伝播の機能"
+
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と
 # 断片 TU (decls.c + 各断片) の両方を測り、項目ごとに

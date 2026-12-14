@@ -1089,6 +1089,103 @@ static void loop_plan(int f, int assigned) {
 }
 
 /* 関数 f の割り付け計画 (一度だけ作り、使い回す) */
+/* 定数伝播: 1回だけ定数を代入されるローカル
+ * 変数の使用箇所を、その定数に置き換える。
+ * 代入が関数本体の直下の文で、goto が無い場合
+ * だけ (実行順序の保証のため)。置き換えた後は
+ * 参照回数が減り、レジスタ割り付けの対象からも
+ * 外れやすくなる */
+static int cp_f;
+static int cp_writes[1024];
+static int cp_value[1024];
+static int cp_assign[1024];
+static int cp_top[1024];
+static int cp_bad;
+
+static void cp_walk(int node, int top) {
+    if (node <= 0)
+        return;
+    int k = node_kind[node];
+    if (k == NODE_GOTO || k == NODE_LABEL)
+        cp_bad = 1;
+    if (k == NODE_ASSIGN && node_val[node] < 1024) {
+        int v = node_val[node];
+        cp_writes[v] = cp_writes[v] + 1;
+        cp_assign[v] = node;
+        cp_top[v] = top;
+        int r = node_lhs[node];
+        if (node_kind[r] == NODE_NUM)
+            cp_value[v] = node_val[r];
+        else if (node_kind[r] == NODE_NEG &&
+                 node_kind[node_lhs[r]] == NODE_NUM)
+            cp_value[v] = -node_val[node_lhs[r]];
+        else
+            cp_value[v] = 0;
+        if (node_kind[r] != NODE_NUM &&
+            !(node_kind[r] == NODE_NEG &&
+              node_kind[node_lhs[r]] == NODE_NUM))
+            cp_writes[v] = cp_writes[v] + 1;
+    }
+    if ((k == NODE_PREINC || k == NODE_POSTINC ||
+         k == NODE_PREDEC || k == NODE_POSTDEC ||
+         k == NODE_VA_START) && node_val[node] < 1024)
+        cp_writes[node_val[node]] =
+            cp_writes[node_val[node]] + 1;
+    if (k == NODE_ADDR &&
+        node_kind[node_lhs[node]] == NODE_VAR &&
+        node_val[node_lhs[node]] < 1024)
+        cp_writes[node_val[node_lhs[node]]] =
+            cp_writes[node_val[node_lhs[node]]] + 1;
+    cp_walk(node_lhs[node], 0);
+    if (k != NODE_MEMBER && k != NODE_CAST)
+        cp_walk(node_rhs[node], 0);
+    if (k == NODE_COND)
+        cp_walk(node_val[node], 0);
+    cp_walk(node_next[node], top);
+}
+
+static void cp_replace(int node) {
+    if (node <= 0)
+        return;
+    int k = node_kind[node];
+    if (k == NODE_VAR) {
+        int v = node_val[node];
+        if (v < 1024 && var_owner[v] == cp_f &&
+            cp_writes[v] == 1 && cp_top[v] &&
+            cp_assign[v] < node &&
+            var_struct[v] == 0 &&
+            var_plevel[v] == 0 &&
+            !(var_etype[v] & 64)) {
+            node_kind[node] = NODE_NUM;
+            node_val[node] = cp_value[v];
+        }
+        return;
+    }
+    cp_replace(node_lhs[node]);
+    if (k != NODE_MEMBER && k != NODE_CAST)
+        cp_replace(node_rhs[node]);
+    if (k == NODE_COND)
+        cp_replace(node_val[node]);
+    cp_replace(node_next[node]);
+}
+
+static void const_prop(int f) {
+    if (func_body[f] < 0)
+        return;
+    cp_f = f;
+    cp_bad = 0;
+    for (int v = 0; v < 1024; v++) {
+        cp_writes[v] = 0;
+        cp_value[v] = 0;
+        cp_assign[v] = -1;
+        cp_top[v] = 0;
+    }
+    cp_walk(func_body[f], 1);
+    if (cp_bad)
+        return;
+    cp_replace(func_body[f]);
+}
+
 void func_reg_plan(int f) {
     if (f < 0 || reg_plan_done[f])
         return;
@@ -1096,6 +1193,7 @@ void func_reg_plan(int f) {
     /* インライン化 (v58): 複製変数でフレームが
      * 増えるので、割り付けより先に計画する */
     inline_plan(f);
+    const_prop(f);
     func_saved_regs[f] = 0;
     if (func_body[f] < 0)
         return;  /* 宣言だけの関数 */
