@@ -1007,18 +1007,22 @@ static int var_value_etype(int var) {
  * 8バイト未満のときだけ命令が出る: 符号なしは
  * slli/srli で上位を落とし、符号つきは slli/srai
  * で符号を広げる */
-static void emit_canon(int et) {
+void emit_canon_r(int et, int reg) {
     if (!(et & 32))
         return;
     int bs = et & 15;
     if (bs >= 8)
         return;
     int sh = 64 - bs * 8;
-    asm_push(OP_SLLI, REG_T1, REG_T1, 0, sh);
+    asm_push(OP_SLLI, reg, reg, 0, sh);
     if (et & 16)
-        asm_push(OP_SRLI, REG_T1, REG_T1, 0, sh);
+        asm_push(OP_SRLI, reg, reg, 0, sh);
     else
-        asm_push(OP_SRAI, REG_T1, REG_T1, 0, sh);
+        asm_push(OP_SRAI, reg, reg, 0, sh);
+}
+
+static void emit_canon(int et) {
+    emit_canon_r(et, REG_T1);
 }
 
 /* 結果の型が「符号つき・幅つき・32ビット」か (v60、
@@ -1236,6 +1240,7 @@ static int gen_call_args(int arg, int f, int sig);
  * double は ft0) へ生成する道具 (v46)。gen_expr と
  * 相互に使う */
 static int gen_value_as(int node, int dst);
+int gen_expr_dst(int node, int dst);
 
 /* 浮動小数点の二項演算の生成 (v46)。gen_expr と相互に使う */
 static int gen_fp_binop(int node);
@@ -1602,6 +1607,170 @@ static int call_total_slots(int sig) {
  * gen_stmt の直接更新を抑止するために使う */
 static int gen_assign_expr;
 static int gen_stmt(int node);  /* 本体は 03-genstmt.c */
+
+static int gen_expr(int node);
+
+/* 式評価の行き先指定 (最適化ステップ4、設計は
+ * doc/dest-target.md): 結果を dst に入れる。
+ * 対応する形は葉・要素読み・単項演算・両辺が葉の
+ * 二項演算。それ以外は従来の gen_expr (t1) + mv に
+ * 落ちる。double は対象外 */
+int gen_expr_dst(int node, int dst) {
+    int k = node_kind[node];
+    if (node_etype[node] & 64) {
+        if (!gen_expr(node))
+            return 0;
+        if (dst != REG_T1)
+            asm_push(OP_ADDI, dst, REG_T1, 0, 0);
+        return 1;
+    }
+    if (is_leaf(node)) {
+        if (k == NODE_VAR &&
+            var_struct[node_val[node]] > 0 &&
+            var_plevel[node_val[node]] == 0)
+            return gen_expr(node);
+        gen_load_leaf(dst, node);
+        return 1;
+    }
+    if (k == NODE_INDEX || k == NODE_PINDEX ||
+        k == NODE_MELEM || k == NODE_MEMBER) {
+        if (k == NODE_MEMBER || k == NODE_MELEM) {
+            int mi = node_val[node];
+            if (smem_bitw[mi] > 0)
+                goto fallback;
+            int is_addr =
+                (smem_struct[mi] > 0 &&
+                 smem_plevel[mi] == 0) ||
+                (k == NODE_MEMBER && smem_count[mi] > 0);
+            if (!gen_elem_addr(node))
+                return 0;
+            if (is_addr) {
+                if (dst != REG_T2)
+                    asm_push(OP_ADDI, dst, REG_T2, 0, 0);
+                return 1;
+            }
+            asm_push(mem_load_op(elem_etype(node)),
+                     dst, REG_T2, 0, 0);
+            return 1;
+        }
+        if (!gen_elem_addr(node))
+            return 0;
+        asm_push(mem_load_op(elem_etype(node)),
+                 dst, REG_T2, 0, 0);
+        return 1;
+    }
+    if (k == NODE_NEG || k == NODE_BITNOT ||
+        k == NODE_NOT || k == NODE_CAST) {
+        if (node_etype[node_lhs[node]] & 64)
+            goto fallback;
+        if (!gen_expr_dst(node_lhs[node], dst))
+            return 0;
+        if (k == NODE_NEG) {
+            if (et_is_s32(node_etype[node]))
+                asm_push(OP_SUBW, dst, REG_ZERO, dst, 0);
+            else {
+                asm_push(OP_SUB, dst, REG_ZERO, dst, 0);
+                emit_canon_r(node_etype[node], dst);
+            }
+        } else if (k == NODE_BITNOT) {
+            asm_push(OP_XORI, dst, dst, 0, -1);
+            emit_canon_r(node_etype[node], dst);
+        } else if (k == NODE_NOT) {
+            asm_push(OP_SLTIU, dst, dst, 0, 1);
+        } else {
+            if ((node_rhs[node] & 15) < 1)
+                emit_canon_r(node_val[node], dst);
+        }
+        return 1;
+    }
+    if ((k == NODE_ADD || k == NODE_SUB ||
+         k == NODE_MUL || k == NODE_DIV ||
+         k == NODE_MOD || k == NODE_AND ||
+         k == NODE_OR || k == NODE_XOR ||
+         k == NODE_SHL || k == NODE_SHR ||
+         k == NODE_LT || k == NODE_GT ||
+         k == NODE_LE || k == NODE_GE ||
+         k == NODE_EQ || k == NODE_NE) &&
+        is_leaf(node_lhs[node]) &&
+        is_leaf(node_rhs[node]) &&
+        ptr_elem_size(node_lhs[node]) == 0 &&
+        ptr_elem_size(node_rhs[node]) == 0) {
+        int scratch = (dst == REG_T2) ? REG_T1 : REG_T2;
+        gen_load_leaf(dst, node_lhs[node]);
+        gen_load_leaf(scratch, node_rhs[node]);
+        int et = node_etype[node];
+        int w32 = et_is_s32(et);
+        int ucmp =
+            (node_etype[node_lhs[node]] == (8 + 16 + 32)) ||
+            (node_etype[node_rhs[node]] == (8 + 16 + 32));
+        int cmpop = ucmp ? OP_SLTU : OP_SLT;
+        if (k == NODE_ADD) {
+            asm_push(w32 ? OP_ADDW : OP_ADD,
+                     dst, dst, scratch, 0);
+            if (!w32)
+                emit_canon_r(et, dst);
+        } else if (k == NODE_SUB) {
+            asm_push(w32 ? OP_SUBW : OP_SUB,
+                     dst, dst, scratch, 0);
+            if (!w32)
+                emit_canon_r(et, dst);
+        } else if (k == NODE_MUL) {
+            asm_push(w32 ? OP_MULW : OP_MUL,
+                     dst, dst, scratch, 0);
+            if (!w32)
+                emit_canon_r(et, dst);
+        } else if (k == NODE_DIV) {
+            asm_push((et & 48) == 48 ? OP_DIVU :
+                     w32 ? OP_DIVW : OP_DIV,
+                     dst, dst, scratch, 0);
+        } else if (k == NODE_MOD) {
+            asm_push((et & 48) == 48 ? OP_REMU :
+                     w32 ? OP_REMW : OP_REM,
+                     dst, dst, scratch, 0);
+        } else if (k == NODE_AND) {
+            asm_push(OP_AND, dst, dst, scratch, 0);
+            emit_canon_r(et, dst);
+        } else if (k == NODE_OR) {
+            asm_push(OP_OR, dst, dst, scratch, 0);
+            emit_canon_r(et, dst);
+        } else if (k == NODE_XOR) {
+            asm_push(OP_XOR, dst, dst, scratch, 0);
+            emit_canon_r(et, dst);
+        } else if (k == NODE_SHL) {
+            asm_push(w32 ? OP_SLLW : OP_SLL,
+                     dst, dst, scratch, 0);
+            if (!w32)
+                emit_canon_r(et, dst);
+        } else if (k == NODE_SHR) {
+            asm_push((et & 48) == 48 ? OP_SRL :
+                     w32 ? OP_SRAW : OP_SRA,
+                     dst, dst, scratch, 0);
+        } else if (k == NODE_LT) {
+            asm_push(cmpop, dst, dst, scratch, 0);
+        } else if (k == NODE_GT) {
+            asm_push(cmpop, dst, scratch, dst, 0);
+        } else if (k == NODE_LE) {
+            asm_push(cmpop, dst, scratch, dst, 0);
+            asm_push(OP_XORI, dst, dst, 0, 1);
+        } else if (k == NODE_GE) {
+            asm_push(cmpop, dst, dst, scratch, 0);
+            asm_push(OP_XORI, dst, dst, 0, 1);
+        } else {
+            asm_push(OP_SUB, dst, dst, scratch, 0);
+            if (k == NODE_NE)
+                asm_push(OP_SLTU, dst, REG_ZERO, dst, 0);
+            else
+                asm_push(OP_SLTIU, dst, dst, 0, 1);
+        }
+        return 1;
+    }
+fallback:
+    if (!gen_expr(node))
+        return 0;
+    if (dst != REG_T1)
+        asm_push(OP_ADDI, dst, REG_T1, 0, 0);
+    return 1;
+}
 
 static int gen_expr(int node) {
     if (node_kind[node] == NODE_ASSIGN ||

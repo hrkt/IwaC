@@ -779,3 +779,5 @@ void kosaba_flush(void);
 
 int affine_decomp(int idx, int ind, int *coef, int *rem);
 int node_equal(int a, int b);
+int gen_expr_dst(int node, int dst);
+void emit_canon_r(int et, int reg);

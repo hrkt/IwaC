@@ -3825,6 +3825,29 @@ EOF
 "$IWAC" --bare "$TMP/opt2.c" > "$TMP/opt2.bin" || fail "opt2: 強さの低減の検証が訳せない"
 check_tail "$TMP/opt2.bin" 'E' "opt2: アフィン形の機能"
 
+# --- 最適化ステップ4: 式評価の行き先指定 ---
+echo "== opt4: 式評価の行き先指定 =="
+# 代入と return が行き先レジスタへ直接作られ、
+# 機能が不変なことを見る (設計は doc/dest-target.md)
+cat > "$TMP/opt4.c" <<'EOF'
+int arr[64];
+int f(int x, int y) {
+    int a = x + y;
+    int b = arr[x] * 3;
+    int c = -a;
+    int d = b - c;
+    return d + arr[y];
+}
+int main(void) {
+    int i;
+    for (i = 0; i < 64; i++) arr[i] = i % 9;
+    putc(65 + (f(10, 20) % 26));
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/opt4.c" > "$TMP/opt4.bin" || fail "opt4: 行き先指定の検証が訳せない"
+check_tail "$TMP/opt4.bin" 'J' "opt4: 行き先指定の機能"
+
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と
 # 断片 TU (decls.c + 各断片) の両方を測り、項目ごとに

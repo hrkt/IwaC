@@ -646,6 +646,24 @@ static int gen_stmt(int node) {
             if (du > 0)
                 return 1;
         }
+        /* 行き先指定 (最適化ステップ4): レジスタ
+         * 変数への代入は、そのレジスタへ直接作る。
+         * 式としての代入は値を t1 に残す約束なので
+         * 対象外 */
+        if (!gen_assign_expr && !(vet & 64) &&
+            !(node_etype[node_lhs[node]] & 64) &&
+            var_owner[node_val[node]] >= 0 &&
+            var_reg[node_val[node]] != 0) {
+            if (!gen_expr_dst(node_lhs[node],
+                              var_reg[node_val[node]]))
+                return 0;
+            if ((vet & 32) && (vet & 15) < 8 &&
+                node_etype[node_lhs[node]] != vet)
+                emit_canon_r(vet,
+                             var_reg[node_val[node]]);
+            loop_xform_on_mod(node);
+            return 1;
+        }
         if (!gen_value_as(node_lhs[node], vet))
             return 0;
         if (vet & 64) {
@@ -1072,11 +1090,19 @@ static int gen_stmt(int node) {
              * ビットとして a0 へ戻す) */
             int ret_et = gen_cur_func >= 0
                 ? func_ret_etype[gen_cur_func] : 8;
-            if (!gen_value_as(node_lhs[node], ret_et))
-                return 0;
-            if (ret_et & 64)
-                asm_push(OP_FMV_X_D, REG_T1, REG_FT0, 0, 0);
-            asm_push(OP_ADDI, REG_A0, REG_T1, 0, 0);
+            if (!(ret_et & 64) &&
+                !(node_etype[node_lhs[node]] & 64)) {
+                /* 行き先指定 (最適化ステップ4) */
+                if (!gen_expr_dst(node_lhs[node], REG_A0))
+                    return 0;
+            } else {
+                if (!gen_value_as(node_lhs[node], ret_et))
+                    return 0;
+                if (ret_et & 64)
+                    asm_push(OP_FMV_X_D, REG_T1, REG_FT0,
+                             0, 0);
+                asm_push(OP_ADDI, REG_A0, REG_T1, 0, 0);
+            }
         }
         emit_patch_jump(&return_patch_head);
         return 1;
