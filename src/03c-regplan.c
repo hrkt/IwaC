@@ -1157,6 +1157,22 @@ static void loop_plan_visit(int head, int enclosing,
                 int tail_take = ntot;
                 if (tail_take > freetail)
                     tail_take = freetail;
+                if (cd && (ntot > tail_take ||
+                           np + nb == 0)) {
+                    /* カウントダウンの席が退避で
+                     * 賄われる場合と、席不足で歩く
+                     * ポインタごと計画が落ちる場合は
+                     * 変換しない: synth 側で大きく
+                     * 遅くなった (2026-12-14
+                     * PERFSEC +15.5%) */
+                    xform_ncd = cd_mark;
+                    xform_nel = el_mark;
+                    cd = 0;
+                    ntot = np + nb;
+                    tail_take = ntot;
+                    if (tail_take > freetail)
+                        tail_take = freetail;
+                }
                 int need = ntot - tail_take;
                 int vict[3];
                 int nvict = 0;
