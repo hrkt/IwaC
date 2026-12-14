@@ -3547,7 +3547,11 @@ fi
 # (全変数がどこかのループで熱い) 関数で、内側ループへ
 # ポインタの席を貸す。被害変数の値が通常出口・break・
 # ループ内 return・ゼロ回実行のどれでも保たれることを
-# 実行結果で確かめる (期待値はホスト gcc の実行結果)
+# 実行結果で確かめる (期待値はホスト gcc の実行結果)。
+# a1〜a12 は定数伝播で消えないよう、実行時にしか
+# 分からない z (=0) を足して作る。定数のままだと
+# 定数伝播と帰納変数の除去の両方が効いたときに
+# レジスタ圧が下がり、貸し出し自体が起きなくなる
 cat > "$TMP/v62a.c" <<'EOF'
 int arr[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
 int brr[16] = { 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1 };
@@ -3555,21 +3559,22 @@ void pn(int n) {
     if (n >= 10) pn(n / 10);
     putc(48 + (n % 10));
 }
-int ext(void) { return 0; }
+int ext(void) { return arr[15] - 16; }
 int f(int n) {
     n = n + ext();
-    int a1 = 3;
-    int a2 = 5;
-    int a3 = 7;
-    int a4 = 11;
-    int a5 = 13;
-    int a6 = 17;
-    int a7 = 19;
-    int a8 = 23;
-    int a9 = 29;
-    int a10 = 31;
-    int a11 = 37;
-    int a12 = 41;
+    int z = ext();
+    int a1 = 3 + z;
+    int a2 = 5 + z;
+    int a3 = 7 + z;
+    int a4 = 11 + z;
+    int a5 = 13 + z;
+    int a6 = 17 + z;
+    int a7 = 19 + z;
+    int a8 = 23 + z;
+    int a9 = 29 + z;
+    int a10 = 31 + z;
+    int a11 = 37 + z;
+    int a12 = 41 + z;
     int sum = 0;
     int i = 0;
     sum = sum + a1 + a2 + a3 + a4 + a5;
@@ -3601,18 +3606,19 @@ int f(int n) {
 }
 int g(int n) {
     n = n + ext();
-    int a1 = 2;
-    int a2 = 4;
-    int a3 = 6;
-    int a4 = 8;
-    int a5 = 10;
-    int a6 = 12;
-    int a7 = 14;
-    int a8 = 16;
-    int a9 = 18;
-    int a10 = 20;
-    int a11 = 22;
-    int a12 = 24;
+    int z = ext();
+    int a1 = 2 + z;
+    int a2 = 4 + z;
+    int a3 = 6 + z;
+    int a4 = 8 + z;
+    int a5 = 10 + z;
+    int a6 = 12 + z;
+    int a7 = 14 + z;
+    int a8 = 16 + z;
+    int a9 = 18 + z;
+    int a10 = 20 + z;
+    int a11 = 22 + z;
+    int a12 = 24 + z;
     int total = 0;
     int i = 0;
     total = total + a1 + a2 + a3 + a4 + a5;
@@ -3642,18 +3648,19 @@ int g(int n) {
 }
 int h(int n) {
     n = n + ext();
-    int a1 = 1;
-    int a2 = 2;
-    int a3 = 3;
-    int a4 = 4;
-    int a5 = 5;
-    int a6 = 6;
-    int a7 = 7;
-    int a8 = 8;
-    int a9 = 9;
-    int a10 = 10;
-    int a11 = 11;
-    int a12 = 12;
+    int z = ext();
+    int a1 = 1 + z;
+    int a2 = 2 + z;
+    int a3 = 3 + z;
+    int a4 = 4 + z;
+    int a5 = 5 + z;
+    int a6 = 6 + z;
+    int a7 = 7 + z;
+    int a8 = 8 + z;
+    int a9 = 9 + z;
+    int a10 = 10 + z;
+    int a11 = 11 + z;
+    int a12 = 12 + z;
     int acc = 0;
     int i = 0;
     acc = acc + a1 + a2 + a3 + a4 + a5;
