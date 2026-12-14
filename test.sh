@@ -6226,7 +6226,7 @@ grep -qx '      28 total' "$TMP/libc_wc3.log" || fail "libc: wc -c の total が
 echo "ok: libc: wc -c (fstat の近道)"
 
 # wc の KosabaOS 向け ELF が組める
-"$IWAC" -I libc examples/wc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/kosaba_io.c > "$TMP/libc_wc.elf" || fail "libc: wc の KosabaOS 向け ELF が出ない"
+"$IWAC" -I libc examples/wc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/kosaba_io.c > "$TMP/libc_wc.elf" || fail "libc: wc の KosabaOS 向け ELF が出ない"
 [ "$(head -c 4 "$TMP/libc_wc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: wc の出力が ELF ではない"
 echo "ok: libc: wc の KosabaOS 向け ELF"
 
