@@ -913,6 +913,7 @@ int xform_nel;
 
 static int ie_var;
 static int ie_reads;
+static int ie_index_reads;
 static int ie_bad;
 static int ie_upd;
 static int ie_step;
@@ -924,9 +925,12 @@ static void ie_walk(int node, int in_index, int top) {
     if (k == NODE_BREAK || k == NODE_CONTINUE ||
         k == NODE_GOTO || k == NODE_LABEL)
         ie_bad = 1;
-    if (k == NODE_VAR && node_val[node] == ie_var &&
-        !in_index)
-        ie_reads = ie_reads + 1;
+    if (k == NODE_VAR && node_val[node] == ie_var) {
+        if (in_index)
+            ie_index_reads = ie_index_reads + 1;
+        else
+            ie_reads = ie_reads + 1;
+    }
     if (k == NODE_ASSIGN && node_val[node] == ie_var) {
         int r = node_lhs[node];
         if (top && ie_upd < 0 &&
@@ -1031,6 +1035,8 @@ static int loop_plan_indelim(int node) {
         node_kind[bound] != NODE_VAR)
         return 0;
     if (node_kind[bound] == NODE_VAR) {
+        if (var_addrtaken[node_val[bound]])
+            return 0;
         for (int i = 0; i < plan_nmodvars; i++) {
             if (plan_modvars[i] == node_val[bound])
                 return 0;
@@ -1040,6 +1046,7 @@ static int loop_plan_indelim(int node) {
         return 0;
     ie_var = v;
     ie_reads = 0;
+    ie_index_reads = 0;
     ie_bad = 0;
     ie_upd = -1;
     ie_step = 0;
@@ -1070,11 +1077,22 @@ static int loop_plan_indelim(int node) {
             continue;
         ie_var = u;
         ie_reads = 0;
+        ie_index_reads = 0;
         ie_bad = 0;
         ie_upd = -1;
         ie_step = 0;
         ie_walk(node_rhs[node], 0, 1);
-        if (ie_bad || ie_reads != 0 || ie_upd < 0)
+        /* 添字読みが歩くポインタの本数より多い場合、
+         * 覆われていないアクセスがある疑いがある
+         * (席不足で落とされた形など)。凍結した
+         * 変数を読む形になるので対象外にする */
+        int nent = 0;
+        for (int e2 = 0; e2 < st_np; e2++) {
+            if (st_pind[e2] == u)
+                nent = nent + 1;
+        }
+        if (ie_bad || ie_reads != 0 || ie_upd < 0 ||
+            ie_index_reads > nent)
             continue;
         xform_el_loop[xform_nel] = node;
         xform_el_node[xform_nel] = ie_upd;
