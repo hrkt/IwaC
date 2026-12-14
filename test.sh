@@ -3848,6 +3848,35 @@ EOF
 "$IWAC" --bare "$TMP/opt4.c" > "$TMP/opt4.bin" || fail "opt4: 行き先指定の検証が訳せない"
 check_tail "$TMP/opt4.bin" 'J' "opt4: 行き先指定の機能"
 
+# --- 帰納変数の除去 ---
+echo "== indelim: 帰納変数の除去 =="
+cat > "$TMP/indelim.c" <<'EOF'
+int a[64];
+int f(int n) {
+    int i = 0;
+    int di = 5;
+    int sum = 0;
+    while (i < n) {
+        sum = sum + a[di];
+        di = di + 1;
+        i = i + 1;
+    }
+    return sum + di + i;
+}
+int main(void) {
+    int j = 0;
+    while (j < 64) {
+        a[j] = j;
+        j = j + 1;
+    }
+    putc(65 + (f(10) % 26));
+    putc(65 + (f(0) % 26));
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/indelim.c" > "$TMP/indelim.bin" || fail "indelim: 帰納変数の除去の検証が訳せない"
+check_tail "$TMP/indelim.bin" 'QF' "indelim: カウントダウンと出口復元の機能"
+
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と
 # 断片 TU (decls.c + 各断片) の両方を測り、項目ごとに

@@ -894,6 +894,155 @@ static int plan_loop_hotmask(int node) {
     return mask;
 }
 
+/* 帰納変数の除去 (設計は doc/induction-elim.md):
+ * 終了判定専用変数のカウントダウン化と、添字
+ * 専用変数の更新除去。計画はここで作り、生成側
+ * (03-gen.c / 03-genstmt.c) が表を見て従う */
+int xform_cd_loop[256];
+int xform_cd_var[256];
+int xform_cd_bound[256];
+int xform_cd_adj[256];
+int xform_cd_slot[256];
+int xform_cd_upd[256];
+int xform_ncd;
+int xform_el_loop[512];
+int xform_el_node[512];
+int xform_el_var[512];
+int xform_el_step[512];
+int xform_nel;
+
+static int ie_var;
+static int ie_reads;
+static int ie_bad;
+static int ie_upd;
+static int ie_step;
+
+static void ie_walk(int node, int in_index, int top) {
+    if (node <= 0)
+        return;
+    int k = node_kind[node];
+    if (k == NODE_BREAK || k == NODE_CONTINUE ||
+        k == NODE_GOTO || k == NODE_LABEL)
+        ie_bad = 1;
+    if (k == NODE_VAR && node_val[node] == ie_var &&
+        !in_index)
+        ie_reads = ie_reads + 1;
+    if (k == NODE_ASSIGN && node_val[node] == ie_var) {
+        int r = node_lhs[node];
+        if (top && node_kind[r] == NODE_ADD &&
+            node_kind[node_lhs[r]] == NODE_VAR &&
+            node_val[node_lhs[r]] == ie_var &&
+            node_kind[node_rhs[r]] == NODE_NUM) {
+            ie_upd = node;
+            ie_step = node_val[node_rhs[r]];
+        } else if (top && node_kind[r] == NODE_SUB &&
+                   node_kind[node_lhs[r]] == NODE_VAR &&
+                   node_val[node_lhs[r]] == ie_var &&
+                   node_kind[node_rhs[r]] == NODE_NUM) {
+            ie_upd = node;
+            ie_step = -node_val[node_rhs[r]];
+        } else {
+            ie_bad = 1;
+        }
+        /* 右辺の自分読みは更新の一部として数えない */
+        return;
+    }
+    if ((k == NODE_PREINC || k == NODE_POSTINC ||
+         k == NODE_PREDEC || k == NODE_POSTDEC) &&
+        node_val[node] == ie_var)
+        ie_bad = 1;
+    if (k == NODE_ADDR &&
+        node_kind[node_lhs[node]] == NODE_VAR &&
+        node_val[node_lhs[node]] == ie_var)
+        ie_bad = 1;
+    int child_index = in_index;
+    if (k == NODE_INDEX || k == NODE_PINDEX ||
+        k == NODE_MELEM)
+        child_index = 1;
+    ie_walk(node_lhs[node], child_index, 0);
+    if (k != NODE_MEMBER && k != NODE_CAST)
+        ie_walk(node_rhs[node],
+                (k == NODE_INDEX_STORE) ? 1 : child_index,
+                0);
+    if (k == NODE_COND)
+        ie_walk(node_val[node], in_index, 0);
+    ie_walk(node_next[node], in_index, top);
+}
+
+/* ループのカウントダウン化と更新除去を計画する。
+ * 席が要るのはカウントダウンの1本だけなので、
+ * 追加で要る席の数を返す */
+static int loop_plan_indelim(int node) {
+    if (node_kind[node] != NODE_WHILE)
+        return 0;
+    if (xform_ncd >= 256)
+        return 0;
+    int cond = node_lhs[node];
+    int ck = node_kind[cond];
+    if (ck != NODE_LT && ck != NODE_LE)
+        return 0;
+    if (node_kind[node_lhs[cond]] != NODE_VAR)
+        return 0;
+    int v = node_val[node_lhs[cond]];
+    int bound = node_rhs[cond];
+    if (node_kind[bound] != NODE_NUM &&
+        node_kind[bound] != NODE_VAR)
+        return 0;
+    if (node_kind[bound] == NODE_VAR) {
+        for (int i = 0; i < plan_nmodvars; i++) {
+            if (plan_modvars[i] == node_val[bound])
+                return 0;
+        }
+    }
+    if (var_owner[v] != plan_f || var_addrtaken[v])
+        return 0;
+    ie_var = v;
+    ie_reads = 0;
+    ie_bad = 0;
+    ie_upd = -1;
+    ie_step = 0;
+    ie_walk(node_rhs[node], 0, 1);
+    if (ie_bad || ie_reads != 0 || ie_upd < 0 ||
+        ie_step != 1)
+        return 0;
+    int ci = xform_ncd;
+    xform_cd_loop[ci] = node;
+    xform_cd_var[ci] = v;
+    xform_cd_bound[ci] = bound;
+    xform_cd_adj[ci] = (ck == NODE_LE) ? 1 : 0;
+    xform_cd_slot[ci] = -1;
+    xform_cd_upd[ci] = ie_upd;
+    xform_ncd = xform_ncd + 1;
+    /* 添字専用変数の更新除去 */
+    for (int j = 0; j < st_np; j++) {
+        int u = st_pind[j];
+        if (u == v)
+            continue;
+        int dup = 0;
+        for (int e = 0; e < xform_nel; e++) {
+            if (xform_el_loop[e] == node &&
+                xform_el_var[e] == u)
+                dup = 1;
+        }
+        if (dup || xform_nel >= 512)
+            continue;
+        ie_var = u;
+        ie_reads = 0;
+        ie_bad = 0;
+        ie_upd = -1;
+        ie_step = 0;
+        ie_walk(node_rhs[node], 0, 1);
+        if (ie_bad || ie_reads != 0 || ie_upd < 0)
+            continue;
+        xform_el_loop[xform_nel] = node;
+        xform_el_node[xform_nel] = ie_upd;
+        xform_el_var[xform_nel] = u;
+        xform_el_step[xform_nel] = ie_step;
+        xform_nel = xform_nel + 1;
+    }
+    return 1;
+}
+
 static void loop_plan_visit(int head, int enclosing,
                             int lent_mask) {
     for (int s = head; s != -1; s = node_next[s]) {
@@ -913,7 +1062,11 @@ static void loop_plan_visit(int head, int enclosing,
                    k == NODE_FOR) {
             int np = loop_plan_one(s);
             int nb = loop_plan_bases(s);
-            int ntot = np + nb;
+            int cd_mark = xform_ncd;
+            int el_mark = xform_nel;
+            int cd = plan_survey ? 0 :
+                     loop_plan_indelim(s);
+            int ntot = np + nb + cd;
             int add_tail = 0;
             int add_mask = 0;
             if (plan_survey) {
@@ -987,7 +1140,7 @@ static void loop_plan_visit(int head, int enclosing,
                     xform_nloops = xform_nloops + 1;
                     xform_loop_node[li] = s;
                     xform_loop_first[li] = xform_nptrs;
-                    xform_loop_cnt[li] = ntot;
+                    xform_loop_cnt[li] = np + nb;
                     xform_loop_vfirst[li] = xform_nvict;
                     xform_loop_vcnt[li] = nvict;
                     for (int j = 0; j < np; j++) {
@@ -1043,6 +1196,17 @@ static void loop_plan_visit(int head, int enclosing,
                                     vict[jj - tail_take]]);
                         xform_nptrs = xform_nptrs + 1;
                     }
+                    if (cd) {
+                        int jj = np + nb;
+                        if (jj < tail_take)
+                            xform_cd_slot[cd_mark] =
+                                plan_assigned +
+                                enclosing + jj;
+                        else
+                            xform_cd_slot[cd_mark] =
+                                reg_slot_index(var_reg[
+                                    vict[jj - tail_take]]);
+                    }
                     for (int j = 0; j < nvict; j++) {
                         xform_vict_var[xform_nvict] =
                             vict[j];
@@ -1053,8 +1217,11 @@ static void loop_plan_visit(int head, int enclosing,
                         plan_max_end = plan_assigned +
                             enclosing + tail_take;
                     add_tail = tail_take;
-                } else
+                } else {
                     add_mask = 0;
+                    xform_ncd = cd_mark;
+                    xform_nel = el_mark;
+                }
             }
             loop_plan_visit(node_rhs[s],
                             enclosing + add_tail,
