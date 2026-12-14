@@ -3386,7 +3386,9 @@ check_tail "$TMP/v59b.bin" "364" "v59: トレードオフ後の機能一式"
 # ことで見る
 cat > "$TMP/v59c.c" <<'EOF'
 int g[16];
+int ext(void) { return 0; }
 int allhot(void) {
+    int dummy = ext();
     int a = 1;
     int b = 2;
     int c = 3;
@@ -3415,7 +3417,7 @@ int allhot(void) {
         s = s + g[i] + a + b + c + d + e + f + h + j + k + l + m;
         i = i + 1;
     }
-    return s;
+    return s + dummy;
 }
 EOF
 "$IWAC" --kosaba --asari "$TMP/v59c.c" > "$TMP/v59c.txt"
@@ -3553,7 +3555,9 @@ void pn(int n) {
     if (n >= 10) pn(n / 10);
     putc(48 + (n % 10));
 }
+int ext(void) { return 0; }
 int f(int n) {
+    n = n + ext();
     int a1 = 3;
     int a2 = 5;
     int a3 = 7;
@@ -3596,6 +3600,7 @@ int f(int n) {
     return sum;
 }
 int g(int n) {
+    n = n + ext();
     int a1 = 2;
     int a2 = 4;
     int a3 = 6;
@@ -3636,6 +3641,7 @@ int g(int n) {
     return total;
 }
 int h(int n) {
+    n = n + ext();
     int a1 = 1;
     int a2 = 2;
     int a3 = 3;
@@ -3689,6 +3695,51 @@ if [ "$d62" -ge 3 ]; then
     echo "ok: v62: 貸し出しの退避が $d62 か所に出ている"
 else
     echo "FAIL: v62: 貸し出しの退避が $d62 か所 (3以上の はず)"
+    NG=1
+fi
+
+# --- 最適化ステップ3: 葉関数の a レジスタ席 ---
+echo "== opt3: 葉関数の a レジスタ席 =="
+# 呼び出しの無い関数では a2〜a7 (x12〜x17) も席になる。
+# 変数16個+蓄積の関数で a の席への書き込みが出ることと、
+# 機能が不変なことを見る (設計は doc/regalloc2.md)
+cat > "$TMP/opt3.c" <<'EOF'
+int buf[64];
+int leaf(int n) {
+    int a; int b; int c; int d; int e; int f;
+    int g; int h; int i; int j; int k; int l;
+    int m; int o; int p; int q;
+    a=1;b=2;c=3;d=4;e=5;f=6;g=7;h=8;
+    i=9;j=10;k=11;l=12;m=13;o=14;p=15;q=16;
+    int s;
+    s = 0;
+    int t;
+    for (t = 0; t < n; t++) {
+        s += buf[t] + a + b + c + d + e + f + g + h;
+        s += i + j + k + l + m + o + p + q;
+        a += s; b += a; c += b; d += c;
+        e += d; f += e; g += f; h += g;
+        i += h; j += i; k += j; l += k;
+        m += l; o += m; p += o; q += p;
+    }
+    return s + a + b + c + d + e + f + g + h + i + j + k + l + m + o + p + q;
+}
+int main(void) {
+    int t;
+    for (t = 0; t < 64; t++)
+        buf[t] = t;
+    putc(65 + (leaf(4) & 1));
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/opt3.c" > "$TMP/opt3.bin" || fail "opt3: 葉関数の検証が訳せない"
+check_tail "$TMP/opt3.bin" 'A' "opt3: 葉関数の a 席の機能"
+"$IWAC" --kosaba --asari "$TMP/opt3.c" > "$TMP/opt3.txt"
+a3=$(awk '$1 == "i" && $2 == "addi" && $3 >= 12 && $3 <= 16 { c++ } END { print c + 0 }' "$TMP/opt3.txt")
+if [ "$a3" -ge 5 ]; then
+    echo "ok: opt3: 葉関数で a2〜a6 の席が $a3 か所に出ている"
+else
+    echo "FAIL: opt3: a の席が $a3 か所 (5以上の はず)"
     NG=1
 fi
 

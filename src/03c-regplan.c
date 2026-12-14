@@ -43,10 +43,18 @@ static void reg_count_up(int v) {
  * 0 が入っていて、辿ると実在の葉であるノード0 に
  * 吸い寄せられ、数えすぎる)。文と引数の並びは
  * node_next で繋がっているので、最後に必ず辿る */
+/* 葉関数の判定 (最適化ステップ3): 本体に呼び出し・
+ * putc・syscall3 が無ければ、a2〜a7 も席にできる。
+ * reg_walk の途中で印を落とす */
+static int plan_leaf;
+
 static void reg_walk(int node) {
     if (node < 0)
         return;
     int k = node_kind[node];
+    if (k == NODE_CALL || k == NODE_ICALL ||
+        k == NODE_PUTC || k == NODE_SYSCALL3)
+        plan_leaf = 0;
     if (k == NODE_VAR || k == NODE_PINDEX)
         /* PINDEX はポインタ変数が val に入る形で、
          * その読みも参照として数える */
@@ -506,17 +514,22 @@ static int loop_plan_one(int node) {
  * 使わない) */
 static int plan_assigned;
 static int plan_max_end;
+static int plan_seats;  /* 席の総数: 11 か、葉関数なら
+                         * a2〜a7 を足して 17 (ステップ3) */
 /* レジスタートレードオフ (v59): 見回りの状態。
  * 見回り中はポインタ表へ入れず、予算で落ちる
  * ループの不足分 (survey_need) だけを数える */
 static int plan_survey;
 static int survey_need;
 
-/* レジスタ番号から割り付け順 (0〜10) へ戻す */
+/* レジスタ番号から割り付け順へ戻す
+ * (s1=0、s2〜s11=1〜10、a2〜a7=11〜16) */
 static int reg_slot_index(int reg) {
     if (reg == REG_S1)
         return 0;
-    return reg - 17;
+    if (reg >= 18)
+        return reg - 17;
+    return reg - 1;
 }
 
 /* ループ (node) の中で参照される割り付け済み変数の
@@ -579,7 +592,7 @@ static void loop_plan_visit(int head, int enclosing,
                  * 渡ってくる (上限の見積もり) */
                 if (np > 0) {
                     int need = enclosing + np -
-                        (11 - plan_assigned);
+                        (plan_seats - plan_assigned);
                     if (need > survey_need)
                         survey_need = need;
                     add_tail = np;
@@ -591,7 +604,7 @@ static void loop_plan_visit(int head, int enclosing,
                  * で足りなければ、本体で使われて
                  * いない割り付け済み変数を最大3個
                  * 退避して席を貸す */
-                int freetail = 11 - plan_assigned -
+                int freetail = plan_seats - plan_assigned -
                     enclosing;
                 int tail_take = np;
                 if (tail_take > freetail)
@@ -612,7 +625,7 @@ static void loop_plan_visit(int head, int enclosing,
                                 continue;
                             int si =
                                 reg_slot_index(var_reg[v]);
-                            if (si < 0 || si > 10)
+                            if (si < 0 || si >= plan_seats)
                                 continue;
                             if ((hot >> si) & 1)
                                 continue;
@@ -701,8 +714,13 @@ static void loop_plan(int f, int assigned) {
     plan_assigned = assigned;
     plan_max_end = assigned;
     loop_plan_visit(func_body[f], 0, 0);
-    if (plan_max_end > assigned)
-        func_saved_regs[f] = plan_max_end;
+    if (plan_max_end > assigned) {
+        /* 退避本数は s 分だけ (a の席は退避なし) */
+        int sv = plan_max_end;
+        if (sv > 11)
+            sv = 11;
+        func_saved_regs[f] = sv;
+    }
 }
 
 /* 関数 f の割り付け計画 (一度だけ作り、使い回す) */
@@ -724,11 +742,13 @@ void func_reg_plan(int f) {
             var_reg[v] = 0;
         }
     }
+    plan_leaf = 1;
     reg_walk(func_body[f]);
-    /* 参照の多い順に最大11個。同数なら変数番号の
+    plan_seats = plan_leaf ? 17 : 11;
+    /* 参照の多い順に席の数まで。同数なら変数番号の
      * 小さい方を先に (決定的にするため) */
     int assigned = 0;
-    while (assigned < 11) {
+    while (assigned < plan_seats) {
         int best = -1;
         for (v = 0; v < nvar; v++) {
             if (!reg_eligible(v, f) || var_reg[v] != 0)
@@ -742,7 +762,7 @@ void func_reg_plan(int f) {
         var_reg[best] = saved_reg_no(assigned);
         assigned = assigned + 1;
     }
-    func_saved_regs[f] = assigned;
+    func_saved_regs[f] = assigned > 11 ? 11 : assigned;
     /* レジスタートレードオフ (v59、設計は
      * doc/reg-tradeoff.md): 割り付けが場所を
      * 使い切って歩くポインタが入らないとき、
@@ -830,7 +850,8 @@ void func_reg_plan(int f) {
                     }
                 }
                 assigned = slot;
-                func_saved_regs[f] = assigned;
+                func_saved_regs[f] =
+                    assigned > 11 ? 11 : assigned;
             }
         }
     }

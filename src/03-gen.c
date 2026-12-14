@@ -326,12 +326,17 @@ static char *var_refcount;  /* 計画専用の数え置き場。
                                   * 桁だけなので、char で足りる) */
 static char *var_addrtaken; /* 計画専用: & を取られた印 */
 
-/* 割り付け順 i (0〜10) に対応するレジスタ番号:
- * s1 (x9)、s2〜s11 (x18〜x27) */
+/* 割り付け順 i に対応するレジスタ番号:
+ * 0〜10 は s1 (x9)、s2〜s11 (x18〜x27)。
+ * 11〜16 は a2〜a7 (x12〜x17) で、呼び出しの
+ * 無い葉関数だけが使う (最適化ステップ3、
+ * doc/regalloc2.md)。退避が要るのは s 分だけ */
 static int saved_reg_no(int i) {
     if (i == 0)
         return REG_S1;
-    return 17 + i;
+    if (i < 11)
+        return 17 + i;
+    return i + 1;
 }
 
 

@@ -1,3 +1,10 @@
+## 2026-12-14: 最適化ステップ3 レジスタ割り付けの拡張
+
+Ikesu 側ステップ案の3。呼び出しの無い葉関数では
+a2〜a7 も席にして合計17本 (設計は
+doc/regalloc2.md)。mp3dec 静的命令数は
+16,118 → 16,128。動的は PERFSEC の A/B 待ち。
+
 ## 2026-12-14: v78 kosaba_init と __progname
 
 BSD の crt0 が __progname に argv[0] を入れる
