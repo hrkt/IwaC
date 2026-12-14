@@ -9,7 +9,6 @@
  *     stdint.h / fcntl.h を足した。MAXBSIZE と
  *     u_char はここで定義する
  *   - fstat は libc の代用実装 (lseek で測る)
- *   - -h (fmt_scaled) は外した
  *   - open は引数2つ
  *   - 連鎖代入、(void) キャスト、コンマ区切りの
  *     宣言、条件の中の代入は v75 で読めるように
@@ -19,6 +18,7 @@
  *   iwac -I libc examples/wc.c libc/stdio.c libc/string.c
  *        libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c
  *        libc/getopt.c libc/locale.c libc/stat.c
+ *        libc/fmt_scaled.c
  *        libc/kosaba_io.c > wc.elf
  */
 
@@ -61,6 +61,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <util.h>
 
 #define MAXBSIZE 8192
 
@@ -68,7 +69,7 @@ typedef unsigned char u_char;
 
 int64_t tlinect, twordct, tcharct;
 
-int doline, doword, dochar;
+int doline, doword, dochar, dohuman;
 
 int rval;
 
@@ -82,10 +83,13 @@ int main(int argc, char *argv[])
 
 	(void)setlocale(LC_ALL, "");
 
-	while ((ch = getopt(argc, argv, "lwcm")) != -1) {
+	while ((ch = getopt(argc, argv, "lhwcm")) != -1) {
 		switch ((char)ch) {
 		case 'l':
 			doline = 1;
+			break;
+		case 'h':
+			dohuman = 1;
 			break;
 		case 'w':
 			doword = 1;
@@ -97,7 +101,7 @@ int main(int argc, char *argv[])
 		case '?':
 		default:
 			fprintf(stderr,
-			    "usage: %s [-c | -m] [-lw] [file ...]\n",
+			    "usage: %s [-c | -m] [-hlw] [file ...]\n",
 			    __progname);
 			exit(1);
 		}
@@ -248,7 +252,12 @@ void cnt(char *file)
 
 void format_and_print(long long v)
 {
-	printf(" %7lld", v);
+	if (dohuman) {
+		char buf[FMT_SCALED_STRSIZE];
+		fmt_scaled(v, buf);
+		printf(" %7s", buf);
+	} else
+		printf(" %7lld", v);
 }
 
 void print_counts(int64_t lines, int64_t words, int64_t chars, char *name)
