@@ -1062,8 +1062,11 @@ static int loop_plan_indelim(int node) {
     xform_cd_slot[ci] = -1;
     xform_cd_upd[ci] = ie_upd;
     xform_ncd = xform_ncd + 1;
-    /* 添字専用変数の更新除去 */
-    for (int j = 0; j < st_np; j++) {
+    /* 添字専用変数の更新除去は止めてある:
+     * PERFSEC A/B で FNV が変わる誤コンパイルが
+     * 残っており、カウントダウン化だけを残して
+     * 切り分ける (2026-12-14) */
+    for (int j = 0; j < 0; j++) {
         int u = st_pind[j];
         if (u == v)
             continue;
