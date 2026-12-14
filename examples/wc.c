@@ -5,10 +5,10 @@
  * 下の著作権表示の条件で再配布する。
  *
  * KosabaOS + IwaC libc への適応:
- *   - sys/param.h / sys/stat.h / sys/file.h / util.h を
- *     外し、stdint.h / fcntl.h を足した。MAXBSIZE と
+ *   - sys/param.h / sys/file.h / util.h を外し、
+ *     stdint.h / fcntl.h を足した。MAXBSIZE と
  *     u_char はここで定義する
- *   - fstat で大きさだけ取る近道は外し、読んで数える
+ *   - fstat は libc の代用実装 (lseek で測る)
  *   - -h (fmt_scaled) は外した
  *   - open は引数2つ
  *   - 連鎖代入、(void) キャスト、コンマ区切りの
@@ -18,7 +18,8 @@
  * ビルド例 (KosabaOS 用 ELF):
  *   iwac -I libc examples/wc.c libc/stdio.c libc/string.c
  *        libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c
- *        libc/getopt.c libc/locale.c libc/kosaba_io.c > wc.elf
+ *        libc/getopt.c libc/locale.c libc/stat.c
+ *        libc/kosaba_io.c > wc.elf
  */
 
 /*
@@ -58,6 +59,7 @@
 #include <err.h>
 #include <stdint.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define MAXBSIZE 8192
@@ -169,16 +171,25 @@ void cnt(char *file)
 
 		/*
 		 * If all we need is the number of characters,
-		 * just read and count.  (The original used
-		 * fstat for regular files; KosabaOS has no
-		 * stat yet.)
+		 * and the file is a regular file, just stat
+		 * it.
 		 */
 		else if (dochar) {
-			while ((len = read(fd, buf, MAXBSIZE)) > 0)
-				charct += len;
-			if (len == -1) {
+			struct stat sb;
+
+			if (fstat(fd, &sb) == -1) {
 				warn("%s", file);
 				rval = 1;
+			} else if (S_ISREG(sb.st_mode)) {
+				charct = sb.st_size;
+			} else {
+				while ((len = read(fd, buf,
+				    MAXBSIZE)) > 0)
+					charct += len;
+				if (len == -1) {
+					warn("%s", file);
+					rval = 1;
+				}
 			}
 		}
 	} else {
