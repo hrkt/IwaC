@@ -3848,6 +3848,23 @@ EOF
 "$IWAC" --bare "$TMP/opt4.c" > "$TMP/opt4.bin" || fail "opt4: 行き先指定の検証が訳せない"
 check_tail "$TMP/opt4.bin" 'J' "opt4: 行き先指定の機能"
 
+# --- v79: extern ---
+echo "== v79: extern =="
+cat > "$TMP/v79a.c" <<'EOF'
+extern int counter;
+int bump(void) { counter = counter + 1; return counter; }
+EOF
+cat > "$TMP/v79b.c" <<'EOF'
+int counter = 41;
+extern int bump(void);
+int main(void) { return bump(); }
+EOF
+"$IWAC" --kosaba --elf "$TMP/v79a.c" > "$TMP/v79a.eo" || fail "v79: extern のオブジェクト化に失敗"
+readelf -sW "$TMP/v79a.eo" | grep -q 'UND counter' || fail "v79: extern 変数が未定義シンボルにならない"
+printf 'extern int x = 3;\nint main(void) { return x; }\n' > "$TMP/v79c.c"
+"$IWAC" --bare "$TMP/v79c.c" >/dev/null 2>&1 && fail "v79: 初期値つき extern が通ってしまった"
+echo "ok: v79: extern 変数は未定義シンボル、初期値つきはエラー"
+
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と
 # 断片 TU (decls.c + 各断片) の両方を測り、項目ごとに

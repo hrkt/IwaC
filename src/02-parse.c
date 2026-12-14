@@ -2929,11 +2929,13 @@ static int parse_type(void) {
      * 読み、生ビットを parse_type_quals に残す
      * (v25〜v63 は1つだけ読み捨てていた) */
     while (ident_is("const") || ident_is("static") ||
-           ident_is("volatile")) {
+           ident_is("volatile") || ident_is("extern")) {
         if (ident_is("static"))
             parse_type_quals |= 1;
         else if (ident_is("const"))
             parse_type_quals |= 2;
+        else if (ident_is("extern"))
+            parse_type_quals |= 8;
         else
             parse_type_quals |= 4;
         skip_spaces();
@@ -3484,7 +3486,7 @@ static int parse_stmt(void) {
          * parse_stmt_list がそちらへ振り分ける) */
         char *tsave = cur;
         if (parse_ident() &&
-            (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") ||
+            (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern") ||
              is_typedef_name() || ident_is("struct") ||
              ident_is("union") || ident_is("enum"))) {
             cur = tsave;
@@ -3634,7 +3636,7 @@ static int parse_stmt(void) {
              * v21 で対応)。それ以外は普通の文 (代入文など) */
             char *save = cur;
             int is_decl = is_ident_start(*cur) && parse_ident() &&
-                          (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile"));
+                          (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern"));
             cur = save;
             if (is_decl) {
                 init = parse_decl_stmt();  /* ';' まで読む */

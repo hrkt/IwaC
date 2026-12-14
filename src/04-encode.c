@@ -1255,7 +1255,11 @@ static void elf_describe_global(int g, int has_entry, int start,
         /* ファイル範囲 static と関数内 static の
          * 実体は LOCAL の bind (v64) */
         elf_d_info = (var_qual[v] & 1) ? 0x01 : 0x11;
-        if (var_init_kind[v] != 0) {
+        if (var_qual[v] & 64) {
+            /* extern 宣言のみ (v79): 未定義シンボル */
+            elf_d_shndx = 0;
+            elf_d_value = 0;
+        } else if (var_init_kind[v] != 0) {
             elf_d_shndx = ELF_SEC_DATA;
             elf_d_value = (long)var_slot[v] * 8;
         } else {
