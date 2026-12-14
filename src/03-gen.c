@@ -1301,6 +1301,8 @@ static int call_args_idx;
  *   その型 (両方なら左)、なければ従来の 8
  *   シフトは左の型、比較と論理演算は従来の 8
  *   変換 (CAST) は変換先、呼び出しは戻り値の型
+ *   型タグを持つ数ノード (定数伝播の置き換え) は
+ *   その型タグのまま (素のリテラルは従来の 8)
  * 子への歩き方はノードの種類ごとに決める (使わない
  * 欄に 0 が入っているノードがあるため、一律には
  * 歩けない) */
@@ -1377,7 +1379,14 @@ static void type_node(int node) {
             type_node(node_rhs[node]);
     }
     int et = 8;
-    if (k == NODE_NUMFP)
+    if (k == NODE_NUM && node_etype[node] != 0)
+        /* 定数伝播で変数から置き換えた数ノードは
+         * 変数の型タグを持つ (03c-regplan.c)。
+         * 演算の幅と符号がその型で決まるので、
+         * 従来の 8 に戻さない。素のリテラルは
+         * 型タグが 0 のままなので 8 になる */
+        et = node_etype[node];
+    else if (k == NODE_NUMFP)
         et = 8 + 64;  /* 浮動小数点リテラルは double (v46) */
     else if (k == NODE_VAR)
         et = var_value_etype(node_val[node]);

@@ -3883,6 +3883,57 @@ printf 'extern int x = 3;\nint main(void) { return x; }\n' > "$TMP/v79c.c"
 "$IWAC" --bare "$TMP/v79c.c" >/dev/null 2>&1 && fail "v79: 初期値つき extern が通ってしまった"
 echo "ok: v79: extern 変数は未定義シンボル、初期値つきはエラー"
 
+# --- 定数伝播 ---
+echo "== constprop: 定数伝播 =="
+cat > "$TMP/constprop.c" <<'EOF'
+int f(int x) {
+    int k = 7;
+    int m = -3;
+    int a = x * k + m;
+    return a + k;
+}
+int main(void) {
+    putc(65 + (f(10) % 26));
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/constprop.c" > "$TMP/constprop.bin" || fail "constprop: 定数伝播の検証が訳せない"
+check_tail "$TMP/constprop.bin" 'W' "constprop: 定数伝播の機能"
+# 負の定数と、型に収まらない定数は伝播しない
+# (数ノードの負値はゼロ拡張され、切り詰め後の
+# 値とも食い違うため)
+"$IWAC" --bare 'int main() { long v = -1; putc(48 + (v < 0)); int32 s = 0x80000000; putc(48 + (s < 0)); return 0; }' > "$TMP/constprop2.bin"
+check_tail "$TMP/constprop2.bin" 11 "constprop: 負の定数を伝播しない"
+"$IWAC" --bare 'int main() { int16 h = 40000; putc(48 + (h < 0)); uint16 w = 70000; putc(48 + (w == 4464)); unsigned char c = 300; putc(48 + (c == 44)); return 0; }' > "$TMP/constprop3.bin"
+check_tail "$TMP/constprop3.bin" 111 "constprop: 型に収まらない定数を伝播しない"
+# else の中や for の初期化での再代入を見落とさない
+"$IWAC" --bare 'int main() { int x = 5; if (1) { } else { x = 6; } putc(48 + x); int y = 5; if (0) { } else { y = 6; } putc(48 + y); int s = 0; int i = 5; for (i = 0; i < 3; i++) { s = s + i; } putc(48 + s); putc(48 + i); return 0; }' > "$TMP/constprop4.bin"
+check_tail "$TMP/constprop4.bin" 5633 "constprop: else / for 初期化での再代入"
+# 置き換えた定数は変数の型で演算する (型タグを
+# 落とすと int32 の折り返しが消え、v60 の境界
+# 一式が落ちた)。小さい幅と符号なしも同じ
+"$IWAC" --bare 'int main() { int32 a = 2147483647; putc(48 + (a + 1 < 0)); int32 x = 65536; putc(48 + (x * x == 0)); int32 s = 1; putc(48 + ((s << 31) < 0)); int32 z = 100000; putc(48 + (z * z == 1410065408)); return 0; }' > "$TMP/constprop5.bin"
+check_tail "$TMP/constprop5.bin" 1111 "constprop: int32 の折り返しを保つ"
+"$IWAC" --bare 'int main() { int16 h = 32767; putc(48 + (h + 1 < 0)); uint16 w = 65535; putc(48 + (w + 1 == 0)); unsigned char c = 255; putc(48 + (c + 1 == 0)); uint32 u = 2147483647; putc(48 + (u + u + 2 == 0)); uint64 q = 5; putc(48 + (q > -1)); return 0; }' > "$TMP/constprop6.bin"
+check_tail "$TMP/constprop6.bin" 11110 "constprop: 小さい幅と符号なしの型を保つ"
+# インライン展開の複製でも型タグが付いて行くこと
+cat > "$TMP/constprop7.c" <<'EOF'
+int g(int y) {
+    int32 a = 2147483647;
+    if (a + 1 < 0) return y + 1;
+    return y;
+}
+int main(void) {
+    int s = 0;
+    int i;
+    for (i = 0; i < 3; i++) s = s + g(i);
+    putc(48 + s);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/constprop7.c" > "$TMP/constprop7.bin"
+check_tail "$TMP/constprop7.bin" 6 "constprop: インライン展開でも int32 の折り返しを保つ"
+
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と
 # 断片 TU (decls.c + 各断片) の両方を測り、項目ごとに
