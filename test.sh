@@ -3743,6 +3743,47 @@ else
     NG=1
 fi
 
+# --- 最適化ステップ1: LICM (基底アドレスの巻き上げ) ---
+echo "== opt1: LICM 基底アドレスの巻き上げ =="
+# メンバ配列の基底がループ入口で1回だけ作られ、
+# 本体では席レジスタとの加算で済むことと、機能が
+# 不変なことを見る (設計は doc/licm.md)
+cat > "$TMP/opt1.c" <<'EOF'
+struct D { int pad[10]; int hist[256]; };
+int row[64];
+int synth(struct D *d, int slot) {
+    int acc = 0;
+    int di = 0;
+    int soff = slot * 64;
+    int tau = 0;
+    while (tau < 16) {
+        acc = acc + d->hist[soff + row[di]] + d->hist[soff + row[di] + 1];
+        di = di + 1;
+        soff = soff - 64;
+        tau = tau + 1;
+    }
+    return acc;
+}
+struct D g;
+int main(void) {
+    int i;
+    for (i = 0; i < 256; i++) g.hist[i] = i;
+    for (i = 0; i < 64; i++) row[i] = i % 8;
+    putc(65 + (synth(&g, 3) & 1));
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/opt1.c" > "$TMP/opt1.bin" || fail "opt1: LICM の検証が訳せない"
+check_tail "$TMP/opt1.bin" 'B' "opt1: LICM の機能"
+"$IWAC" --kosaba --asari "$TMP/opt1.c" > "$TMP/opt1.txt"
+sp1=$(grep -cE '^i sd 0 2 ' "$TMP/opt1.txt" || true)
+if [ "$sp1" -le 12 ]; then
+    echo "ok: opt1: スタック退避が $sp1 か所 (基底の退避が消えている)"
+else
+    echo "FAIL: opt1: スタック退避が $sp1 か所 (12以下の はず)"
+    NG=1
+fi
+
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と
 # 断片 TU (decls.c + 各断片) の両方を測り、項目ごとに

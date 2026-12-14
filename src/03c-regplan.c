@@ -176,6 +176,36 @@ static int scan_bid[8];
 static char scan_besz[8];
 static int scan_cand[24];
 static int scan_ncand;
+/* LICM (最適化ステップ1、設計は doc/licm.md):
+ * 基底アドレスの巻き上げ候補。scan_collect_base が
+ * 立っている間の loop_scan が集める。kind 2 は
+ * グローバル配列 (id = 配列番号)、kind 3 は
+ * メンバ配列 (id = ポインタ変数、ind = メンバ番号)。
+ * 変更される変数は scan_cand に集まり、kind 3 の
+ * 材料が変更される候補は落とす */
+static int scan_collect_base;
+static int scan_nb;
+static char scan_bbkind[12];
+static int scan_bbid[12];
+static int scan_bbind[12];
+static int scan_bbcount[12];
+
+static void scan_add_bbase(int kind, int id, int ind) {
+    for (int i = 0; i < scan_nb; i++) {
+        if (scan_bbkind[i] == kind &&
+            scan_bbid[i] == id && scan_bbind[i] == ind) {
+            scan_bbcount[i] = scan_bbcount[i] + 1;
+            return;
+        }
+    }
+    if (scan_nb >= 12)
+        return;
+    scan_bbkind[scan_nb] = kind;
+    scan_bbid[scan_nb] = id;
+    scan_bbind[scan_nb] = ind;
+    scan_bbcount[scan_nb] = 1;
+    scan_nb = scan_nb + 1;
+}
 
 /* トレードオフの見回り用: ループの中で参照される
  * 変数の印 (ビット集合。変数表 1280 件分でも
@@ -382,6 +412,26 @@ static void loop_scan(int node) {
             scan_add_base(0, node_val[node],
                           arr_esize[node_val[node]]);
     }
+    if (scan_collect_base) {
+        if ((k == NODE_INDEX || k == NODE_INDEX_STORE) &&
+            arr_cols[node_val[node]] == 0 &&
+            arr_owner[node_val[node]] < 0)
+            scan_add_bbase(2, node_val[node], -1);
+        if (k == NODE_MELEM) {
+            int b = node_lhs[node];
+            if (node_kind[b] == NODE_MEMBER &&
+                node_rhs[b] == 1 &&
+                node_kind[node_lhs[b]] == NODE_VAR)
+                scan_add_bbase(3,
+                               node_val[node_lhs[b]],
+                               node_val[node]);
+        }
+        if (k == NODE_ASSIGN || k == NODE_PREINC ||
+            k == NODE_POSTINC || k == NODE_PREDEC ||
+            k == NODE_POSTDEC || k == NODE_VA_START ||
+            k == NODE_VA_ARG)
+            scan_add_cand(node_val[node]);
+    }
     if (k == NODE_NUM || k == NODE_VAR || k == NODE_STR ||
         k == NODE_ARRAY || k == NODE_FADDR ||
         k == NODE_NUMFP || k == NODE_BREAK ||
@@ -437,13 +487,58 @@ static int loop_ind_eligible(int v, int f) {
     return 1;
 }
 
+static int plan_f;
+
+/* ループ1つの基底席のステージ (LICM) */
+static int st_nb;
+static char st_bkind[12];
+static int st_bbase[12];
+static int st_bind[12];
+
+/* ループ (node) の基底候補を集めてステージへ寄せ、
+ * 数を返す。材料のポインタ変数がループの中で
+ * 変更される・住所を取られる候補は落とす。
+ * 参照が2回未満の基底は席の無駄なので落とす
+ * (入口の組み立てと相殺される) */
+static int loop_plan_bases(int node) {
+    st_nb = 0;
+    scan_nb = 0;
+    scan_ncand = 0;
+    scan_var = -2;
+    scan_collect_base = 1;
+    loop_scan(node_lhs[node]);
+    loop_scan(node_rhs[node]);
+    scan_collect_base = 0;
+    for (int i = 0; i < scan_nb; i++) {
+        if (scan_bbcount[i] < 2)
+            continue;
+        if (scan_bbkind[i] == 3) {
+            int v = scan_bbid[i];
+            int bad = 0;
+            if (var_owner[v] != plan_f ||
+                var_addrtaken[v])
+                bad = 1;
+            for (int c = 0; c < scan_ncand; c++) {
+                if (scan_cand[c] == v)
+                    bad = 1;
+            }
+            if (bad)
+                continue;
+        }
+        st_bkind[st_nb] = scan_bbkind[i];
+        st_bbase[st_nb] = scan_bbid[i];
+        st_bind[st_nb] = scan_bbind[i];
+        st_nb = st_nb + 1;
+    }
+    return st_nb;
+}
+
 /* ループ1つのポインタ表のステージ */
 static int st_np;
 static char st_pkind[24];
 static int st_pbase[24];
 static int st_pind[24];
 static char st_pesz[24];
-static int plan_f;
 
 /* ループ (node) を調べ、ポインタの組をステージに
  * 寄せて数を返す。変更箇所の記録はその場で
@@ -583,6 +678,8 @@ static void loop_plan_visit(int head, int enclosing,
                    k == NODE_DOWHILE ||
                    k == NODE_FOR) {
             int np = loop_plan_one(s);
+            int nb = loop_plan_bases(s);
+            int ntot = np + nb;
             int add_tail = 0;
             int add_mask = 0;
             if (plan_survey) {
@@ -590,26 +687,26 @@ static void loop_plan_visit(int head, int enclosing,
                  * 祖先の np の合計 - 空き席、の最大値。
                  * enclosing は祖先の np の合計として
                  * 渡ってくる (上限の見積もり) */
-                if (np > 0) {
-                    int need = enclosing + np -
+                if (ntot > 0) {
+                    int need = enclosing + ntot -
                         (plan_seats - plan_assigned);
                     if (need > survey_need)
                         survey_need = need;
-                    add_tail = np;
+                    add_tail = ntot;
                 }
-            } else if (np > 0 &&
+            } else if (ntot > 0 &&
                 xform_nloops < cap_xloops &&
-                xform_nptrs + np <= cap_xptrs) {
+                xform_nptrs + ntot <= cap_xptrs) {
                 /* レジスタ圧の緩和 (v62): 末尾の空き席
                  * で足りなければ、本体で使われて
                  * いない割り付け済み変数を最大3個
                  * 退避して席を貸す */
                 int freetail = plan_seats - plan_assigned -
                     enclosing;
-                int tail_take = np;
+                int tail_take = ntot;
                 if (tail_take > freetail)
                     tail_take = freetail;
-                int need = np - tail_take;
+                int need = ntot - tail_take;
                 int vict[3];
                 int nvict = 0;
                 int ok = 1;
@@ -656,7 +753,7 @@ static void loop_plan_visit(int head, int enclosing,
                     xform_nloops = xform_nloops + 1;
                     xform_loop_node[li] = s;
                     xform_loop_first[li] = xform_nptrs;
-                    xform_loop_cnt[li] = np;
+                    xform_loop_cnt[li] = ntot;
                     xform_loop_vfirst[li] = xform_nvict;
                     xform_loop_vcnt[li] = nvict;
                     for (int j = 0; j < np; j++) {
@@ -676,6 +773,28 @@ static void loop_plan_visit(int head, int enclosing,
                             xform_ptr_slot[xform_nptrs] =
                                 reg_slot_index(var_reg[
                                     vict[j - tail_take]]);
+                        xform_nptrs = xform_nptrs + 1;
+                    }
+                    /* 基底席 (LICM): ポインタの後ろの
+                     * 席を使う。ind は kind 3 の
+                     * メンバ番号 (kind 2 は -1) */
+                    for (int j = 0; j < nb; j++) {
+                        int jj = np + j;
+                        xform_ptr_kind[xform_nptrs] =
+                            st_bkind[j];
+                        xform_ptr_base[xform_nptrs] =
+                            st_bbase[j];
+                        xform_ptr_ind[xform_nptrs] =
+                            st_bind[j];
+                        xform_ptr_esz[xform_nptrs] = 0;
+                        if (jj < tail_take)
+                            xform_ptr_slot[xform_nptrs] =
+                                plan_assigned +
+                                enclosing + jj;
+                        else
+                            xform_ptr_slot[xform_nptrs] =
+                                reg_slot_index(var_reg[
+                                    vict[jj - tail_take]]);
                         xform_nptrs = xform_nptrs + 1;
                     }
                     for (int j = 0; j < nvict; j++) {

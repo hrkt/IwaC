@@ -2757,6 +2757,8 @@ static void loop_xform_on_mod(int node) {
         if (xform_mod_node[m] != node)
             continue;
         for (int i = 0; i < xact_n; i++) {
+            if (xact_kind[i] >= 2)
+                continue;  /* 基底席は歩かない (LICM) */
             if (xact_ind[i] != xform_mod_var[m])
                 continue;
             int step = xform_mod_delta[m] *
@@ -2801,13 +2803,27 @@ static int loop_xform_begin(int node) {
     for (int j = 0; j < xform_loop_cnt[li]; j++) {
         int e = xform_loop_first[li] + j;
         int reg = saved_reg_no(xform_ptr_slot[e]);
-        if (xform_ptr_kind[e] == 0)
+        if (xform_ptr_kind[e] == 2) {
+            /* 基底席 (LICM): グローバル配列の基底 */
             gen_load_arr_base(reg, xform_ptr_base[e]);
-        else
+        } else if (xform_ptr_kind[e] == 3) {
+            /* 基底席 (LICM): メンバ配列の基底
+             * (ポインタ変数の値 + メンバのオフセット) */
             gen_load_var(reg, xform_ptr_base[e]);
-        gen_load_var(REG_T1, xform_ptr_ind[e]);
-        emit_scale_r(REG_T1, xform_ptr_esz[e]);
-        asm_push(OP_ADD, reg, reg, REG_T1, 0);
+            int off = smem_off[xform_ptr_ind[e]];
+            if (off != 0) {
+                gen_load_const(REG_T1, off);
+                asm_push(OP_ADD, reg, reg, REG_T1, 0);
+            }
+        } else {
+            if (xform_ptr_kind[e] == 0)
+                gen_load_arr_base(reg, xform_ptr_base[e]);
+            else
+                gen_load_var(reg, xform_ptr_base[e]);
+            gen_load_var(REG_T1, xform_ptr_ind[e]);
+            emit_scale_r(REG_T1, xform_ptr_esz[e]);
+            asm_push(OP_ADD, reg, reg, REG_T1, 0);
+        }
         xact_kind[xact_n] = xform_ptr_kind[e];
         xact_base[xact_n] = xform_ptr_base[e];
         xact_ind[xact_n] = xform_ptr_ind[e];
@@ -2888,6 +2904,8 @@ static int xform_try_addr(int node) {
     if (boff < -2048 || boff > 2047)
         return 0;
     for (int i = 0; i < xact_n; i++) {
+        if (xact_kind[i] >= 2)
+            continue;  /* 基底席は別経路 (LICM) */
         if (xact_ind[i] != v)
             continue;
         if (xact_esz[i] != esz)
@@ -2906,6 +2924,53 @@ static int xform_try_addr(int node) {
         else
             asm_push(OP_ADDI, REG_T2, xact_reg[i], 0,
                      boff);
+        return 1;
+    }
+    return 0;
+}
+
+/* 基底席 (LICM、設計は doc/licm.md) で要素の住所を
+ * 作れるか試す。グローバル配列の要素と、メンバ配列の
+ * 要素が対象。基底の組み立てとスタック退避が消え、
+ * 添字の計算 + 拡大 + 基底との加算だけになる。
+ * 作れたら t2 に入れて 1 を返す */
+static int xform_try_base(int node) {
+    if (xact_n == 0)
+        return 0;
+    int k = node_kind[node];
+    int want_kind = -1;
+    int want_base = -1;
+    int want_ind = -1;
+    int idx = -1;
+    int esz = 0;
+    if (k == NODE_INDEX || k == NODE_INDEX_STORE) {
+        want_kind = 2;
+        want_base = node_val[node];
+        idx = (k == NODE_INDEX) ? node_rhs[node]
+                                : node_lhs[node];
+        esz = elem_esize(node);
+    } else if (k == NODE_MELEM) {
+        int b = node_lhs[node];
+        if (node_kind[b] != NODE_MEMBER ||
+            node_rhs[b] != 1 ||
+            node_kind[node_lhs[b]] != NODE_VAR)
+            return 0;
+        want_kind = 3;
+        want_base = node_val[node_lhs[b]];
+        want_ind = node_val[node];
+        idx = node_rhs[node];
+        esz = member_elem_size(node_val[node]);
+    } else
+        return 0;
+    for (int i = xact_n - 1; i >= 0; i--) {
+        if (xact_kind[i] != want_kind ||
+            xact_base[i] != want_base ||
+            xact_ind[i] != want_ind)
+            continue;
+        if (!gen_expr(idx))
+            return -1;
+        emit_scale(esz);
+        asm_push(OP_ADD, REG_T2, xact_reg[i], REG_T1, 0);
         return 1;
     }
     return 0;

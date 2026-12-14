@@ -351,6 +351,12 @@ static int gen_elem_addr(int node) {
      * 作れる要素は、そちらで作る */
     if (xform_try_addr(node))
         return 1;
+    /* LICM: 基底席で作れる要素はそちらで作る */
+    {
+        int tb = xform_try_base(node);
+        if (tb != 0)
+            return tb > 0;
+    }
     int k = node_kind[node];
     if (k == NODE_MEMBER) {
         /* メンバの住所 (v37): . なら基底の住所、-> なら
