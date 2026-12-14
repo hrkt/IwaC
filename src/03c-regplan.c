@@ -1051,9 +1051,13 @@ static int loop_plan_indelim(int node) {
     ie_upd = -1;
     ie_step = 0;
     ie_walk(node_rhs[node], 0, 1);
-    if (ie_bad || ie_reads != 0 || ie_upd < 0 ||
+    if (ie_bad || ie_reads != 0 ||
+        ie_index_reads != 0 || ie_upd < 0 ||
         ie_step != 1)
         return 0;
+    /* 終了判定変数は凍結されるので、添字としての
+     * 読みもあってはならない (2026-12-14、
+     * PERFSEC A/B の FNV 変化の真因) */
     int ci = xform_ncd;
     xform_cd_loop[ci] = node;
     xform_cd_var[ci] = v;
@@ -1062,11 +1066,8 @@ static int loop_plan_indelim(int node) {
     xform_cd_slot[ci] = -1;
     xform_cd_upd[ci] = ie_upd;
     xform_ncd = xform_ncd + 1;
-    /* 添字専用変数の更新除去は止めてある:
-     * PERFSEC A/B で FNV が変わる誤コンパイルが
-     * 残っており、カウントダウン化だけを残して
-     * 切り分ける (2026-12-14) */
-    for (int j = 0; j < 0; j++) {
+    /* 添字専用変数の更新除去 */
+    for (int j = 0; j < st_np; j++) {
         int u = st_pind[j];
         if (u == v)
             continue;
