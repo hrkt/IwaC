@@ -1307,7 +1307,12 @@ static void caps_apply(int preset) {
         cap_arrs = 192; cap_arrpool = 1024; cap_fref = 512;
         cap_fpbits = 512; cap_econ = 32; cap_sl = 64;
         cap_defs = 18; cap_strpool = 8192; cap_strs = 256;
-        cap_insts = 22528; cap_relocs = 2304; cap_dfaddr = 1024; cap_inls = 288; cap_xloops = 64;
+        /* cap_insts は代数的恒等式の簡約 (定数の
+         * 結合) で断片 TU の命令が 22,772 (03-gen)
+         * になり 22,528 を超えたので 23,552 へ
+         * (実測に合わせる v65 の流儀) */
+        cap_insts = 23552;
+        cap_relocs = 2304; cap_dfaddr = 1024; cap_inls = 288; cap_xloops = 64;
         cap_xptrs = 128; cap_xmods = 64;
     } else if (preset == PRESET_BIG) {
         cap_src = 16777216; cap_inc = 4194304;
