@@ -566,6 +566,12 @@ static int clone_node(int n, int depth) {
         clone_fail = 1;
         return -1;
     }
+    if (k == NODE_NUM)
+        /* 定数伝播で変数から置き換えた数ノードの
+         * 型タグを複製へ運ぶ (03c-regplan.c)。
+         * 落とすと int32 の折り返しなどが展開先で
+         * 消える。素のリテラルは 0 のまま */
+        node_etype[m] = node_etype[n];
     if (k == NODE_CALL && depth < 2) {
         /* 入れ子の展開。引数が単なる変数読みで、
          * 被呼び側がその引数を書き換えず、型タグも

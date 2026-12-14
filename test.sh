@@ -3874,6 +3874,30 @@ check_tail "$TMP/constprop3.bin" 111 "constprop: 型に収まらない定数を�
 # else の中や for の初期化での再代入を見落とさない
 "$IWAC" --bare 'int main() { int x = 5; if (1) { } else { x = 6; } putc(48 + x); int y = 5; if (0) { } else { y = 6; } putc(48 + y); int s = 0; int i = 5; for (i = 0; i < 3; i++) { s = s + i; } putc(48 + s); putc(48 + i); return 0; }' > "$TMP/constprop4.bin"
 check_tail "$TMP/constprop4.bin" 5633 "constprop: else / for 初期化での再代入"
+# 置き換えた定数は変数の型で演算する (型タグを
+# 落とすと int32 の折り返しが消え、v60 の境界
+# 一式が落ちた)。小さい幅と符号なしも同じ
+"$IWAC" --bare 'int main() { int32 a = 2147483647; putc(48 + (a + 1 < 0)); int32 x = 65536; putc(48 + (x * x == 0)); int32 s = 1; putc(48 + ((s << 31) < 0)); int32 z = 100000; putc(48 + (z * z == 1410065408)); return 0; }' > "$TMP/constprop5.bin"
+check_tail "$TMP/constprop5.bin" 1111 "constprop: int32 の折り返しを保つ"
+"$IWAC" --bare 'int main() { int16 h = 32767; putc(48 + (h + 1 < 0)); uint16 w = 65535; putc(48 + (w + 1 == 0)); unsigned char c = 255; putc(48 + (c + 1 == 0)); uint32 u = 2147483647; putc(48 + (u + u + 2 == 0)); uint64 q = 5; putc(48 + (q > -1)); return 0; }' > "$TMP/constprop6.bin"
+check_tail "$TMP/constprop6.bin" 11110 "constprop: 小さい幅と符号なしの型を保つ"
+# インライン展開の複製でも型タグが付いて行くこと
+cat > "$TMP/constprop7.c" <<'EOF'
+int g(int y) {
+    int32 a = 2147483647;
+    if (a + 1 < 0) return y + 1;
+    return y;
+}
+int main(void) {
+    int s = 0;
+    int i;
+    for (i = 0; i < 3; i++) s = s + g(i);
+    putc(48 + s);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/constprop7.c" > "$TMP/constprop7.bin"
+check_tail "$TMP/constprop7.bin" 6 "constprop: インライン展開でも int32 の折り返しを保つ"
 
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と

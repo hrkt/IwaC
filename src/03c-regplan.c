@@ -1102,7 +1102,14 @@ static void loop_plan(int f, int assigned) {
  * 置き換えると上位32ビットが変わる。変数の型
  * に収まらない値 (int16 への 40000 など) も、
  * 代入時の切り詰めと読み出し時の拡張を経た値
- * と食い違うので伝播しない */
+ * と食い違うので伝播しない。
+ * 置き換えた数ノードには変数の型タグを持たせる。
+ * 演算の幅や符号は被演算子の型タグで決まるため、
+ * 型タグを落とすと int32 の折り返し (W 形式) や
+ * uint64 の符号なし比較が 64 ビットの演算に
+ * 化けてしまう (v60 の境界一式で発覚)。型付け
+ * (type_node) は型タグのある数ノードをそのまま
+ * 残し、インライン展開の複製も型タグを運ぶ */
 static int cp_f;
 static int cp_writes[1024];
 static int cp_value[1024];
@@ -1222,6 +1229,7 @@ static void cp_replace(int node) {
             cp_fits(v)) {
             node_kind[node] = NODE_NUM;
             node_val[node] = cp_value[v];
+            node_etype[node] = var_etype[v];
         }
         return;
     }
