@@ -1157,8 +1157,8 @@ static void loop_plan_visit(int head, int enclosing,
                 int tail_take = ntot;
                 if (tail_take > freetail)
                     tail_take = freetail;
-                if (cd && (np + nb >= tail_take ||
-                           ntot - tail_take > 3)) {
+                if (cd && (ntot > tail_take ||
+                           np + nb == 0)) {
                     /* カウントダウンの席が退避で
                      * 賄われる場合と、席不足で歩く
                      * ポインタごと計画が落ちる場合は
