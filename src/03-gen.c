@@ -394,6 +394,12 @@ static int gen_inline_call(int node, int ie);
 
 void func_reg_plan(int f);  /* 定義は 03c-regplan.c */
 
+/* 強さの低減 (最適化ステップ2): 添字のアフィン分解と
+ * ノードの照合。定義は 03c-regplan.c、xform_try_addr
+ * から使う。decls.c にも宣言がある (分割セルフホスト用) */
+int affine_decomp(int idx, int ind, int *coef, int *rem);
+int node_equal(int a, int b);
+
 static int func_frame_size(int f) {
     func_reg_plan(f);
     int size = 16 + func_saved_regs[f] * 8 +
