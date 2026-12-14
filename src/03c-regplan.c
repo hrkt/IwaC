@@ -1051,9 +1051,13 @@ static int loop_plan_indelim(int node) {
     ie_upd = -1;
     ie_step = 0;
     ie_walk(node_rhs[node], 0, 1);
-    if (ie_bad || ie_reads != 0 || ie_upd < 0 ||
+    if (ie_bad || ie_reads != 0 ||
+        ie_index_reads != 0 || ie_upd < 0 ||
         ie_step != 1)
         return 0;
+    /* 終了判定変数は凍結されるので、添字としての
+     * 読みもあってはならない (2026-12-14、
+     * PERFSEC A/B の FNV 変化の真因) */
     int ci = xform_ncd;
     xform_cd_loop[ci] = node;
     xform_cd_var[ci] = v;
