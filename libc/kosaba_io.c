@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <sys/mman.h>
+#include <stdarg.h>
 
 long write(int fd, void *buf, size_t count) {
     long n;
@@ -41,8 +42,11 @@ long read(int fd, void *buf, size_t count) {
     return n;
 }
 
-int open(char *path, int flags) {
+int open(char *path, int flags, ...) {
     int fd;
+    va_list ap;
+    va_start(ap, flags);
+    va_end(ap);
     if (flags & O_CREAT) {
         /* create の第2引数: 0 = 同名があれば空に
          * する、1 = 中身を保って書き込み用に開く

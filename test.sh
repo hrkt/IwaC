@@ -5617,7 +5617,7 @@ static int mem_find(char *path) {
     return -1;
 }
 
-int open(char *path, int flags) {
+int open(char *path, int flags, ...) {
     int i;
     i = mem_find(path);
     if (flags & 64) {

@@ -9,7 +9,6 @@
  *     stdint.h / fcntl.h を足した。MAXBSIZE と
  *     u_char はここで定義する
  *   - fstat は libc の代用実装 (lseek で測る)
- *   - open は引数2つ
  *   - 連鎖代入、(void) キャスト、コンマ区切りの
  *     宣言、条件の中の代入は v75 で読めるように
  *     なったので、元の形に戻した
@@ -144,7 +143,7 @@ void cnt(char *file)
 	linect = wordct = charct = 0;
 
 	if (file) {
-		fd = open(file, O_RDONLY);
+		fd = open(file, O_RDONLY, 0);
 		if (fd < 0) {
 			warn("%s", file);
 			rval = 1;
