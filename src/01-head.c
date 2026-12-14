@@ -1308,11 +1308,14 @@ static void caps_apply(int preset) {
         cap_fpbits = 512; cap_econ = 32; cap_sl = 64;
         cap_defs = 18; cap_strpool = 8192; cap_strs = 256;
         /* cap_insts は代数的恒等式の簡約 (定数の
-         * 結合) で断片 TU の命令が 22,772 (03-gen)
-         * になり 22,528 を超えたので 23,552 へ
-         * (実測に合わせる v65 の流儀) */
-        cap_insts = 23552;
-        cap_relocs = 2304; cap_dfaddr = 1024; cap_inls = 288; cap_xloops = 64;
+         * 結合、断片 TU の命令 22,772) と帰納変数
+         * の除去 (同 23,095) が両方入ると 23,636
+         * (03-gen) になり 23,552 を超えるので
+         * 24,576 へ。再配置も 2,322 になり 2,304
+         * を超えるので 2,560 へ (実測に合わせる
+         * v65 の流儀) */
+        cap_insts = 24576;
+        cap_relocs = 2560; cap_dfaddr = 1024; cap_inls = 288; cap_xloops = 64;
         cap_xptrs = 128; cap_xmods = 64;
     } else if (preset == PRESET_BIG) {
         cap_src = 16777216; cap_inc = 4194304;

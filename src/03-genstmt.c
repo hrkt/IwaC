@@ -611,6 +611,8 @@ static int gen_stmt(int node) {
         return 1;
     }
     if (kind == NODE_ASSIGN) {
+        if (loop_indelim_update(node))
+            return 1;
         /* const な変数への代入は止める (v64)。
          * 宣言の初期化 (decl_init_mark の印) は対象外 */
         if (!decl_init_marked(node) && !check_const_var(node_val[node]))
@@ -826,7 +828,18 @@ static int gen_stmt(int node) {
         /* 条件を分岐として生成 (偽なら L_end、v53)。
          * 飛び先は末尾で書き直す */
         int c_head = -1;
-        if (!gen_cond_branch(node_lhs[node], &c_head, 0))
+        int cdreg = loop_cd_reg(node);
+        if (cdreg >= 0) {
+            /* カウントダウン化: 残り回数が 0 以下なら
+             * 出口へ (帰納変数の除去)。分岐は必ず
+             * emit_patch_branch で置く: 直接 asm_push
+             * すると branch_ord の通し番号が relax_scan
+             * の数え方とずれて、無関係な分岐の長短の
+             * 印が狂う (libc が止まった原因) */
+            emit_patch_branch(OP_BGE, REG_ZERO, cdreg,
+                              &c_head);
+        } else if (!gen_cond_branch(node_lhs[node],
+                                     &c_head, 0))
             return 0;
         if (loop_depth >= 32) {
             errmsg = "ループの入れ子が深すぎます";
@@ -854,6 +867,7 @@ static int gen_stmt(int node) {
         int l_end = (lend >= 0) ? lend : nasm;
         apply_patches(c_head, l_end);
         apply_patches(loop_break_head[loop_depth], l_end);
+        loop_cd_exit(node);
         ctrl_depth--;
         loop_depth--;
         loop_xform_end(xmark);

@@ -3069,16 +3069,130 @@ static int xform_find_loop(int node) {
  * (loop_xform_end へ渡す)。被害変数の退避 (v62) は
  * ポインタの初期化より先に置く (退避はレジスタから
  * 読むだけで壊さないが、順序の意味を明確にする) */
+/* 帰納変数の除去の計画表 (実体は 03c-regplan.c、
+ * decls.c にも宣言がある)。iwac 自身は extern を
+ * 扱えないので、仮定義の合併 (v33) で受ける */
+int xform_cd_loop[256];
+int xform_cd_var[256];
+int xform_cd_bound[256];
+int xform_cd_adj[256];
+int xform_cd_slot[256];
+int xform_cd_upd[256];
+int xform_ncd;
+int xform_el_loop[512];
+int xform_el_node[512];
+int xform_el_var[512];
+int xform_el_step[512];
+int xform_nel;
+
+/* 帰納変数の除去の生成側 (設計は
+ * doc/induction-elim.md)。計画表は 03c-regplan.c */
+static int cd_find(int node) {
+    for (int i = 0; i < xform_ncd; i++) {
+        if (xform_cd_loop[i] == node &&
+            xform_cd_slot[i] >= 0)
+            return i;
+    }
+    return -1;
+}
+
+int loop_cd_reg(int node) {
+    int ci = cd_find(node);
+    if (ci < 0)
+        return -1;
+    return saved_reg_no(xform_cd_slot[ci]);
+}
+
+/* カウントダウンの初期化。loop_xform_begin から
+ * 呼ばれる。席に残り回数を入れる */
+static void loop_cd_begin(int node) {
+    int ci = cd_find(node);
+    if (ci < 0)
+        return;
+    int reg = saved_reg_no(xform_cd_slot[ci]);
+    int bound = xform_cd_bound[ci];
+    if (node_kind[bound] == NODE_NUM)
+        gen_load_const(REG_T1, node_val[bound]);
+    else
+        gen_load_var(REG_T1, node_val[bound]);
+    gen_load_var(REG_T2, xform_cd_var[ci]);
+    asm_push(OP_SUB, reg, REG_T1, REG_T2, 0);
+    if (xform_cd_adj[ci] != 0)
+        asm_push(OP_ADDI, reg, reg, 0, xform_cd_adj[ci]);
+}
+
+/* 更新文の差し替え。処理したら 1 */
+int loop_indelim_update(int node) {
+    for (int i = 0; i < xform_ncd; i++) {
+        if (xform_cd_upd[i] == node &&
+            xform_cd_slot[i] >= 0) {
+            int reg = saved_reg_no(xform_cd_slot[i]);
+            asm_push(OP_ADDI, reg, reg, 0, -1);
+            loop_xform_on_mod(node);
+            return 1;
+        }
+    }
+    for (int i = 0; i < xform_nel; i++) {
+        if (xform_el_node[i] == node) {
+            loop_xform_on_mod(node);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 出口での復元: 終了判定変数を最終値へ、消した
+ * 更新の分を添字変数へまとめて足す。回数が
+ * 0 以下なら何もしない */
+void loop_cd_exit(int node) {
+    int ci = cd_find(node);
+    if (ci < 0)
+        return;
+    int bound = xform_cd_bound[ci];
+    if (node_kind[bound] == NODE_NUM)
+        gen_load_const(REG_T1, node_val[bound]);
+    else
+        gen_load_var(REG_T1, node_val[bound]);
+    if (xform_cd_adj[ci] != 0)
+        asm_push(OP_ADDI, REG_T1, REG_T1, 0,
+                 xform_cd_adj[ci]);
+    gen_load_var(REG_T2, xform_cd_var[ci]);
+    asm_push(OP_SUB, REG_T1, REG_T1, REG_T2, 0);
+    /* 分岐は emit_branch で置く (branch_ord の
+     * 通し番号を relax_scan と揃えるため) */
+    int skip = emit_branch(OP_BGE, REG_ZERO, REG_T1);
+    /* 終了判定変数 = 入口値 + 回数 */
+    gen_load_var(REG_T2, xform_cd_var[ci]);
+    asm_push(OP_ADD, REG_T2, REG_T2, REG_T1, 0);
+    gen_store_var(xform_cd_var[ci], REG_T2, 8);
+    for (int i = 0; i < xform_nel; i++) {
+        if (xform_el_loop[i] != node)
+            continue;
+        gen_load_const(REG_A0, xform_el_step[i]);
+        asm_push(OP_MUL, REG_A0, REG_T1, REG_A0, 0);
+        gen_load_var(REG_T2, xform_el_var[i]);
+        asm_push(OP_ADD, REG_T2, REG_T2, REG_A0, 0);
+        gen_store_var(xform_el_var[i], REG_T2, 8);
+    }
+    if (skip < cap_insts)
+        asm_imm[skip] = nasm;
+}
+
 static int loop_xform_begin(int node) {
     int mark = xact_n;
     int li = xform_find_loop(node);
-    if (li < 0)
+    if (li < 0) {
+        loop_cd_begin(node);
         return mark;
+    }
     for (int j = 0; j < xform_loop_vcnt[li]; j++) {
         int v = xform_vict_var[xform_loop_vfirst[li] + j];
         asm_push(OP_SD, 0, REG_FP, var_reg[v],
                  var_frame_off(v));
     }
+    /* カウントダウンの初期化は被害変数の退避の後
+     * (席が被害変数のレジスタの場合がある) */
+    loop_cd_begin(node);
     for (int j = 0; j < xform_loop_cnt[li]; j++) {
         int e = xform_loop_first[li] + j;
         int reg = saved_reg_no(xform_ptr_slot[e]);
