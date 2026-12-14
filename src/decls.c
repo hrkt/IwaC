@@ -542,6 +542,7 @@ void loop_xform_end(int mark);
 void loop_xform_on_mod(int node);
 int loop_xform_restore(int node);
 int xform_try_addr(int node);
+int xform_try_base(int node);
 int saved_reg_no(int i);
 int inl_depth;
 int inl_ret_var[16];
