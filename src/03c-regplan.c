@@ -929,13 +929,15 @@ static void ie_walk(int node, int in_index, int top) {
         ie_reads = ie_reads + 1;
     if (k == NODE_ASSIGN && node_val[node] == ie_var) {
         int r = node_lhs[node];
-        if (top && node_kind[r] == NODE_ADD &&
+        if (top && ie_upd < 0 &&
+            node_kind[r] == NODE_ADD &&
             node_kind[node_lhs[r]] == NODE_VAR &&
             node_val[node_lhs[r]] == ie_var &&
             node_kind[node_rhs[r]] == NODE_NUM) {
             ie_upd = node;
             ie_step = node_val[node_rhs[r]];
-        } else if (top && node_kind[r] == NODE_SUB &&
+        } else if (top && ie_upd < 0 &&
+                   node_kind[r] == NODE_SUB &&
                    node_kind[node_lhs[r]] == NODE_VAR &&
                    node_val[node_lhs[r]] == ie_var &&
                    node_kind[node_rhs[r]] == NODE_NUM) {
@@ -944,7 +946,11 @@ static void ie_walk(int node, int in_index, int top) {
         } else {
             ie_bad = 1;
         }
-        /* 右辺の自分読みは更新の一部として数えない */
+        /* 右辺の自分読みは更新の一部として数えない。
+         * ただし後続の文は必ず見る: 更新の後の読み・
+         * break・2つ目の更新を見落とすと、凍結した
+         * 変数を読む形になってしまう */
+        ie_walk(node_next[node], in_index, top);
         return;
     }
     if ((k == NODE_PREINC || k == NODE_POSTINC ||
@@ -955,17 +961,53 @@ static void ie_walk(int node, int in_index, int top) {
         node_kind[node_lhs[node]] == NODE_VAR &&
         node_val[node_lhs[node]] == ie_var)
         ie_bad = 1;
-    int child_index = in_index;
-    if (k == NODE_INDEX || k == NODE_PINDEX ||
-        k == NODE_MELEM)
-        child_index = 1;
-    ie_walk(node_lhs[node], child_index, 0);
-    if (k != NODE_MEMBER && k != NODE_CAST)
-        ie_walk(node_rhs[node],
-                (k == NODE_INDEX_STORE) ? 1 : child_index,
-                0);
-    if (k == NODE_COND)
+    /* 子の辿り方は loop_scan と同じ規則にする
+     * (使わない欄の 0 を辿らない。else 節や for の
+     * ステップは node_val にある)。添字として
+     * 読んでよいのは INDEX / PINDEX の rhs、
+     * MELEM の rhs、INDEX_STORE の lhs だけ
+     * (INDEX_STORE の rhs は書く値) */
+    if (k == NODE_NUM || k == NODE_VAR ||
+        k == NODE_STR || k == NODE_ARRAY ||
+        k == NODE_FADDR || k == NODE_NUMFP ||
+        k == NODE_BREAK || k == NODE_CONTINUE ||
+        k == NODE_DECL || k == NODE_VDECL ||
+        k == NODE_PREINC || k == NODE_POSTINC ||
+        k == NODE_PREDEC || k == NODE_POSTDEC ||
+        k == NODE_VA_START || k == NODE_VA_ARG ||
+        k == NODE_VA_END || k == NODE_GOTO ||
+        k == NODE_LABEL || k == NODE_ARR_INIT) {
+        /* 葉と宣言: 子は無い */
+    } else if (k == NODE_INDEX || k == NODE_PINDEX) {
+        ie_walk(node_rhs[node], 1, 0);
+    } else if (k == NODE_INDEX_STORE) {
+        ie_walk(node_lhs[node], 1, 0);
+        ie_walk(node_rhs[node], in_index, 0);
+    } else if (k == NODE_MELEM) {
+        ie_walk(node_lhs[node], in_index, 0);
+        ie_walk(node_rhs[node], 1, 0);
+    } else if (k == NODE_ROWADDR) {
+        ie_walk(node_rhs[node], in_index, 0);
+    } else if (k == NODE_DEREF || k == NODE_ASSIGN ||
+               k == NODE_PUTC || k == NODE_CALL ||
+               k == NODE_NOT || k == NODE_NEG ||
+               k == NODE_RETURN || k == NODE_ADDR ||
+               k == NODE_EPRE || k == NODE_EPOST ||
+               k == NODE_BITNOT || k == NODE_SYSCALL3 ||
+               k == NODE_CAST || k == NODE_MEMBER ||
+               k == NODE_CASE) {
+        ie_walk(node_lhs[node], in_index, 0);
+    } else if (k == NODE_FORSTEP) {
         ie_walk(node_val[node], in_index, 0);
+    } else if (k == NODE_IF || k == NODE_FOR ||
+               k == NODE_COND) {
+        ie_walk(node_lhs[node], in_index, 0);
+        ie_walk(node_rhs[node], in_index, 0);
+        ie_walk(node_val[node], in_index, 0);
+    } else {
+        ie_walk(node_lhs[node], in_index, 0);
+        ie_walk(node_rhs[node], in_index, 0);
+    }
     ie_walk(node_next[node], in_index, top);
 }
 
@@ -994,7 +1036,7 @@ static int loop_plan_indelim(int node) {
                 return 0;
         }
     }
-    if (var_owner[v] != plan_f || var_addrtaken[v])
+    if (!loop_ind_eligible(v, plan_f))
         return 0;
     ie_var = v;
     ie_reads = 0;
@@ -1222,6 +1264,12 @@ static void loop_plan_visit(int head, int enclosing,
                     xform_ncd = cd_mark;
                     xform_nel = el_mark;
                 }
+            } else if (cd) {
+                /* 席の上限で計画に載らなかった場合も
+                 * 戻す。残すと更新除去だけが効いて
+                 * 出口復元が無くなる */
+                xform_ncd = cd_mark;
+                xform_nel = el_mark;
             }
             loop_plan_visit(node_rhs[s],
                             enclosing + add_tail,

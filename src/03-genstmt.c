@@ -831,10 +831,13 @@ static int gen_stmt(int node) {
         int cdreg = loop_cd_reg(node);
         if (cdreg >= 0) {
             /* カウントダウン化: 残り回数が 0 以下なら
-             * 出口へ (帰納変数の除去)。分岐の位置は
-             * c_head に負の形で控える */
-            c_head = -2 - nasm;
-            asm_push(OP_BGE, 0, REG_ZERO, cdreg, 0);
+             * 出口へ (帰納変数の除去)。分岐は必ず
+             * emit_patch_branch で置く: 直接 asm_push
+             * すると branch_ord の通し番号が relax_scan
+             * の数え方とずれて、無関係な分岐の長短の
+             * 印が狂う (libc が止まった原因) */
+            emit_patch_branch(OP_BGE, REG_ZERO, cdreg,
+                              &c_head);
         } else if (!gen_cond_branch(node_lhs[node],
                                      &c_head, 0))
             return 0;
@@ -862,11 +865,7 @@ static int gen_stmt(int node) {
          * 条件の偽も break も復帰の先頭へ合わせる */
         int lend = loop_xform_restore(node);
         int l_end = (lend >= 0) ? lend : nasm;
-        if (c_head < -1) {
-            if (-2 - c_head < cap_insts)
-                asm_imm[-2 - c_head] = l_end;
-        } else
-            apply_patches(c_head, l_end);
+        apply_patches(c_head, l_end);
         apply_patches(loop_break_head[loop_depth], l_end);
         loop_cd_exit(node);
         ctrl_depth--;

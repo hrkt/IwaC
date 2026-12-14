@@ -3075,8 +3075,9 @@ void loop_cd_exit(int node) {
                  xform_cd_adj[ci]);
     gen_load_var(REG_T2, xform_cd_var[ci]);
     asm_push(OP_SUB, REG_T1, REG_T1, REG_T2, 0);
-    int skip = nasm;
-    asm_push(OP_BGE, 0, REG_ZERO, REG_T1, 0);
+    /* 分岐は emit_branch で置く (branch_ord の
+     * 通し番号を relax_scan と揃えるため) */
+    int skip = emit_branch(OP_BGE, REG_ZERO, REG_T1);
     /* 終了判定変数 = 入口値 + 回数 */
     gen_load_var(REG_T2, xform_cd_var[ci]);
     asm_push(OP_ADD, REG_T2, REG_T2, REG_T1, 0);

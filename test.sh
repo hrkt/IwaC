@@ -3877,6 +3877,44 @@ EOF
 "$IWAC" --bare "$TMP/indelim.c" > "$TMP/indelim.bin" || fail "indelim: 帰納変数の除去の検証が訳せない"
 check_tail "$TMP/indelim.bin" 'QF' "indelim: カウントダウンと出口復元の機能"
 
+# 更新の後の読み・break、要素書き込みの値としての
+# 読みがあるループは変換しない (2026-12-14、
+# ie_walk が更新文で走査を打ち切っていた件の回帰)
+cat > "$TMP/indelim2.c" <<'EOF'
+int a[64];
+int main(void) {
+    int i = 0;
+    int sum = 0;
+    while (i < 100) {
+        sum = sum + 1;
+        i = i + 1;
+        if (i >= 5)
+            break;
+    }
+    putc(48 + sum);
+    i = 0;
+    sum = 0;
+    while (i < 10) {
+        if (i < 0)
+            sum = sum + 100;
+        else
+            sum = sum + i;
+        i = i + 1;
+    }
+    putc(48 + sum / 10);
+    putc(48 + sum % 10);
+    i = 0;
+    while (i < 10) {
+        a[0] = i;
+        i = i + 1;
+    }
+    putc(48 + a[0]);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/indelim2.c" > "$TMP/indelim2.bin" || fail "indelim: 回帰の検証が訳せない"
+check_tail "$TMP/indelim2.bin" '5459' "indelim: 更新の後の読みがあるループは変換しない"
+
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と
 # 断片 TU (decls.c + 各断片) の両方を測り、項目ごとに
