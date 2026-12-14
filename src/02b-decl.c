@@ -195,7 +195,7 @@ static int parse_stmt_list(int in_brace) {
                              ident_is("return") || ident_is("switch") ||
                              ident_is("case") || ident_is("default") ||
                              ident_is("goto");
-            int is_type = is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") ||
+            int is_type = is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern") ||
                           is_typedef_name() || ident_is("struct") ||
                           ident_is("union") || ident_is("enum");
             if (is_type) {
@@ -569,7 +569,7 @@ static int parse_typedef(void) {
     cur++;
     /* 名前の衝突を確かめる: 型の言葉そのもの、既存の
      * typedef、既存の変数・配列・関数と同名は不可 */
-    if (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") ||
+    if (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern") ||
         ident_is("typedef")) {
         errmsg = "その名前は型の言葉なので typedef 名にできません";
         return -1;
@@ -1837,6 +1837,7 @@ int qual_resolve(int raw, int trailing, int plevel) {
     if (trailing & 2) q |= 2;
     if (trailing & 4) q |= 4;
     if (raw & 1) q |= 1;
+    if (raw & 8) q |= 64;  /* extern (v79) */
     if (plevel >= 1) {
         if (raw & 2) q |= 16;
         if (raw & 4) q |= 8;
@@ -2081,7 +2082,7 @@ static int decl_define_var(char *name, int len, int bsize,
                            int plevel, int etype, int strct,
                            int nslots, int quals) {
     int with_init = (quals & 32) != 0;
-    quals = quals & 31;
+    quals = quals & 95;  /* extern の 64 は残す (v79) */
     if ((quals & 1) && parse_cur_func >= 0) {
         int found = sl_lookup(parse_cur_func, name, len, 0);
         if (found >= 0 && sl_found_depth == parse_scope_depth) {
@@ -2105,6 +2106,10 @@ static int decl_define_var(char *name, int len, int bsize,
             return -1;
         return var;
     }
+    if ((quals & 64) && with_init) {
+        errmsg = "extern 宣言に初期値は付けられません";
+        return -1;
+    }
     int before = nvar;
     int var = define_var_full(name, len, bsize, plevel, 1,
                               etype, strct, nslots);
@@ -2112,6 +2117,10 @@ static int decl_define_var(char *name, int len, int bsize,
         var_qual[var] = (char)quals;  /* 修飾子は最初の
                              * 宣言のものが勝つ (合併した
                              * 宣言では付け替えない、v64) */
+    else if (var >= 0 && !(quals & 64))
+        var_qual[var] = (char)(var_qual[var] & ~64);
+        /* extern 宣言の後に実体の宣言が来たら
+         * 実体になる (v79、doc/extern.md) */
     return var;
 }
 
