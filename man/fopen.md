@@ -62,3 +62,9 @@ fclose / fflush / fseek は成功で 0、失敗で EOF か
 ## See Also
 
 printf(3), open(2), stat(2)
+
+## Standards
+
+POSIX に準拠する。ただし開ける FILE の数の上限
+(8 つ) と、mode の "+" の扱いの細部は実装の
+割り切り (Description 参照)。
