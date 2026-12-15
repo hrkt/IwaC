@@ -1,3 +1,11 @@
+## 2026-12-15: 互換ヘッダと wc の差分ゼロ
+
+libc に sys/param.h と sys/file.h の互換
+ヘッダを置き、wc.c の MAXBSIZE と u_char の
+自前定義を外して include を元の形に戻した。
+wc の元ソースとの差分は、fstat の代用実装を
+使う点だけになった。
+
 ## 2026-12-15: fmt_scaled と wc -h
 
 libc に util.h と fmt_scaled を入れ、wc の

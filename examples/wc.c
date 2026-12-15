@@ -5,10 +5,9 @@
  * 下の著作権表示の条件で再配布する。
  *
  * KosabaOS + IwaC libc への適応:
- *   - sys/param.h / sys/file.h / util.h を外し、
- *     stdint.h / fcntl.h を足した。MAXBSIZE と
- *     u_char はここで定義する
  *   - fstat は libc の代用実装 (lseek で測る)
+ *   - sys/param.h / sys/file.h / util.h は
+ *     libc の互換ヘッダで受ける
  *   - 連鎖代入、(void) キャスト、コンマ区切りの
  *     宣言、条件の中の代入は v75 で読めるように
  *     なったので、元の形に戻した
@@ -50,21 +49,20 @@
  * SUCH DAMAGE.
  */
 
+#include <sys/param.h>
+#include <sys/stat.h>
+#include <sys/file.h>
+
+#include <ctype.h>
+#include <err.h>
+#include <fcntl.h>
+#include <locale.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <locale.h>
-#include <ctype.h>
-#include <err.h>
-#include <stdint.h>
-#include <fcntl.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #include <util.h>
-
-#define MAXBSIZE 8192
-
-typedef unsigned char u_char;
 
 int64_t tlinect, twordct, tcharct;
 
