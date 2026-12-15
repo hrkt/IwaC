@@ -1,0 +1,26 @@
+/* limits.h -- 型の範囲 (設計は doc/libc.md)
+ *
+ * IwaC の int / long はどちらも 8 バイトの
+ * ワードなので、範囲は 64 ビット分ある。
+ * リテラルで書けない大きな値は、式で書く。
+ */
+#ifndef LIMITS_H
+#define LIMITS_H
+
+#define CHAR_BIT 8
+#define SCHAR_MAX 127
+#define SCHAR_MIN (-128)
+#define UCHAR_MAX 255
+#define CHAR_MAX 127
+#define CHAR_MIN (-128)
+#define SHRT_MAX 32767
+#define SHRT_MIN (-32768)
+#define USHRT_MAX 65535
+#define INT_MAX 2147483647
+#define INT_MIN (-2147483647 - 1)
+#define UINT_MAX 4294967295
+#define LONG_MAX ((1 << 62) * 2 - 1)
+#define LONG_MIN (-((1 << 62) * 2 - 1) - 1)
+#define ULONG_MAX ((unsigned long)-1)
+
+#endif

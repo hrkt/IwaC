@@ -5,6 +5,8 @@
  */
 #include <stdlib.h>
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 
 int atoi(char *s) {
     long v;
@@ -32,4 +34,80 @@ int abs(int v) {
     if (v < 0)
         return -v;
     return v;
+}
+
+/* strtol -- 文字列を long に変換する (POSIX)。
+ * base 0 は接頭辞で 16/8/10 進を判定する。
+ * 変換できなければ 0 で endptr は元の位置。
+ * 範囲を超えたら LONG_MAX / LONG_MIN で
+ * errno に ERANGE を入れる。 */
+long strtol(char *s, char **endptr, int base) {
+    char *p;
+    long v;
+    int neg;
+    int any;
+    int d;
+    p = s;
+    while (isspace(*p))
+        p = p + 1;
+    neg = 0;
+    if (*p == 45) {
+        neg = 1;
+        p = p + 1;
+    } else if (*p == 43) {
+        p = p + 1;
+    }
+    if ((base == 0 || base == 16) && p[0] == 48 &&
+        (p[1] == 120 || p[1] == 88)) {
+        base = 16;
+        p = p + 2;
+    } else if (base == 0) {
+        if (p[0] == 48)
+            base = 8;
+        else
+            base = 10;
+    }
+    v = 0;
+    any = 0;
+    while (1) {
+        if (*p >= 48 && *p <= 57)
+            d = *p - 48;
+        else if (*p >= 97 && *p <= 122)
+            d = *p - 97 + 10;
+        else if (*p >= 65 && *p <= 90)
+            d = *p - 65 + 10;
+        else
+            break;
+        if (d >= base)
+            break;
+        any = 1;
+        if (v > (LONG_MAX - d) / base) {
+            /* あふれ。残りの数字を読み飛ばす */
+            while (isalnum(*p))
+                p = p + 1;
+            if (endptr)
+                *endptr = p;
+            errno = ERANGE;
+            if (neg)
+                return LONG_MIN;
+            return LONG_MAX;
+        }
+        v = v * base + d;
+        p = p + 1;
+    }
+    if (!any) {
+        if (endptr)
+            *endptr = s;
+        return 0;
+    }
+    if (endptr)
+        *endptr = p;
+    if (neg)
+        v = -v;
+    return v;
+}
+
+/* ワード幅が同じなので strtol と同じ */
+long strtoll(char *s, char **endptr, int base) {
+    return strtol(s, endptr, base);
 }

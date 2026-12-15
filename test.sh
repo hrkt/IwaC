@@ -6307,6 +6307,60 @@ echo "ok: libc: cat raw と無いファイルの warn"
 [ "$(head -c 4 "$TMP/libc_cat.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: cat の出力が ELF ではない"
 echo "ok: libc: cat の KosabaOS 向け ELF"
 
+# head 移植の検証: examples/head.c を main 改名で取り込む
+cat > "$TMP/libc_head.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+
+int head_main(int argc, char **argv);
+void kosaba_init(int argc, char **argv);
+
+static void make_file(char *name, char *content) {
+    FILE *fp;
+    fp = fopen(name, "w");
+    fputs(content, fp);
+    fclose(fp);
+}
+
+int main(void) {
+    char *argv[6];
+    make_file("a.txt", "a1\na2\na3\n");
+    make_file("b.txt", "b1\nb2\nb3\n");
+    argv[0] = "head";
+    argv[1] = "-n";
+    argv[2] = "2";
+    argv[3] = "a.txt";
+    argv[4] = "b.txt";
+    argv[5] = NULL;
+    kosaba_init(5, argv);
+    head_main(5, argv);
+    return 0;
+}
+
+#define main head_main
+#include "head.c"
+EOF
+"$IWAC" --bare -I libc -I examples "$TMP/libc_head.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_head.bin" || fail "libc: head が訳せない"
+run_qemu "$TMP/libc_head.bin" "$TMP/libc_head.log" grep '[exit 0]' 3
+grep -qx '==> a.txt <==' "$TMP/libc_head.log" || fail "libc: head の見出しが違う"
+grep -qx 'a2' "$TMP/libc_head.log" || fail "libc: head -n 2 の2行目が違う"
+grep -qx 'b2' "$TMP/libc_head.log" || fail "libc: head -n 2 の b.txt が違う"
+if grep -qx 'a3' "$TMP/libc_head.log"; then fail "libc: head が3行目まで出した"; fi
+echo "ok: libc: head -n 2"
+
+# head の旧形式 -1 と単独ファイル (見出しなし)
+sed 's/argv\[1\] = "-n"/argv[1] = "-1"/; s/argv\[2\] = "2"/argv[2] = "a.txt"/; s/argv\[3\] = "a.txt"/argv[3] = NULL/; s/kosaba_init(5/kosaba_init(3/; s/head_main(5/head_main(3/' "$TMP/libc_head.c" > "$TMP/libc_head2.c"
+"$IWAC" --bare -I libc -I examples "$TMP/libc_head2.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_head2.bin" || fail "libc: head (旧形式) が訳せない"
+run_qemu "$TMP/libc_head2.bin" "$TMP/libc_head2.log" grep '[exit 0]' 3
+grep -qx 'a1' "$TMP/libc_head2.log" || fail "libc: head -1 の出力が違う"
+if grep -qx 'a2' "$TMP/libc_head2.log"; then fail "libc: head -1 が2行目まで出した"; fi
+echo "ok: libc: head 旧形式 -1"
+
+# head の KosabaOS 向け ELF が組める
+"$IWAC" -I libc examples/head.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_head.elf" || fail "libc: head の KosabaOS 向け ELF が出ない"
+[ "$(head -c 4 "$TMP/libc_head.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: head の出力が ELF ではない"
+echo "ok: libc: head の KosabaOS 向け ELF"
+
 
 # malloc 一族 (段4)。土台は匿名 mmap で、検証側は
 # memio の静的アリーナが相手をする
