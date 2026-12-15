@@ -11,6 +11,8 @@
 #include <stddef.h>
 
 int atoi(char *s);
+long strtol(char *s, char **endptr, int base);
+long strtoll(char *s, char **endptr, int base);
 int abs(int v);
 void exit(int status);
 

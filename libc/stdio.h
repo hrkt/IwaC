@@ -49,6 +49,7 @@ FILE __file_table[8];
 #define stderr (&__file_table[2])
 
 FILE *fopen(char *path, char *mode);
+FILE *freopen(char *path, char *mode, FILE *fp);
 int fclose(FILE *fp);
 size_t fread(void *ptr, size_t size, size_t nmemb, FILE *fp);
 size_t fwrite(void *ptr, size_t size, size_t nmemb, FILE *fp);

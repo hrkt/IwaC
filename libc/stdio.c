@@ -148,6 +148,27 @@ FILE *fopen(char *path, char *mode) {
     return NULL;
 }
 
+/* freopen -- fp を閉じて path で開き直す。
+ * head が stdin をファイルに付け替える形。
+ * 開けなければ fp は閉じたまま NULL を返す。 */
+FILE *freopen(char *path, char *mode, FILE *fp) {
+    FILE *nf;
+    fclose(fp);
+    nf = fopen(path, mode);
+    if (nf == NULL)
+        return NULL;
+    if (nf == fp)
+        return fp;
+    /* 表の席を fp へ移す */
+    fp->fd = nf->fd;
+    fp->flags = nf->flags;
+    fp->pos = 0;
+    fp->len = 0;
+    nf->fd = -1;
+    nf->flags = 0;
+    return fp;
+}
+
 int fclose(FILE *fp) {
     int r;
     file_init();

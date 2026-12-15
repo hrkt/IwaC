@@ -4292,9 +4292,23 @@ static int parse_stmt(void) {
             int comb = new_node(cop, 0, self, cexpr);
             if (comb < 0)
                 return -1;
+            int anode = new_node(NODE_ASSIGN, cvar, comb, 0);
+            if (anode < 0)
+                return -1;
+            skip_spaces();
+            if (*cur == ',') {
+                /* コンマ式の文 (head の
+                 * argc -= optind, argv += optind;) */
+                cur++;
+                int rest = parse_stmt();
+                if (rest < 0)
+                    return -1;
+                node_next[anode] = rest;
+                return anode;
+            }
             if (!expect_char(';', "代入文の終わりには ; が必要です"))
                 return -1;
-            return new_node(NODE_ASSIGN, cvar, comb, 0);
+            return anode;
         }
     }
 
@@ -4310,9 +4324,21 @@ static int parse_stmt(void) {
     int var = define_var(name_buf, name_len);
     if (var < 0)
         return -1;
+    int anode = new_node(NODE_ASSIGN, var, expr, 0);
+    if (anode < 0)
+        return -1;
+    skip_spaces();
+    if (*cur == ',') {
+        cur++;
+        int rest = parse_stmt();
+        if (rest < 0)
+            return -1;
+        node_next[anode] = rest;
+        return anode;
+    }
     if (!expect_char(';', "代入文の終わりには ; が必要です"))
         return -1;
-    return new_node(NODE_ASSIGN, var, expr, 0);
+    return anode;
 }
 
 /* プログラム全体を読む。成功したら 1、失敗したら 0。

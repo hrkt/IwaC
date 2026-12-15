@@ -1,3 +1,17 @@
+## 2026-12-15: head 移植
+
+OpenBSD の usr.bin/head/head.c (rev 1.11) を
+examples/head.c へ移植した。足りなかったのは
+libc の limits.h / strtol・strtoll / freopen /
+ERANGE と、言語の2点で、どちらも足して
+head.c 本体は元の形のままにした。言語の2点は
+どちらも移植で踏んだ不具合の修正に近い。
+1つはコンマ区切り宣言の先読みが文字列中の
+コンマを区切りと誤認していたこと
+(char copyright[] = "..., ..." で発覚)。
+もう1つはコンマ式の文
+(argc -= optind, argv += optind;) の対応。
+
 ## 2026-12-15: cat 移植
 
 OpenBSD 4.6 の bin/cat/cat.c を examples/cat.c へ

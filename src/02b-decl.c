@@ -367,7 +367,10 @@ static int parse_stmt_list(int in_brace) {
                     head = stmt;
                 else
                     node_next[tail] = stmt;
+                /* コンマ式の文は鎖で返るので末尾まで */
                 tail = stmt;
+                while (node_next[tail] >= 0)
+                    tail = node_next[tail];
                 continue;
             }
             cur = save;  /* 式だった。先読みを巻き戻す */
@@ -2408,6 +2411,21 @@ static int parse_decl_stmt(void) {
         int depth = 0;
         int has_comma = 0;
         while (*p != '\0') {
+            if (*p == '"' || *p == '\'') {
+                /* 文字列・文字リテラル中の , は
+                 * 区切りではない (head の copyright
+                 * 文字列で踏んだ) */
+                char q = *p;
+                p++;
+                while (*p != '\0' && *p != q) {
+                    if (*p == '\\' && p[1] != '\0')
+                        p++;
+                    p++;
+                }
+                if (*p == q)
+                    p++;
+                continue;
+            }
             if (*p == '(' || *p == '[')
                 depth++;
             else if (*p == ')' || *p == ']')
