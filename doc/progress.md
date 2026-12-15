@@ -1,3 +1,10 @@
+## 2026-12-15: stat 段2 (libc 側)
+
+KosabaOS の stat 系 syscall (64 = fstat、
+65 = stat) を受けて、libc の fstat を
+lseek 代用から写しに置き換え、stat / lstat を
+追加した。wc の差分はこれで無くなった。
+
 ## 2026-12-15: 互換ヘッダと wc の差分ゼロ
 
 libc に sys/param.h と sys/file.h の互換

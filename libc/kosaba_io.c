@@ -11,6 +11,8 @@
  *   _exit  -> 3
  *   mmap   -> 24 (匿名・private のみ)
  *   munmap -> 25
+ *   fstat  -> 64
+ *   stat   -> 65 (lstat も同じ口)
  *
  * OS は失敗を -1 で返すだけで理由を分けない
  * ので、errno は呼び出しの種類から大まかに
@@ -25,6 +27,7 @@
 #include <errno.h>
 #include <sys/mman.h>
 #include <stdarg.h>
+#include <sys/stat.h>
 
 long write(int fd, void *buf, size_t count) {
     long n;
@@ -108,4 +111,55 @@ int munmap(void *addr, size_t length) {
     if (r < 0)
         errno = EINVAL;
     return r;
+}
+
+/* カーネル固定レイアウト64バイトを struct stat へ
+ * 写す (doc/stat-design.md 段2) */
+static void stat_copy(struct stat *sb, char *k) {
+    unsigned int *w;
+    unsigned long *q;
+    w = (unsigned int *)k;
+    q = (unsigned long *)k;
+    sb->st_dev = w[8];
+    sb->st_ino = q[3];
+    sb->st_mode = w[1];
+    sb->st_nlink = w[9];
+    sb->st_uid = 0;
+    sb->st_gid = 0;
+    sb->st_rdev = 0;
+    sb->st_size = q[1];
+    sb->st_atime = q[2];
+    sb->st_mtime = q[2];
+    sb->st_ctime = q[2];
+    sb->st_blksize = w[10];
+    sb->st_blocks = (sb->st_size + 511) / 512;
+}
+
+int fstat(int fd, struct stat *sb) {
+    char k[64];
+    int r;
+    r = syscall3(64, fd, k, 64);
+    if (r < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    stat_copy(sb, k);
+    return 0;
+}
+
+int stat(char *path, struct stat *sb) {
+    char k[64];
+    int r;
+    r = syscall3(65, path, k, 0);
+    if (r < 0) {
+        errno = ENOENT;
+        return -1;
+    }
+    stat_copy(sb, k);
+    return 0;
+}
+
+int lstat(char *path, struct stat *sb) {
+    /* リンク導入までは stat と同義 */
+    return stat(path, sb);
 }

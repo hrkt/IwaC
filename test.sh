@@ -5617,6 +5617,28 @@ static int mem_find(char *path) {
     return -1;
 }
 
+long lseek(int fd, long offset, int whence);
+int fstat(int fd, void *sb) {
+    /* メモリ FS 相手の代用: lseek で大きさを測る */
+    int *mode;
+    long *size;
+    long cur;
+    long end;
+    mode = (int *)((char *)sb + 16);
+    size = (long *)((char *)sb + 40);
+    cur = lseek(fd, 0, 1);
+    if (cur < 0) {
+        *mode = 8192;
+        *size = 0;
+        return 0;
+    }
+    end = lseek(fd, 0, 2);
+    lseek(fd, cur, 0);
+    *mode = 32768;
+    *size = end;
+    return 0;
+}
+
 int open(char *path, int flags, ...) {
     int i;
     i = mem_find(path);
