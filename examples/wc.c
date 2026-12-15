@@ -5,7 +5,7 @@
  * 下の著作権表示の条件で再配布する。
  *
  * KosabaOS + IwaC libc への適応:
- *   - fstat は libc の代用実装 (lseek で測る)
+ *   - fstat は KosabaOS の syscall 64 の写し
  *   - sys/param.h / sys/file.h / util.h は
  *     libc の互換ヘッダで受ける
  *   - 連鎖代入、(void) キャスト、コンマ区切りの
