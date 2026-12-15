@@ -59,3 +59,10 @@ long を渡しても同じ形になる。
 ## See Also
 
 fopen(3), puts(3), fmt_scaled(3)
+
+## Standards
+
+POSIX に準拠する。ただし浮動小数点変換 (%f 等)
+はまだ無く、その点は未準拠。長さ修飾子の扱いは
+IwaC のワード幅に合わせた割り切り (Description
+参照)。
