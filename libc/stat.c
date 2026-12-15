@@ -6,6 +6,7 @@
  * (システムコール 64 / 65 の受け口)。
  */
 #include <sys/stat.h>
+#include <sys/param.h>
 
 int S_ISREG(int m) {
     return (m & S_IFMT) == S_IFREG;
@@ -17,4 +18,12 @@ int S_ISDIR(int m) {
 
 int S_ISCHR(int m) {
     return (m & S_IFMT) == S_IFCHR;
+}
+
+long MAX(long a, long b) {
+    return a > b ? a : b;
+}
+
+long MIN(long a, long b) {
+    return a < b ? a : b;
 }

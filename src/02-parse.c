@@ -1514,8 +1514,19 @@ static int parse_string_node(void) {
                 c = '\\';
             else if (*cur == '"')
                 c = '"';
-            else {
-                errmsg = "使えるエスケープは \\n \\t \\r \\\\ \\\" だけです";
+            else if (*cur >= '0' && *cur <= '7') {
+                /* 8進エスケープ: 最大3桁 (cat の '\177' 等) */
+                int v = 0;
+                int n = 0;
+                while (n < 3 && *cur >= '0' && *cur <= '7') {
+                    v = v * 8 + (*cur - '0');
+                    cur++;
+                    n++;
+                }
+                cur--;
+                c = (char)v;
+            } else {
+                errmsg = "使えるエスケープは \\n \\t \\r \\\\ \\\" と8進数だけです";
                 return -1;
             }
         }
@@ -1651,8 +1662,19 @@ static int parse_char_node(void) {
             value = '\'';
         else if (*cur == '"')
             value = '"';
-        else {
-            errmsg = "使えるエスケープは \\n \\t \\r \\0 \\\\ \\' \\\" だけです";
+        else if (*cur >= '0' && *cur <= '7') {
+            /* 8進エスケープ: 最大3桁 (cat の '\177' 等) */
+            int v = 0;
+            int n = 0;
+            while (n < 3 && *cur >= '0' && *cur <= '7') {
+                v = v * 8 + (*cur - '0');
+                cur++;
+                n++;
+            }
+            cur--;
+            value = v;
+        } else {
+            errmsg = "使えるエスケープは \\n \\t \\r \\0 \\\\ \\' \\\" と8進数だけです";
             return -1;
         }
         cur++;
@@ -3382,8 +3404,10 @@ static int parse_funcdef(void) {
 
 /* for の更新部を読む (v20): ')' の手前まで。
  * 無ければ -1、エラーは -2、読めたら文のノードを返す。
- * 形は「代入」か「++/--」だけ (カンマ区切りは対象外) */
-static int parse_for_step(void) {
+ * 形は「代入」「複合代入」「++/--」で、カンマ区切りで
+ * 複数並べられる (cat の for (off = 0; nr; nr -= nw,
+ * off += nw) の形)。複数は node_next で繋いで返す */
+static int parse_for_step_one(void) {
     skip_spaces();
     if (*cur == ')')
         return -1;  /* 更新なし */
@@ -3419,6 +3443,38 @@ static int parse_for_step(void) {
             return -2;
         return n;
     }
+    {
+        int cop = -1;
+        int clen = 0;
+        if (cur[0] == '+' && cur[1] == '=') { cop = NODE_ADD; clen = 2; }
+        else if (cur[0] == '-' && cur[1] == '=') { cop = NODE_SUB; clen = 2; }
+        else if (cur[0] == '*' && cur[1] == '=') { cop = NODE_MUL; clen = 2; }
+        else if (cur[0] == '/' && cur[1] == '=') { cop = NODE_DIV; clen = 2; }
+        else if (cur[0] == '%' && cur[1] == '=') { cop = NODE_MOD; clen = 2; }
+        else if (cur[0] == '<' && cur[1] == '<' && cur[2] == '=') { cop = NODE_SHL; clen = 3; }
+        else if (cur[0] == '>' && cur[1] == '>' && cur[2] == '=') { cop = NODE_SHR; clen = 3; }
+        else if (cur[0] == '&' && cur[1] == '=') { cop = NODE_AND; clen = 2; }
+        else if (cur[0] == '|' && cur[1] == '=') { cop = NODE_OR; clen = 2; }
+        else if (cur[0] == '^' && cur[1] == '=') { cop = NODE_XOR; clen = 2; }
+        if (cop >= 0) {
+            cur += clen;
+            int cvar = find_var(name_buf, name_len);
+            if (cvar < 0) {
+                errmsg = "代入されていない変数が使われました";
+                return -2;
+            }
+            int cexpr = parse_expr();
+            if (cexpr < 0)
+                return -2;
+            int self = new_node(NODE_VAR, cvar, 0, 0);
+            if (self < 0)
+                return -2;
+            int comb = new_node(cop, 0, self, cexpr);
+            if (comb < 0)
+                return -2;
+            return new_node(NODE_ASSIGN, cvar, comb, 0);
+        }
+    }
     if (*cur == '=' && cur[1] != '=') {
         /* 代入: 右辺を読んでから名簿に載せる (代入文と同じ) */
         cur++;
@@ -3435,6 +3491,25 @@ static int parse_for_step(void) {
     }
     errmsg = "for の更新は 代入 か ++/-- で書きます";
     return -2;
+}
+
+static int parse_for_step(void) {
+    int head = parse_for_step_one();
+    if (head < 0)
+        return head;
+    int tail = head;
+    for (;;) {
+        skip_spaces();
+        if (*cur != ',')
+            break;
+        cur++;
+        int n = parse_for_step_one();
+        if (n < 0)
+            return -2;
+        node_next[tail] = n;
+        tail = n;
+    }
+    return head;
 }
 
 /* 文を1つ読み、その AST ノードを返す。失敗したら -1。
@@ -3670,9 +3745,11 @@ static int parse_stmt(void) {
         parse_loop_depth--;
         if (body == -2)
             return -1;
-        if (step >= 0) {
+        while (step >= 0) {
             /* 更新は本体の最後に繋ぐ。continue の飛び先が
              * この文の頭になる (生成側の約束) */
+            int next_step = node_next[step];
+            node_next[step] = -1;
             int wrap = new_node(NODE_FORSTEP, step, 0, 0);
             if (wrap < 0)
                 return -1;
@@ -3684,6 +3761,7 @@ static int parse_stmt(void) {
                     tail = node_next[tail];
                 node_next[tail] = wrap;
             }
+            step = next_step;
         }
         return new_node(NODE_FOR, init, cond, body);
     }

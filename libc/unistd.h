@@ -14,6 +14,8 @@
 #define STDOUT_FILENO 1
 #define STDERR_FILENO 2
 
+typedef long ssize_t;
+
 long read(int fd, void *buf, size_t count);
 long write(int fd, void *buf, size_t count);
 int close(int fd);

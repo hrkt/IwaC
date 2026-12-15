@@ -22,6 +22,7 @@
 #include <stdarg.h>
 
 #define EOF -1
+#define BUFSIZ 512
 
 #define SEEK_SET 0
 #define SEEK_CUR 1
@@ -52,6 +53,7 @@ int fclose(FILE *fp);
 size_t fread(void *ptr, size_t size, size_t nmemb, FILE *fp);
 size_t fwrite(void *ptr, size_t size, size_t nmemb, FILE *fp);
 int fgetc(FILE *fp);
+int getc(FILE *fp);
 int getchar(void);
 char *fgets(char *s, int size, FILE *fp);
 int fputc(int c, FILE *fp);
@@ -61,6 +63,9 @@ int ferror(FILE *fp);
 int feof(FILE *fp);
 int fseek(FILE *fp, long offset, int whence);
 long ftell(FILE *fp);
+int fileno(FILE *fp);
+void clearerr(FILE *fp);
+void setbuf(FILE *fp, char *buf);
 
 int printf(char *fmt, ...);
 int fprintf(FILE *fp, char *fmt, ...);

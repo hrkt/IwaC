@@ -17,4 +17,9 @@ typedef unsigned short u_short;
 typedef unsigned int u_int;
 typedef unsigned long u_long;
 
+/* 本来は関数マクロだが、iwac はまだ関数マクロを
+ * 読めないので、同じ名前の関数として用意する */
+long MAX(long a, long b);
+long MIN(long a, long b);
+
 #endif
