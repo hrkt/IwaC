@@ -5622,10 +5622,13 @@ int fstat(int fd, void *sb) {
     /* メモリ FS 相手の代用: lseek で大きさを測る */
     int *mode;
     long *size;
+    long *blk;
     long cur;
     long end;
     mode = (int *)((char *)sb + 16);
-    size = (long *)((char *)sb + 40);
+    size = (long *)((char *)sb + 56);
+    blk = (long *)((char *)sb + 88);
+    *blk = 512;
     cur = lseek(fd, 0, 1);
     if (cur < 0) {
         *mode = 8192;
@@ -6251,6 +6254,58 @@ echo "ok: libc: wc -c (fstat の近道)"
 "$IWAC" -I libc examples/wc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/kosaba_io.c > "$TMP/libc_wc.elf" || fail "libc: wc の KosabaOS 向け ELF が出ない"
 [ "$(head -c 4 "$TMP/libc_wc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: wc の出力が ELF ではない"
 echo "ok: libc: wc の KosabaOS 向け ELF"
+
+# cat 移植の検証: examples/cat.c を main 改名で取り込む
+cat > "$TMP/libc_cat.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+
+int cat_main(int argc, char **argv);
+void kosaba_init(int argc, char **argv);
+
+static void make_file(char *name, char *content) {
+    FILE *fp;
+    fp = fopen(name, "w");
+    fputs(content, fp);
+    fclose(fp);
+}
+
+int main(void) {
+    char *argv[5];
+    make_file("a.txt", "hello\n\nworld\n");
+    make_file("b.txt", "one\n");
+    argv[0] = "cat";
+    argv[1] = "-n";
+    argv[2] = "a.txt";
+    argv[3] = "b.txt";
+    argv[4] = NULL;
+    kosaba_init(4, argv);
+    cat_main(4, argv);
+    return 0;
+}
+
+#define main cat_main
+#include "cat.c"
+EOF
+"$IWAC" --bare -I libc -I examples "$TMP/libc_cat.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_cat.bin" || fail "libc: cat が訳せない"
+run_qemu "$TMP/libc_cat.bin" "$TMP/libc_cat.log" grep '[exit 0]' 3
+grep -qx '     1	hello' "$TMP/libc_cat.log" || fail "libc: cat -n の1行目が違う"
+grep -qx '     3	world' "$TMP/libc_cat.log" || fail "libc: cat -n の3行目が違う"
+grep -qx '     1	one' "$TMP/libc_cat.log" || fail "libc: cat -n の b.txt が違う"
+echo "ok: libc: cat -n"
+
+# cat の素の形 (raw) と無いファイルの warn
+sed 's/"-n"/"a.txt"/; s/argv\[2\] = "a.txt"/argv[2] = "nope.txt"/; s/argv\\[3\\] = "b.txt"/argv[3] = NULL/; s/kosaba_init(4/kosaba_init(3/; s/cat_main(4/cat_main(3/' "$TMP/libc_cat.c" > "$TMP/libc_cat2.c"
+"$IWAC" --bare -I libc -I examples "$TMP/libc_cat2.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_cat2.bin" || fail "libc: cat (raw) が訳せない"
+run_qemu "$TMP/libc_cat2.bin" "$TMP/libc_cat2.log" grep '[exit 1]' 3
+grep -qx 'hello' "$TMP/libc_cat2.log" || fail "libc: cat raw の出力が違う"
+grep -qx 'cat: nope.txt: No such file or directory' "$TMP/libc_cat2.log" || fail "libc: cat の warn が違う"
+echo "ok: libc: cat raw と無いファイルの warn"
+
+# cat の KosabaOS 向け ELF が組める
+"$IWAC" -I libc examples/cat.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_cat.elf" || fail "libc: cat の KosabaOS 向け ELF が出ない"
+[ "$(head -c 4 "$TMP/libc_cat.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: cat の出力が ELF ではない"
+echo "ok: libc: cat の KosabaOS 向け ELF"
 
 
 # malloc 一族 (段4)。土台は匿名 mmap で、検証側は

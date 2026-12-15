@@ -1,3 +1,18 @@
+## 2026-12-15: cat 移植
+
+OpenBSD 4.6 の bin/cat/cat.c を examples/cat.c へ
+移植した。足りなかったのは libc の小物
+(setbuf / clearerr / fileno / getc / BUFSIZ /
+iscntrl / isascii / toascii / ssize_t / MAX・MIN)
+と、言語の2点 (8進エスケープ '\177' と、
+for 更新部の複合代入・カンマ区切り) で、
+どちらも言語側・libc 側に足して cat.c 本体は
+元の形のままにした。言語拡張で最大の断片 TU
+(decls.c + 02-parse.c) が 196,889 バイト・
+ノード 10,784 になり frag の cap_src (192KB)
+と cap_nodes (10,752) を超えたので、実測に
+合わせて 200KB と 11,264 へ上げた。
+
 ## 2026-12-15: stat 段2 (libc 側)
 
 KosabaOS の stat 系 syscall (64 = fstat、

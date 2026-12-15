@@ -170,6 +170,22 @@ int ferror(FILE *fp) {
     return (fp->flags & FILE_ERR) != 0;
 }
 
+int fileno(FILE *fp) {
+    file_init();
+    return fp->fd;
+}
+
+void clearerr(FILE *fp) {
+    file_init();
+    fp->flags = fp->flags & ~(FILE_ERR | FILE_EOF);
+}
+
+void setbuf(FILE *fp, char *buf) {
+    file_init();
+    if (buf == NULL)
+        fp->flags = fp->flags | FILE_NOBUF;
+}
+
 int feof(FILE *fp) {
     file_init();
     return (fp->flags & FILE_EOF) != 0;
@@ -208,6 +224,10 @@ int fgetc(FILE *fp) {
     c = b[fp->pos];
     fp->pos = fp->pos + 1;
     return c;
+}
+
+int getc(FILE *fp) {
+    return fgetc(fp);
 }
 
 int getchar(void) {

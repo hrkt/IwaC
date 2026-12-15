@@ -1108,8 +1108,18 @@ static int parse_init_const(long *out) {
                 v = '\'';
             else if (*cur == '"')
                 v = '"';
-            else {
-                errmsg = "使えるエスケープは \\n \\t \\r \\0 \\\\ \\' \\\" だけです";
+            else if (*cur >= '0' && *cur <= '7') {
+                int w = 0;
+                int n = 0;
+                while (n < 3 && *cur >= '0' && *cur <= '7') {
+                    w = w * 8 + (*cur - '0');
+                    cur++;
+                    n++;
+                }
+                cur--;
+                v = w;
+            } else {
+                errmsg = "使えるエスケープは \\n \\t \\r \\0 \\\\ \\' \\\" と8進数だけです";
                 return 0;
             }
             cur++;

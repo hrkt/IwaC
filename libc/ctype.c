@@ -36,3 +36,15 @@ int toupper(int c) {
         return c - 32;
     return c;
 }
+
+int iscntrl(int c) {
+    return c < 32 || c == 127;
+}
+
+int isascii(int c) {
+    return c >= 0 && c < 128;
+}
+
+int toascii(int c) {
+    return c & 127;
+}
