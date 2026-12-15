@@ -9,6 +9,7 @@
 #define UNISTD_H
 
 #include <stddef.h>
+#include <sys/types.h>
 
 #define STDIN_FILENO 0
 #define STDOUT_FILENO 1
@@ -29,5 +30,6 @@ int opterr;
 int optopt;
 
 int getopt(int argc, char **argv, char *optstring);
+unsigned int sleep(unsigned int seconds);
 
 #endif

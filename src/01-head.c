@@ -1319,8 +1319,15 @@ static void caps_apply(int preset) {
          * を超えるので 2,560 へ (実測に合わせる
          * v65 の流儀) */
         cap_insts = 24576;
-        cap_relocs = 2560; cap_dfaddr = 1024; cap_inls = 288; cap_xloops = 64;
-        cap_xptrs = 128; cap_xmods = 64;
+        cap_relocs = 2560; cap_dfaddr = 1024; cap_inls = 288;
+        /* ループ変換の表は std と同じ大きさにする:
+         * 小さいと 06-preproc (関数マクロで育った)
+         * で変換が途中で止まり、std と frag で
+         * オブジェクトが食い違う (tail 移植で発覚)。
+         * 表は合わせて約23KB でアリーナへの影響は
+         * 小さい */
+        cap_xloops = 256;
+        cap_xptrs = 512; cap_xmods = 1024;
     } else if (preset == PRESET_BIG) {
         cap_src = 16777216; cap_inc = 4194304;
         cap_nodes = 262144; cap_vars = 8192; cap_funcs = 4096;

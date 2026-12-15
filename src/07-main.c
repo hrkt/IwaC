@@ -335,7 +335,14 @@ int main(int argc, char **argv) {
     if (!parse_program(src)) {
         print_str(2, "iwac: ");
         print_str(2, errmsg);
-        print_str(2, "\n");
+        print_str(2, " (この付近: ");
+        for (int i = 0; i < 40 && cur[i] != '\0'; i++) {
+            char one[2];
+            one[0] = cur[i] == '\n' ? ' ' : cur[i];
+            one[1] = '\0';
+            print_str(2, one);
+        }
+        print_str(2, ")\n");
         return 1;
     }
 

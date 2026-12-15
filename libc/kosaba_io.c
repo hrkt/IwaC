@@ -28,6 +28,8 @@
 #include <sys/mman.h>
 #include <stdarg.h>
 #include <sys/stat.h>
+#include <sys/event.h>
+#include <stdlib.h>
 
 long write(int fd, void *buf, size_t count) {
     long n;
@@ -89,9 +91,41 @@ void _exit(int status) {
     }
 }
 
+/* ファイル mmap の受け皿: malloc して読み込む形。
+ * munmap で見分けるため表に控える */
+static void *file_maps[8];
+
 void *mmap(void *addr, size_t length, int prot,
            int flags, int fd, long offset) {
     long r;
+    if (fd >= 0 && addr == NULL && offset == 0 &&
+        !(flags & MAP_SHARED)) {
+        /* ファイル全体を読み込む (tail の rlines 用)。
+         * 読み位置は元へ戻す */
+        char *buf = malloc(length);
+        if (!buf) {
+            errno = ENOMEM;
+            return MAP_FAILED;
+        }
+        long pos = lseek(fd, 0, 1);
+        lseek(fd, 0, 0);
+        long got = 0;
+        while (got < (long)length) {
+            long n = read(fd, buf + got, length - got);
+            if (n <= 0)
+                break;
+            got += n;
+        }
+        if (pos >= 0)
+            lseek(fd, pos, 0);
+        for (int i = 0; i < 8; i++) {
+            if (!file_maps[i]) {
+                file_maps[i] = buf;
+                break;
+            }
+        }
+        return buf;
+    }
     if (addr != NULL || fd != -1 || offset != 0 ||
         !(flags & MAP_ANONYMOUS) || (flags & MAP_SHARED)) {
         errno = EINVAL;
@@ -106,6 +140,13 @@ void *mmap(void *addr, size_t length, int prot,
 }
 
 int munmap(void *addr, size_t length) {
+    for (int i = 0; i < 8; i++) {
+        if (file_maps[i] == addr) {
+            file_maps[i] = NULL;
+            free(addr);
+            return 0;
+        }
+    }
     int r;
     r = syscall3(25, addr, length, 0);
     if (r < 0)
@@ -162,4 +203,23 @@ int stat(char *path, struct stat *sb) {
 int lstat(char *path, struct stat *sb) {
     /* リンク導入までは stat と同義 */
     return stat(path, sb);
+}
+
+/* sleep: syscall 34 (sleep_ms) へ */
+unsigned int sleep(unsigned int seconds) {
+    syscall3(34, seconds * 1000, 0, 0);
+    return 0;
+}
+
+/* kqueue は無い。失敗を返して利用側を
+ * sleep で回す経路へ落とす (sys/event.h) */
+int kqueue(void) {
+    errno = ENOSYS;
+    return -1;
+}
+
+int kevent(int kq, struct kevent *changelist, int nchanges,
+           struct kevent *eventlist, int nevents, void *timeout) {
+    errno = ENOSYS;
+    return -1;
 }

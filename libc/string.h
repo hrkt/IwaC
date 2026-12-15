@@ -15,5 +15,7 @@ void *memcpy(void *dst, void *src, size_t n);
 void *memmove(void *dst, void *src, size_t n);
 void *memset(void *dst, int c, size_t n);
 int memcmp(void *a, void *b, size_t n);
+size_t strlcpy(char *dst, char *src, size_t size);
+size_t strlcat(char *dst, char *src, size_t size);
 
 #endif

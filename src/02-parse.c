@@ -361,7 +361,9 @@ static int find_var(char *name, int len) {
             return local;
     }
     for (int i = 0; i < nvar; i++) {
-        if (var_owner[i] == -1 && var_name_eq(i, name, len))
+        if (var_owner[i] == -1 && var_name_eq(i, name, len) &&
+            !((var_qual[i] & 1) &&
+              var_file[i] != (char)parse_file_idx))
             return i;
     }
     return -1;
@@ -699,6 +701,7 @@ static char *arr_fsig;    /* 要素が関数ポインタなら
 static char *arr_qual;    /* 修飾子ビット (v64、var_qual と
                              * 同じ符号化) */
 static int *arr_owner;
+static char *arr_file;  /* 定義した入力ファイル (static の見分け) */
 static int *arr_scope;  /* var_scope と同じ作法 (v73) */
 static int *arr_off;
 static int *arr_foff;
@@ -769,7 +772,9 @@ static int find_array(char *name, int len) {
             return local;
     }
     for (int i = 0; i < narr; i++) {
-        if (arr_owner[i] == -1 && arr_name_eq(i, name, len))
+        if (arr_owner[i] == -1 && arr_name_eq(i, name, len) &&
+            !((arr_qual[i] & 1) &&
+              arr_file[i] != (char)parse_file_idx))
             return i;
     }
     return -1;
@@ -915,7 +920,9 @@ static int define_array_s(char *name, int len, int rows, int cols,
     for (int i = 0; i < narr; i++) {
         if (arr_owner[i] == parse_cur_func &&
             arr_scope[i] == parse_scope_depth &&
-            arr_name_eq(i, name, len)) {
+            arr_name_eq(i, name, len) &&
+            !((arr_qual[i] & 1) && parse_cur_func < 0 &&
+              arr_file[i] != (char)parse_file_idx)) {
             /* ファイル範囲の配列は、大きさが同じなら
              * 再宣言を合併する (v33、C の仮定義と
              * 同じ考え方。分割コンパイルで共有の表を
@@ -961,6 +968,7 @@ static int define_array_s(char *name, int len, int rows, int cols,
     arr_plevel[i] = plevel;
     arr_qual[i] = 0;  /* 修飾子は宣言側が後で付ける (v64) */
     arr_owner[i] = parse_cur_func;
+    arr_file[i] = (char)parse_file_idx;
     arr_scope[i] = parse_cur_func >= 0 ? parse_scope_depth : 0;
     if (parse_cur_func < 0) {
         /* グローバル配列の先頭は 8 バイト境界に
@@ -1328,6 +1336,7 @@ static int alloc_parse_tables2(void) {
     arr_fsig = xalloc(cap_arrs);
     arr_qual = xalloc(cap_arrs);
     arr_owner = (int *)xalloc((long)cap_arrs * 4);
+    arr_file = xalloc(cap_arrs);
     arr_scope = (int *)xalloc((long)cap_arrs * 4);
     arr_off = (int *)xalloc((long)cap_arrs * 4);
     arr_foff = (int *)xalloc((long)cap_arrs * 4);
@@ -1347,7 +1356,7 @@ static int alloc_parse_tables2(void) {
     econ_val = (int *)xalloc((long)cap_econ * 4);
     if (!arr_names || !arr_name_len || !arr_size || !arr_cols ||
         !arr_esize || !arr_etype || !arr_struct || !arr_plevel ||
-        !arr_fsig || !arr_qual || !arr_owner || !arr_scope ||
+        !arr_fsig || !arr_qual || !arr_owner || !arr_file || !arr_scope ||
         !arr_off ||
         !arr_foff || !arr_addr || !arr_init_off || !arr_init_cnt ||
         !arr_init_pool || !arr_fref_off || !arr_fref_func ||
@@ -1500,6 +1509,12 @@ static int parse_string_node(void) {
         }
         if (c == '"') {
             cur++;
+            /* 隣り合う文字列リテラルはつなげる (tail の usage) */
+            skip_spaces();
+            if (*cur == '"') {
+                cur++;
+                continue;
+            }
             break;
         }
         if (c == '\\') {
@@ -1551,7 +1566,9 @@ static int parse_string_node(void) {
  * 式全体なので、互いに呼び合う)。先に宣言だけ置く。
  * expect_char も下で定義する道具の先行宣言 */
 static int parse_expr(void);
-static int parse_type(void);  /* キャストの判定で先に使う (v25) */
+static int parse_type(void);
+static int parse_struct_def(void);
+int struct_def_no_semi;  /* キャストの判定で先に使う (v25) */
 static int parse_type_etype;   /* 型タグ (本体は型の節、v35) */
 static int parse_type_plevel;  /* ポインタの段数 (同上) */
 static int parse_type_struct;  /* 構造体番号 (同上、v37) */
@@ -1900,7 +1917,10 @@ static int parse_primary_node(void) {
          * 値になる (v44、関数ポインタへの代入や初期化で
          * 使う。C の「名前は住所に化ける」と同じ) */
         int f = find_func(ident_buf, ident_len);
-        if (f >= 0) {
+        if (f >= 0 && find_var(ident_buf, ident_len) < 0 &&
+            find_array(ident_buf, ident_len) < 0) {
+            /* 同名の変数・配列があればそちらが隠す
+             * (tail の lines 変数と lines 関数) */
             skip_spaces();
             if (*cur == '(') {
                 cur++;
@@ -2124,8 +2144,16 @@ static int parse_postfix_expr(void) {
              * ((struct S *)addr)->m の形 */
             ts = node_rhs[node] / 16 - 1;
             tp = node_rhs[node] & 15;
+        } else if (k == NODE_ASSIGN) {
+            /* (tl = tl->next)->len の形 (tail 移植):
+             * 代入式の型は左辺の変数の型 */
+            int v = node_val[node];
+            ts = var_struct[v] - 1;
+            tp = var_plevel[v];
+            tf = var_fsig[v];
         } else if (k == NODE_MEMBER || k == NODE_MELEM) {
             int mi = node_val[node];
+            ts = smem_struct[mi] - 1;
             tp = smem_plevel[mi];
             tf = smem_fsig[mi];
         } else if (k == NODE_DEREF) {
@@ -2774,18 +2802,20 @@ static int parse_expr(void) {
         errmsg = "代入の左辺は変数か要素だけです";
         return -1;
     }
-    if (cop > 0 && lk != NODE_VAR) {
-        errmsg = "複合代入 (op=) の左辺は変数だけです";
-        return -1;
-    }
     cur += clen;
     int rhs = parse_expr();
     if (rhs < 0)
         return -1;
     if (cop > 0) {
-        int self = new_node(NODE_VAR, node_val[lhs], 0, 0);
-        if (self < 0)
-            return -1;
+        /* 左辺を読み直す形に展開する (tail 移植)。
+         * 左辺の住所計算に副作用がある場合は二度
+         * 計算される割り切り */
+        int self = lhs;
+        if (lk == NODE_VAR) {
+            self = new_node(NODE_VAR, node_val[lhs], 0, 0);
+            if (self < 0)
+                return -1;
+        }
         rhs = new_node(cop, 0, self, rhs);
         if (rhs < 0)
             return -1;
@@ -2951,13 +2981,15 @@ static int parse_type(void) {
      * 読み、生ビットを parse_type_quals に残す
      * (v25〜v63 は1つだけ読み捨てていた) */
     while (ident_is("const") || ident_is("static") ||
-           ident_is("volatile") || ident_is("extern")) {
+           ident_is("volatile") || ident_is("extern") || ident_is("register")) {
         if (ident_is("static"))
             parse_type_quals |= 1;
         else if (ident_is("const"))
             parse_type_quals |= 2;
         else if (ident_is("extern"))
             parse_type_quals |= 8;
+        else if (ident_is("register"))
+            ;  /* register は読み捨てる (tail 移植) */
         else
             parse_type_quals |= 4;
         skip_spaces();
@@ -2974,6 +3006,28 @@ static int parse_type(void) {
          * union か) が食い違えば型ではない */
         int want_union = ident_is("union");
         skip_spaces();
+        if (*cur == '{') {
+            /* 無名 struct の定義つき型 (tail の read.c) */
+            cur -= want_union ? 5 : 6;
+            struct_def_no_semi = 1;
+            int ok = parse_struct_def();
+            struct_def_no_semi = 0;
+            if (ok < 0)
+                return 0;
+            int tg = nstag - 1;
+            skip_spaces();
+            int stars = 0;
+            while (*cur == '*') {
+                stars++;
+                cur++;
+                skip_spaces();
+            }
+            parse_type_struct = tg;
+            parse_type_etype = 8;
+            parse_type_bsize = stag_size[tg];
+            parse_type_plevel = stars;
+            return 1;
+        }
         if (!parse_ident())
             return 0;
         int tg = find_struct_tag(ident_buf, ident_len);
@@ -3520,6 +3574,10 @@ static int parse_for_step(void) {
  * 同じ約束)。v24 までは { } が必須だった */
 static int parse_body(void) {
     skip_spaces();
+    if (*cur == ';') {
+        cur++;  /* 空の本体 while (...) ; (tail 移植) */
+        return new_node(NODE_NUM, 0, 0, 0);
+    }
     if (*cur == '{') {
         cur++;
         scope_enter();
@@ -3561,7 +3619,7 @@ static int parse_stmt(void) {
          * parse_stmt_list がそちらへ振り分ける) */
         char *tsave = cur;
         if (parse_ident() &&
-            (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern") ||
+            (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern") || ident_is("register") ||
              is_typedef_name() || ident_is("struct") ||
              ident_is("union") || ident_is("enum"))) {
             cur = tsave;
@@ -3580,9 +3638,27 @@ static int parse_stmt(void) {
         if (addr < 0)
             return -1;
         int akind = node_kind[addr];
+        int pre_post = 0;
+        if (akind == NODE_POSTINC || akind == NODE_POSTDEC) {
+            /* *p++ は後置の段が包んで来る */
+            pre_post = akind;
+            addr = new_node(NODE_VAR, node_val[addr], 0, 0);
+            if (addr < 0)
+                return -1;
+            akind = NODE_VAR;
+        }
         if (akind != NODE_VAR && akind != NODE_NUM) {
             errmsg = "書き込む先は変数 (ポインタ) かアドレス (数) です";
             return -1;
+        }
+        /* *p++ = 式 ; (tail 移植): 書いてから進める */
+        skip_spaces();
+        int post = pre_post;
+        if (akind == NODE_VAR &&
+            ((cur[0] == '+' && cur[1] == '+') ||
+             (cur[0] == '-' && cur[1] == '-'))) {
+            post = cur[0] == '+' ? NODE_POSTINC : NODE_POSTDEC;
+            cur += 2;
         }
         if (!expect_char('=', "メモリ書き込みは *先 = 式 ; の形です"))
             return -1;
@@ -3591,7 +3667,14 @@ static int parse_stmt(void) {
             return -1;
         if (!expect_char(';', "書き込み文の終わりには ; が必要です"))
             return -1;
-        return new_node(NODE_STORE, 0, addr, val);
+        int store = new_node(NODE_STORE, 0, addr, val);
+        if (post && store >= 0) {
+            int inc = new_node(post, node_val[addr], 0, 0);
+            if (inc < 0)
+                return -1;
+            node_next[store] = inc;
+        }
+        return store;
     }
     if ((cur[0] == '+' && cur[1] == '+') ||
         (cur[0] == '-' && cur[1] == '-')) {
@@ -3711,7 +3794,7 @@ static int parse_stmt(void) {
              * v21 で対応)。それ以外は普通の文 (代入文など) */
             char *save = cur;
             int is_decl = is_ident_start(*cur) && parse_ident() &&
-                          (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern"));
+                          (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern") || ident_is("register"));
             cur = save;
             if (is_decl) {
                 init = parse_decl_stmt();  /* ';' まで読む */
@@ -3795,6 +3878,10 @@ static int parse_stmt(void) {
         int failed = 0;
         for (;;) {
             skip_spaces();
+            if (*cur == ';') {
+                cur++;  /* 空文 (マクロ展開の { ... }; ) */
+                continue;
+            }
             if (*cur == '}') {
                 cur++;
                 break;
@@ -4051,14 +4138,29 @@ static int parse_stmt(void) {
         if (ok && has &&
             ((*p == '=' && p[1] != '=') ||
              (p[0] == '+' && p[1] == '+') ||
-             (p[0] == '-' && p[1] == '-'))) {
+             (p[0] == '-' && p[1] == '-') ||
+             (p[1] == '=' && (p[0] == '+' || p[0] == '-' ||
+                              p[0] == '*' || p[0] == '/' ||
+                              p[0] == '%' || p[0] == '&' ||
+                              p[0] == '|' || p[0] == '^')))) {
             cur = stmt_name_start;
             int d = parse_postfix_expr();
             if (d < 0)
                 return -1;
             skip_spaces();
-            if (*cur == '=' && cur[1] != '=') {
-                cur++;
+            int mcop = -1;
+            if (cur[1] == '=' && cur[0] != '=') {
+                if (cur[0] == '+') mcop = NODE_ADD;
+                else if (cur[0] == '-') mcop = NODE_SUB;
+                else if (cur[0] == '*') mcop = NODE_MUL;
+                else if (cur[0] == '/') mcop = NODE_DIV;
+                else if (cur[0] == '%') mcop = NODE_MOD;
+                else if (cur[0] == '&') mcop = NODE_AND;
+                else if (cur[0] == '|') mcop = NODE_OR;
+                else if (cur[0] == '^') mcop = NODE_XOR;
+            }
+            if ((*cur == '=' && cur[1] != '=') || mcop >= 0) {
+                cur += mcop >= 0 ? 2 : 1;
                 int val = parse_expr();
                 if (val < 0)
                     return -1;
@@ -4069,6 +4171,8 @@ static int parse_stmt(void) {
                     errmsg = "メンバへの書き込みの形が違います";
                     return -1;
                 }
+                if (mcop >= 0)
+                    val = new_node(mcop, 0, d, val);
                 return new_node(NODE_ELEM_STORE, 0, d, val);
             }
             if (!expect_char(';', "文の終わりには ; が必要です"))

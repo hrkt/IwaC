@@ -22,5 +22,7 @@
 #define LONG_MAX ((1 << 62) * 2 - 1)
 #define LONG_MIN (-((1 << 62) * 2 - 1) - 1)
 #define ULONG_MAX ((unsigned long)-1)
+#define SIZE_T_MAX ULONG_MAX
+#define SSIZE_MAX LONG_MAX
 
 #endif

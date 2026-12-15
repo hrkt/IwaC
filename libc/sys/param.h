@@ -8,6 +8,8 @@
 #ifndef SYS_PARAM_H
 #define SYS_PARAM_H
 
+#include <sys/cdefs.h>
+
 /* ブロック読みの大きさの目安 (BSD の MAXBSIZE) */
 #define MAXBSIZE 8192
 
@@ -17,9 +19,7 @@ typedef unsigned short u_short;
 typedef unsigned int u_int;
 typedef unsigned long u_long;
 
-/* 本来は関数マクロだが、iwac はまだ関数マクロを
- * 読めないので、同じ名前の関数として用意する */
-long MAX(long a, long b);
-long MIN(long a, long b);
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
 
 #endif

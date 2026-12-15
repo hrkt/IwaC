@@ -25,6 +25,7 @@ int fileno(FILE *fp);
 void setbuf(FILE *fp, char *buf);
 int fseek(FILE *fp, long offset, int whence);
 long ftell(FILE *fp);
+void rewind(FILE *fp);
 
 extern FILE *stdin, *stdout, *stderr;
 ```
@@ -51,7 +52,8 @@ ferror はエラー表示、feof は終端表示を返す。
 clearerr は両方を消す。fileno は相手の fd を返す。
 
 fseek の whence は SEEK_SET / SEEK_CUR / SEEK_END。
-ftell は現在の位置を返す。
+ftell は現在の位置を返す。rewind は位置を
+先頭へ戻し、エラー表示を消す。
 
 ## Return Values
 

@@ -822,3 +822,8 @@ int puts(char *s) {
 int putchar(int c) {
     return fputc(c, stdout);
 }
+
+void rewind(FILE *fp) {
+    fseek(fp, 0, SEEK_SET);
+    clearerr(fp);
+}

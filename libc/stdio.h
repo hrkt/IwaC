@@ -61,6 +61,7 @@ int fputc(int c, FILE *fp);
 int fputs(char *s, FILE *fp);
 int fflush(FILE *fp);
 int ferror(FILE *fp);
+void rewind(FILE *fp);
 int feof(FILE *fp);
 int fseek(FILE *fp, long offset, int whence);
 long ftell(FILE *fp);

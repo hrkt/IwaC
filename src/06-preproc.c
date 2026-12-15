@@ -36,8 +36,15 @@
 
 static char *def_names;    /* cap_defs 行 x 32 (平らに確保、v65) */
 static int *def_name_len;
-static char *def_text;     /* cap_defs 行 x 128 (平らに確保、v65) */
+static char *def_text;     /* cap_defs 行 x 512 (平らに確保、v65) */
 static int *def_text_len;
+static int *def_nparams;   /* -1 = オブジェクト形式、0 以上 = 関数マクロの引数数 */
+static char *def_params;   /* cap_defs 行 x 8 引数 x 32 */
+static int *def_param_len; /* cap_defs 行 x 8 */
+static int *def_expanding; /* 再走査中の印 (自己参照を止める) */
+static char *macro_args;     /* 深さ16 x 引数8 x 512 */
+static int *macro_arg_len;   /* 深さ16 x 引数8 */
+static char *macro_sub;      /* 深さ16 x 4096 */
 static int ndef;
 static int ndef_base;  /* 定義済みマクロの分 (上限の数え方から外す) */
 
@@ -67,11 +74,20 @@ static int alloc_preproc_tables(void) {
     tmp_mark = xalloc_mark();
     def_names = xalloc((long)cap_defs * 32);
     def_name_len = (int *)xalloc((long)cap_defs * 4);
-    def_text = xalloc((long)cap_defs * 128);
+    def_text = xalloc((long)cap_defs * 512);
     def_text_len = (int *)xalloc((long)cap_defs * 4);
+    def_nparams = (int *)xalloc((long)cap_defs * 4);
+    def_params = xalloc((long)cap_defs * 8 * 32);
+    def_param_len = (int *)xalloc((long)cap_defs * 8 * 4);
+    def_expanding = (int *)xalloc((long)cap_defs * 4);
     inc_arena = xalloc(cap_inc);
+    macro_args = xalloc(16 * 8 * 512);
+    macro_arg_len = (int *)xalloc(16 * 8 * 4);
+    macro_sub = xalloc(16 * 4096);
     if (!def_names || !def_name_len || !def_text ||
-        !def_text_len || !inc_arena)
+        !def_text_len || !def_nparams || !def_params ||
+        !def_param_len || !def_expanding || !inc_arena ||
+        !macro_args || !macro_arg_len || !macro_sub)
         return 0;
     int n = cap_defs - 2;
     int i = 0;
@@ -125,7 +141,18 @@ static int add_define(char *name, int nlen, char *text, int tlen) {
         errmsg = "#define の名前が長すぎます";
         return 0;
     }
-    if (find_define(name, nlen) >= 0) {
+    int dup = find_define(name, nlen);
+    if (dup >= 0) {
+        /* 同じ置き換えの再定義は許す (複数ファイルの
+         * 連結で同じヘッダが何度も入るため) */
+        if (def_text_len[dup] == tlen) {
+            int same = 1;
+            for (int k = 0; k < tlen; k++)
+                if (def_text[dup * 512 + k] != text[k])
+                    same = 0;
+            if (same)
+                return 2;
+        }
         errmsg = "#define の名前が重なっています";
         return 0;
     }
@@ -133,7 +160,7 @@ static int add_define(char *name, int nlen, char *text, int tlen) {
         errmsg = def_big_msg;
         return 0;
     }
-    if (tlen > 127) {
+    if (tlen > 511) {
         errmsg = "#define の置き換えが長すぎます";
         return 0;
     }
@@ -142,8 +169,10 @@ static int add_define(char *name, int nlen, char *text, int tlen) {
         def_names[d * 32 + k] = name[k];
     def_name_len[d] = nlen;
     for (int k = 0; k < tlen; k++)
-        def_text[d * 128 + k] = text[k];
+        def_text[d * 512 + k] = text[k];
     def_text_len[d] = tlen;
+    def_nparams[d] = -1;
+    def_expanding[d] = 0;
     return 1;
 }
 
@@ -291,6 +320,247 @@ static int do_include(char *dir, int depth, int angled) {
     return ok;
 }
 
+/* 関数マクロの展開 (設計は doc/function-macros.md)。
+ * 実引数は置き換え前に展開し、結果も再走査する。
+ * 深さごとに作業領域を持つ (入れ子で上書きしない) */
+
+static int expand_fragment(char *src, int len, int depth);
+
+/* 置き換え結果を組み立てて再走査する。
+ * args は展開済みの実引数 (nargs 個) */
+static int expand_macro(int d, int nargs, int depth) {
+    if (depth >= 16) {
+        errmsg = "マクロの入れ子が深すぎます";
+        return 0;
+    }
+    char *body = def_text + d * 512;
+    int blen = def_text_len[d];
+    char *out = macro_sub + depth * 4096;
+    int olen = 0;
+    int i = 0;
+    while (i < blen) {
+        char c = body[i];
+        if (c == '"' || c == '\'') {
+            out[olen++] = c;
+            i++;
+            while (i < blen && body[i] != c) {
+                if (body[i] == '\\' && i + 1 < blen)
+                    out[olen++] = body[i++];
+                out[olen++] = body[i++];
+            }
+            if (i < blen)
+                out[olen++] = body[i++];
+            continue;
+        }
+        if (is_ident_start(c)) {
+            int s = i;
+            while (i < blen && is_ident_char(body[i]))
+                i++;
+            int wlen = i - s;
+            int pi = -1;
+            for (int k = 0; k < nargs; k++) {
+                if (def_param_len[d * 8 + k] != wlen)
+                    continue;
+                int j = 0;
+                while (j < wlen &&
+                       def_params[(d * 8 + k) * 32 + j] == body[s + j])
+                    j++;
+                if (j == wlen)
+                    pi = k;
+            }
+            if (pi >= 0) {
+                for (int k = 0; k < macro_arg_len[depth * 8 + pi]; k++)
+                    out[olen++] = macro_args[(depth * 8 + pi) * 512 + k];
+            } else {
+                for (int k = s; k < i; k++)
+                    out[olen++] = body[k];
+            }
+            continue;
+        }
+        out[olen++] = c;
+        i++;
+        if (olen > 4000) {
+            errmsg = "マクロの展開結果が長すぎます";
+            return 0;
+        }
+    }
+    def_expanding[d] = 1;
+    int ok = expand_fragment(out, olen, depth + 1);
+    def_expanding[d] = 0;
+    return ok;
+}
+
+/* テキスト断片を走査して exp_buf へ書く。マクロは
+ * 展開し、文字列・文字・コメントの中は守る。
+ * 指令行は扱わない (断片は指令を含まない前提) */
+static int expand_fragment(char *src, int len, int depth) {
+    int i = 0;
+    while (i < len) {
+        char c = src[i];
+        if (c == '"' || c == '\'') {
+            exp_ch(c);
+            i++;
+            while (i < len && src[i] != c) {
+                if (src[i] == '\\' && i + 1 < len)
+                    exp_ch(src[i++]);
+                exp_ch(src[i++]);
+            }
+            if (i < len)
+                exp_ch(src[i++]);
+            continue;
+        }
+        if (c == '/' && i + 1 < len && src[i + 1] == '/') {
+            while (i < len && src[i] != '\n')
+                exp_ch(src[i++]);
+            continue;
+        }
+        if (c == '/' && i + 1 < len && src[i + 1] == '*') {
+            exp_ch('/');
+            exp_ch('*');
+            i += 2;
+            while (i < len &&
+                   !(src[i] == '*' && i + 1 < len && src[i + 1] == '/'))
+                exp_ch(src[i++]);
+            if (i < len) {
+                exp_ch('*');
+                exp_ch('/');
+                i += 2;
+            }
+            continue;
+        }
+        if (is_ident_start(c)) {
+            int s = i;
+            while (i < len && is_ident_char(src[i]))
+                i++;
+            int wlen = i - s;
+            int d = find_define(src + s, wlen);
+            if (d < 0 || def_expanding[d]) {
+                exp_str(src + s, wlen);
+                continue;
+            }
+            if (def_nparams[d] < 0) {
+                if (!expand_macro(d, 0, depth))
+                    return 0;
+                continue;
+            }
+            /* 関数マクロ: 後ろの空白の先が ( なら呼び出し */
+            int j = i;
+            while (j < len && (src[j] == ' ' || src[j] == '\t' ||
+                               src[j] == '\n' || src[j] == '\r'))
+                j++;
+            if (j >= len || src[j] != '(') {
+                exp_str(src + s, wlen);
+                continue;
+            }
+            if (depth >= 16) {
+                errmsg = "マクロの入れ子が深すぎます";
+                return 0;
+            }
+            j++;
+            int nargs = 0;
+            int pdepth = 0;
+            int astart = j;
+            int closed = 0;
+            while (j < len) {
+                char ch = src[j];
+                if (ch == '"' || ch == '\'') {
+                    j++;
+                    while (j < len && src[j] != ch) {
+                        if (src[j] == '\\' && j + 1 < len)
+                            j++;
+                        j++;
+                    }
+                    if (j < len)
+                        j++;
+                    continue;
+                }
+                if (ch == '(' || ch == '[' || ch == '{')
+                    pdepth++;
+                else if (ch == ')' || ch == ']' || ch == '}') {
+                    if (pdepth == 0 && ch == ')') {
+                        closed = 1;
+                        break;
+                    }
+                    pdepth--;
+                } else if (ch == ',' && pdepth == 0) {
+                    if (nargs >= 8) {
+                        errmsg = "マクロの実引数が多すぎます";
+                        return 0;
+                    }
+                    int alen = j - astart;
+                    if (alen > 511) {
+                        errmsg = "マクロの実引数が長すぎます";
+                        return 0;
+                    }
+                    for (int k = 0; k < alen; k++)
+                        macro_args[(depth * 8 + nargs) * 512 + k] = src[astart + k];
+                    macro_arg_len[depth * 8 + nargs] = alen;
+                    nargs++;
+                    astart = j + 1;
+                }
+                j++;
+            }
+            if (!closed) {
+                errmsg = "マクロの呼び出しが閉じていません";
+                return 0;
+            }
+            /* 最後の実引数 (空の呼び出しは引数0個) */
+            int last_len = j - astart;
+            int only_space = 1;
+            for (int k = 0; k < last_len; k++) {
+                char ch = src[astart + k];
+                if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r')
+                    only_space = 0;
+            }
+            if (!(nargs == 0 && only_space)) {
+                if (nargs >= 8) {
+                    errmsg = "マクロの実引数が多すぎます";
+                    return 0;
+                }
+                if (last_len > 511) {
+                    errmsg = "マクロの実引数が長すぎます";
+                    return 0;
+                }
+                for (int k = 0; k < last_len; k++)
+                    macro_args[(depth * 8 + nargs) * 512 + k] = src[astart + k];
+                macro_arg_len[depth * 8 + nargs] = last_len;
+                nargs++;
+            }
+            if (nargs != def_nparams[d]) {
+                errmsg = "マクロの実引数の数が合いません";
+                return 0;
+            }
+            i = j + 1;
+            /* 実引数を先に展開する: exp_buf へ書いて
+             * 取り戻す形 (展開結果を引数の置き場へ) */
+            for (int k = 0; k < nargs; k++) {
+                int mark = exp_len;
+                char raw[512];
+                int rlen = macro_arg_len[depth * 8 + k];
+                for (int m = 0; m < rlen; m++)
+                    raw[m] = macro_args[(depth * 8 + k) * 512 + m];
+                if (!expand_fragment(raw, rlen, depth + 1))
+                    return 0;
+                int elen = exp_len - mark;
+                if (elen > 511) {
+                    errmsg = "マクロの実引数が長すぎます";
+                    return 0;
+                }
+                for (int m = 0; m < elen; m++)
+                    macro_args[(depth * 8 + k) * 512 + m] = exp_buf[mark + m];
+                macro_arg_len[depth * 8 + k] = elen;
+                exp_len = mark;
+            }
+            if (!expand_macro(d, nargs, depth))
+                return 0;
+            continue;
+        }
+        exp_ch(c);
+        i++;
+    }
+    return 1;
+}
+
 /* 前処理の本体: 1つのテキストを走査し、#define の展開と
  * #ifdef 等の枝選びをしながら exp_buf へ書く。#include は
  * do_include 経由でこの関数を再帰に呼ぶ。成功したら 1 */
@@ -312,7 +582,58 @@ static int expand_text(char *src, char *dir, int depth) {
                 j++;
                 while (src[j] == ' ' || src[j] == '\t')
                     j++;
-                if (kw_eq(src, j, "ifdef", 5) ||
+                if (kw_eq(src, j, "if", 2)) {
+                    /* #if: 整数リテラルと defined(名前) の
+                     * 単純な形だけ (tail の #if 0 用) */
+                    j += 2;
+                    while (src[j] == ' ' || src[j] == '\t')
+                        j++;
+                    int negate = 0;
+                    if (src[j] == '!') {
+                        negate = 1;
+                        j++;
+                        while (src[j] == ' ' || src[j] == '\t')
+                            j++;
+                    }
+                    int on;
+                    if (kw_eq(src, j, "defined", 7)) {
+                        j += 7;
+                        while (src[j] == ' ' || src[j] == '\t')
+                            j++;
+                        if (src[j] == '(')
+                            j++;
+                        while (src[j] == ' ' || src[j] == '\t')
+                            j++;
+                        int ns = j;
+                        while (is_ident_char(src[j]))
+                            j++;
+                        on = find_define(src + ns, j - ns) >= 0;
+                    } else {
+                        long v = 0;
+                        int any = 0;
+                        while (src[j] >= '0' && src[j] <= '9') {
+                            v = v * 10 + (src[j] - '0');
+                            j++;
+                            any = 1;
+                        }
+                        if (!any) {
+                            errmsg = "#if は整数か defined(名前) で書きます";
+                            return 0;
+                        }
+                        on = v != 0;
+                    }
+                    if (negate)
+                        on = !on;
+                    on = cond_active() && on;
+                    if (cond_n >= 32) {
+                        errmsg = "#ifdef の入れ子が深すぎます";
+                        return 0;
+                    }
+                    cond_on[cond_n] = on;
+                    cond_taken[cond_n] = on;
+                    cond_else[cond_n] = 0;
+                    cond_n++;
+                } else if (kw_eq(src, j, "ifdef", 5) ||
                     kw_eq(src, j, "ifndef", 6)) {
                     int negate = kw_eq(src, j, "ifndef", 6);
                     j += negate ? 6 : 5;
@@ -371,19 +692,89 @@ static int expand_text(char *src, char *dir, int depth) {
                         while (is_ident_char(src[j]))
                             j++;
                         int nlen = j - ns;
+                        /* 関数マクロ: 名前の直後の (引数, ...)
+                         * (空白を挟むとオブジェクト形式) */
+                        int nparams = -1;
+                        char pnames[8][32];
+                        int plens[8];
+                        if (src[j] == '(') {
+                            nparams = 0;
+                            j++;
+                            for (;;) {
+                                while (src[j] == ' ' || src[j] == '\t')
+                                    j++;
+                                if (src[j] == ')') {
+                                    j++;
+                                    break;
+                                }
+                                if (nparams >= 8) {
+                                    errmsg = "#define の引数が多すぎます";
+                                    return 0;
+                                }
+                                if (!is_ident_start(src[j])) {
+                                    errmsg = "#define の引数は名前で書きます";
+                                    return 0;
+                                }
+                                int ps = j;
+                                while (is_ident_char(src[j]))
+                                    j++;
+                                int plen = j - ps;
+                                if (plen > 31) {
+                                    errmsg = "#define の引数名が長すぎます";
+                                    return 0;
+                                }
+                                for (int k = 0; k < plen; k++)
+                                    pnames[nparams][k] = src[ps + k];
+                                plens[nparams] = plen;
+                                nparams++;
+                                while (src[j] == ' ' || src[j] == '\t')
+                                    j++;
+                                if (src[j] == ',') {
+                                    j++;
+                                    continue;
+                                }
+                                if (src[j] == ')') {
+                                    j++;
+                                    break;
+                                }
+                                errmsg = "#define の引数は , か ) で区切ります";
+                                return 0;
+                            }
+                        }
                         while (src[j] == ' ' || src[j] == '\t')
                             j++;
-                        int ts = j;
-                        while (src[j] != '\0' && src[j] != '\n')
+                        /* 置き換え: 行継続 (\ + 改行) を
+                         * 空白1つに畳んで集める */
+                        char tbuf[512];
+                        int tlen = 0;
+                        while (src[j] != '\0' && src[j] != '\n') {
+                            if (src[j] == '\\' && src[j + 1] == '\n') {
+                                if (tlen < 511)
+                                    tbuf[tlen++] = ' ';
+                                j += 2;
+                                continue;
+                            }
+                            if (tlen < 511)
+                                tbuf[tlen++] = src[j];
                             j++;
-                        int te = j;
-                        while (te > ts && (src[te - 1] == ' ' ||
-                                           src[te - 1] == '\t' ||
-                                           src[te - 1] == '\r'))
-                            te--;
-                        if (!add_define(src + ns, nlen,
-                                        src + ts, te - ts))
+                        }
+                        while (tlen > 0 && (tbuf[tlen - 1] == ' ' ||
+                                            tbuf[tlen - 1] == '\t' ||
+                                            tbuf[tlen - 1] == '\r'))
+                            tlen--;
+                        int added = add_define(src + ns, nlen, tbuf, tlen);
+                        if (!added)
                             return 0;
+                        if (added == 1 && nparams >= 0) {
+                            int d = ndef - 1;
+                            def_nparams[d] = nparams;
+                            for (int k = 0; k < nparams; k++) {
+                                for (int m = 0; m < plens[k]; m++)
+                                    def_params[(d * 8 + k) * 32 + m] =
+                                        pnames[k][m];
+                                def_param_len[d * 8 + k] = plens[k];
+                            }
+                        }
                     }
                 } else if (kw_eq(src, j, "include", 7)) {
                     /* 有効な範囲の中の #include だけが
@@ -571,9 +962,50 @@ static int expand_text(char *src, char *dir, int depth) {
                 i++;
             int len = i - s;
             int d = find_define(src + s, len);
-            if (d >= 0)
-                exp_str(def_text + d * 128, def_text_len[d]);
-            else
+            if (d >= 0 && def_nparams[d] < 0) {
+                if (!expand_macro(d, 0, 0))
+                    return 0;
+            } else if (d >= 0) {
+                /* 関数マクロ: 呼び出しの範囲を数えて
+                 * 断片として展開する */
+                int j = i;
+                while (src[j] == ' ' || src[j] == '\t' ||
+                       src[j] == '\n' || src[j] == '\r')
+                    j++;
+                if (src[j] != '(') {
+                    exp_str(src + s, len);
+                } else {
+                    int pdepth = 0;
+                    int k = j;
+                    while (src[k] != '\0') {
+                        char ch = src[k];
+                        if (ch == '"' || ch == '\'') {
+                            k++;
+                            while (src[k] != '\0' && src[k] != ch) {
+                                if (src[k] == '\\' && src[k + 1] != '\0')
+                                    k++;
+                                k++;
+                            }
+                            if (src[k] != '\0')
+                                k++;
+                            continue;
+                        }
+                        if (ch == '(')
+                            pdepth++;
+                        else if (ch == ')') {
+                            pdepth--;
+                            if (pdepth == 0) {
+                                k++;
+                                break;
+                            }
+                        }
+                        k++;
+                    }
+                    if (!expand_fragment(src + s, k - s, 0))
+                        return 0;
+                    i = k;
+                }
+            } else
                 exp_str(src + s, len);
             sol = 0;
             continue;

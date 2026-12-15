@@ -39,6 +39,11 @@ static int parse_stmt_list(int in_brace) {
             if (*cur == '\0')
                 return head;  /* 文だけのプログラムもよい */
         }
+        if (*cur == ';') {
+            /* 空文 (マクロ展開の { ... }; で出る) */
+            cur++;
+            continue;
+        }
         /* 裸のブロック (v25): parse_stmt が本体を読む。
          * 並びは複数ノードの鎖で返るので、末尾も進める */
         if (*cur == '{') {
@@ -67,6 +72,11 @@ static int parse_stmt_list(int in_brace) {
                 int operand = parse_primary_node();
                 if (operand >= 0) {
                     skip_spaces();
+                    if ((cur[0] == '+' && cur[1] == '+') ||
+                        (cur[0] == '-' && cur[1] == '-')) {
+                        cur += 2;
+                        skip_spaces();
+                    }
                     if (*cur == '=' && cur[1] != '=')
                         is_store = 1;
                 }
@@ -81,6 +91,8 @@ static int parse_stmt_list(int in_brace) {
                 else
                     node_next[tail] = stmt;
                 tail = stmt;
+                while (node_next[tail] >= 0)
+                    tail = node_next[tail];
                 continue;
             }
             /* 式だった。先読みを巻き戻して下へ進む */
@@ -195,7 +207,7 @@ static int parse_stmt_list(int in_brace) {
                              ident_is("return") || ident_is("switch") ||
                              ident_is("case") || ident_is("default") ||
                              ident_is("goto");
-            int is_type = is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern") ||
+            int is_type = is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern") || ident_is("register") ||
                           is_typedef_name() || ident_is("struct") ||
                           ident_is("union") || ident_is("enum");
             if (is_type) {
@@ -353,7 +365,12 @@ static int parse_stmt_list(int in_brace) {
                         p++;
                     if (has && ((*p == '=' && p[1] != '=') ||
                                 (p[0] == '+' && p[1] == '+') ||
-                                (p[0] == '-' && p[1] == '-')))
+                                (p[0] == '-' && p[1] == '-') ||
+                                (p[1] == '=' && (p[0] == '+' ||
+                                 p[0] == '-' || p[0] == '*' ||
+                                 p[0] == '/' || p[0] == '%' ||
+                                 p[0] == '&' || p[0] == '|' ||
+                                 p[0] == '^'))))
                         is_member_stmt = 1;
                 }
             }
@@ -505,6 +522,8 @@ static int eval_const(int node, long *out) {
     return 0;
 }
 
+int struct_def_no_semi;  /* typedef 内の定義では ; を読まない */
+
 /* typedef を読む (v36): typedef <型> <名前> ;
  * ファイルの範囲でだけ呼ばれる (振り分けは
  * parse_stmt_list)。名簿に登録するだけで、
@@ -513,16 +532,56 @@ static int parse_typedef(void) {
     if (!parse_ident())  /* "typedef" 自体を読み直す */
         return -1;
     skip_spaces();
-    if (!parse_type()) {
-        errmsg = "typedef の後には型が必要です";
-        return -1;
+    /* typedef struct タグ { ... } 名前; の形 (tail 移植):
+     * 定義を先に登録してから型として扱う */
+    char *td_save = cur;
+    int td_struct = -1;
+    if (is_ident_start(*cur) && parse_ident() &&
+        (ident_is("struct") || ident_is("union"))) {
+        skip_spaces();
+        if (parse_ident()) {
+            char tag_buf[32];
+            int tag_len = ident_len;
+            for (int i = 0; i < tag_len; i++)
+                tag_buf[i] = ident_buf[i];
+            skip_spaces();
+            if (*cur == '{') {
+                cur = td_save;
+                struct_def_no_semi = 1;
+                int td_ok = parse_struct_def();
+                struct_def_no_semi = 0;
+                if (td_ok < 0)
+                    return -1;
+                td_struct = find_struct_tag(tag_buf, tag_len);
+            }
+        }
     }
-    int et = parse_type_etype;
-    int bs = parse_type_bsize;
-    int pl = parse_type_plevel;
-    int st = parse_type_struct;
-    int fs = parse_type_fsig;
-    int qu = parse_type_quals;  /* 修飾子 (v64) */
+    int et;
+    int bs;
+    int pl;
+    int st;
+    int fs;
+    int qu;
+    if (td_struct >= 0) {
+        et = 8;
+        bs = stag_size[td_struct];
+        pl = 0;
+        st = td_struct;
+        fs = 0;
+        qu = 0;
+    } else {
+        cur = td_save;
+        if (!parse_type()) {
+            errmsg = "typedef の後には型が必要です";
+            return -1;
+        }
+        et = parse_type_etype;
+        bs = parse_type_bsize;
+        pl = parse_type_plevel;
+        st = parse_type_struct;
+        fs = parse_type_fsig;
+        qu = parse_type_quals;  /* 修飾子 (v64) */
+    }
     if (qu & 1) {
         errmsg = "typedef に static は書けません";
         return -1;
@@ -572,7 +631,7 @@ static int parse_typedef(void) {
     cur++;
     /* 名前の衝突を確かめる: 型の言葉そのもの、既存の
      * typedef、既存の変数・配列・関数と同名は不可 */
-    if (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern") ||
+    if (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern") || ident_is("register") ||
         ident_is("typedef")) {
         errmsg = "その名前は型の言葉なので typedef 名にできません";
         return -1;
@@ -632,14 +691,36 @@ static int parse_struct_def(void) {
         return -1;
     int is_union = ident_is("union");
     skip_spaces();
-    if (!parse_ident()) {
-        errmsg = "struct / union にはタグ名が必要です";
-        return -1;
-    }
     char tag_buf[32];
-    int tag_len = ident_len;
-    for (int i = 0; i < tag_len; i++)
-        tag_buf[i] = ident_buf[i];
+    int tag_len;
+    if (*cur == '{') {
+        /* 無名 struct (tail の read.c): 合成タグを付ける */
+        char *pre = "__anon";
+        tag_len = 0;
+        while (pre[tag_len] != '\0') {
+            tag_buf[tag_len] = pre[tag_len];
+            tag_len++;
+        }
+        int n = nstag;
+        char dig[8];
+        int nd = 0;
+        if (n == 0)
+            dig[nd++] = '0';
+        while (n > 0) {
+            dig[nd++] = (char)('0' + n % 10);
+            n = n / 10;
+        }
+        while (nd > 0)
+            tag_buf[tag_len++] = dig[--nd];
+    } else {
+        if (!parse_ident()) {
+            errmsg = "struct / union にはタグ名が必要です";
+            return -1;
+        }
+        tag_len = ident_len;
+        for (int i = 0; i < tag_len; i++)
+            tag_buf[i] = ident_buf[i];
+    }
     skip_spaces();
     if (*cur != '{') {
         errmsg = "構造体の定義は struct / union 名前 { ... }; の形です";
@@ -866,7 +947,8 @@ static int parse_struct_def(void) {
         smem_bitw[mi] = bitw >= 0 ? bitw : 0;
         mcount++;
     }
-    if (!expect_char(';', "構造体の定義の終わりには ; が必要です"))
+    if (!struct_def_no_semi &&
+        !expect_char(';', "構造体の定義の終わりには ; が必要です"))
         return -1;
     if (mcount == 0) {
         errmsg = "メンバの無い構造体は作れません";

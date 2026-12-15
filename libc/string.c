@@ -124,3 +124,29 @@ int memcmp(void *a, void *b, size_t n) {
     }
     return 0;
 }
+
+/* strlcpy / strlcat (BSD): 戻り値は作ろうとした
+ * 文字列の長さ。size が 0 でなければ必ず終端する */
+size_t strlcpy(char *dst, char *src, size_t size) {
+    size_t n = strlen(src);
+    if (size > 0) {
+        size_t c = n < size - 1 ? n : size - 1;
+        for (size_t i = 0; i < c; i++)
+            dst[i] = src[i];
+        dst[c] = '\0';
+    }
+    return n;
+}
+
+size_t strlcat(char *dst, char *src, size_t size) {
+    size_t d = strlen(dst);
+    size_t n = strlen(src);
+    if (d < size) {
+        size_t room = size - d - 1;
+        size_t c = n < room ? n : room;
+        for (size_t i = 0; i < c; i++)
+            dst[d + i] = src[i];
+        dst[d + c] = '\0';
+    }
+    return d + n;
+}

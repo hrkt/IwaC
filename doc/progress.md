@@ -1,3 +1,40 @@
+## 2026-12-16: tail 移植と関数マクロ
+
+OpenBSD の usr.bin/tail (2008 年頃の版、
+tail / forward / reverse / read / misc の
+5 ファイル) を examples/tail/ へ移植した。
+新しい版は kqueue で複数ファイルを追う形で
+重いため時代の版を選んだ。元ソースとの差分は
+K&R 形式の関数定義を ANSI 形式に書き換えた
+ことだけで、本体は元のまま。
+
+一番大きい足し物は関数マクロ
+(doc/function-macros.md)。引数は先に展開し、
+置き換え結果は再走査する。自己参照は展開中の
+印で止める。# 文字列化、## 連結、可変長引数は
+入れていない。あわせて #if の単純な形
+(整数、defined、!) も入れた。オブジェクト
+形式マクロも再走査するようになった
+(#define A B / #define B 42 で A が 42 になる)。
+
+言語の小物もいくつか足した。空文 ;、register の
+読み飛ばし、typedef struct bf { ... } BF;、
+名前のない struct 型、メンバへの複合代入、
+*p++ = ch;、空の switch case 文、空のループ
+本体、隣り合う文字列リテラルの連結、同名の
+変数が関数名を隠す形、ファイル範囲の static が
+ファイルごとに分かれる形 (rcsid の衝突で発覚)。
+for の更新が複数あるとき continue が最後の
+更新へだけ飛んでいた不具合も直した
+(tail -r の逆順表示で発覚)。
+
+libc は sys/cdefs.h (__P)、sys/types.h、
+sys/event.h (kqueue の受け口、ENOSYS で
+sleep 経路へ落ちる)、sys/limits.h、
+strlcpy / strlcat、sleep、rewind、ファイルの
+mmap (読み込んで写す形) を足し、S_ISREG 等と
+MAX / MIN を関数マクロにした。
+
 ## 2026-12-15: head 移植
 
 OpenBSD の usr.bin/head/head.c (rev 1.11) を

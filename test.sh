@@ -5807,6 +5807,26 @@ void *mmap(void *addr, unsigned long length, int prot,
 int munmap(void *addr, unsigned long length) {
     return 0;
 }
+
+/* tail 用の受け口: stat は失敗、sleep は即戻り、
+ * kqueue は無い (利用側が sleep 経路へ落ちる) */
+int stat(char *path, void *sb) {
+    errno = ENOENT;
+    return -1;
+}
+
+unsigned int sleep(unsigned int seconds) {
+    return 0;
+}
+
+int kqueue(void) {
+    return -1;
+}
+
+int kevent(int kq, void *changelist, int nchanges,
+           void *eventlist, int nevents, void *timeout) {
+    return -1;
+}
 EOF
 cat > "$TMP/libc_hello.c" <<'EOF'
 #include <stdio.h>
@@ -5828,7 +5848,7 @@ fi
 echo "ok: libc: -I 無しでは <stdio.h> が見つからない"
 
 # KosabaOS 向け: kosaba_io.c を相手に ELF が出る
-"$IWAC" -I libc "$TMP/libc_hello.c" libc/stdio.c libc/string.c libc/kosaba_io.c > "$TMP/libc_hello.elf" || fail "libc: KosabaOS 向け ELF が出ない"
+"$IWAC" -I libc "$TMP/libc_hello.c" libc/stdio.c libc/string.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_hello.elf" || fail "libc: KosabaOS 向け ELF が出ない"
 [ "$(head -c 4 "$TMP/libc_hello.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: 出力が ELF ではない"
 echo "ok: libc: KosabaOS 向け ELF"
 
@@ -6017,6 +6037,7 @@ out hello.elf
 obj hello.eo hello.c
 obj stdio.eo $PWD/libc/stdio.c
 obj string.eo $PWD/libc/string.c
+obj malloc.eo $PWD/libc/malloc.c
 obj kosaba_io.eo $PWD/libc/kosaba_io.c
 EOF
     IWAC="$IWAC" NORI="$TMP/nori" ./misoni/misoni.sh "$TMP/libc_misoni/misoni.txt" > "$TMP/libc_misoni/log" 2>&1 || fail "libc: Misoni の -I 行つきビルドに失敗"
@@ -6251,7 +6272,7 @@ grep -qx '      28 total' "$TMP/libc_wc3.log" || fail "libc: wc -c の total が
 echo "ok: libc: wc -c (fstat の近道)"
 
 # wc の KosabaOS 向け ELF が組める
-"$IWAC" -I libc examples/wc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/kosaba_io.c > "$TMP/libc_wc.elf" || fail "libc: wc の KosabaOS 向け ELF が出ない"
+"$IWAC" -I libc examples/wc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_wc.elf" || fail "libc: wc の KosabaOS 向け ELF が出ない"
 [ "$(head -c 4 "$TMP/libc_wc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: wc の出力が ELF ではない"
 echo "ok: libc: wc の KosabaOS 向け ELF"
 
@@ -6360,6 +6381,83 @@ echo "ok: libc: head 旧形式 -1"
 "$IWAC" -I libc examples/head.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_head.elf" || fail "libc: head の KosabaOS 向け ELF が出ない"
 [ "$(head -c 4 "$TMP/libc_head.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: head の出力が ELF ではない"
 echo "ok: libc: head の KosabaOS 向け ELF"
+
+# tail 移植の検証: examples/tail/ を main 改名で取り込む
+cat > "$TMP/libc_tail.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+
+int tail_main(int argc, char **argv);
+void kosaba_init(int argc, char **argv);
+
+static void make_file(char *name, char *content) {
+    FILE *fp;
+    fp = fopen(name, "w");
+    fputs(content, fp);
+    fclose(fp);
+}
+
+int main(void) {
+    char *argv[6];
+    make_file("a.txt", "a1\na2\na3\n");
+    make_file("b.txt", "b1\nb2\nb3\n");
+    argv[0] = "tail";
+    argv[1] = "-n";
+    argv[2] = "2";
+    argv[3] = "a.txt";
+    argv[4] = "b.txt";
+    argv[5] = NULL;
+    kosaba_init(5, argv);
+    tail_main(5, argv);
+    return 0;
+}
+
+#define main tail_main
+#include "tail.c"
+EOF
+"$IWAC" --bare -I libc -I examples/tail "$TMP/libc_tail.c" examples/tail/forward.c examples/tail/reverse.c examples/tail/read.c examples/tail/misc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_tail.bin" || fail "libc: tail が訳せない"
+run_qemu "$TMP/libc_tail.bin" "$TMP/libc_tail.log" grep '[exit 0]' 3
+grep -qx '==> a.txt <==' "$TMP/libc_tail.log" || fail "libc: tail の見出しが違う"
+grep -qx 'a3' "$TMP/libc_tail.log" || fail "libc: tail -n 2 の最終行が違う"
+grep -qx 'b2' "$TMP/libc_tail.log" || fail "libc: tail -n 2 の b.txt が違う"
+if grep -qx 'a1' "$TMP/libc_tail.log"; then fail "libc: tail が1行目まで出した"; fi
+echo "ok: libc: tail -n 2"
+
+# tail -r (逆順) と旧形式 +2 (2行目から)
+sed 's/argv\[1\] = "-n"/argv[1] = "-r"/; s/argv\[2\] = "2"/argv[2] = "a.txt"/; s/argv\[3\] = "a.txt"/argv[3] = NULL/; s/kosaba_init(5/kosaba_init(3/; s/tail_main(5/tail_main(3/' "$TMP/libc_tail.c" > "$TMP/libc_tail2.c"
+"$IWAC" --bare -I libc -I examples/tail "$TMP/libc_tail2.c" examples/tail/forward.c examples/tail/reverse.c examples/tail/read.c examples/tail/misc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_tail2.bin" || fail "libc: tail -r が訳せない"
+run_qemu "$TMP/libc_tail2.bin" "$TMP/libc_tail2.log" grep '[exit 0]' 3
+grep -a -A2 -x 'a3' "$TMP/libc_tail2.log" | grep -qx 'a2' || fail "libc: tail -r の順序が違う"
+echo "ok: libc: tail -r"
+
+# tail の KosabaOS 向け ELF が組める
+"$IWAC" -I libc examples/tail/tail.c examples/tail/forward.c examples/tail/reverse.c examples/tail/read.c examples/tail/misc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_tail.elf" || fail "libc: tail の KosabaOS 向け ELF が出ない"
+[ "$(head -c 4 "$TMP/libc_tail.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: tail の出力が ELF ではない"
+echo "ok: libc: tail の KosabaOS 向け ELF"
+
+# 関数マクロの検証 (設計は doc/function-macros.md)
+cat > "$TMP/libc_macro.c" <<'EOF'
+#include <stdio.h>
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define TWICE(x) ((x) + (x))
+#define ARG(units, forward) { \
+    off = (units); \
+    style = (forward); \
+}
+#define A B
+#define B 42
+int main(void) {
+    int off;
+    int style;
+    ARG(512, 3);
+    printf("%d %d %d %d %d\n", MAX(3, 7), TWICE(MAX(2, 5)), off, style, A);
+    return 0;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/libc_macro.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c "$TMP/libc_memio.c" > "$TMP/libc_macro.bin" || fail "libc: 関数マクロが訳せない"
+run_qemu "$TMP/libc_macro.bin" "$TMP/libc_macro.log" grep '[exit 0]' 3
+grep -qx '7 10 512 3 42' "$TMP/libc_macro.log" || fail "libc: 関数マクロの結果が違う"
+echo "ok: libc: 関数マクロ"
 
 
 # malloc 一族 (段4)。土台は匿名 mmap で、検証側は

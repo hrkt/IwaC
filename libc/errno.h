@@ -20,6 +20,8 @@
 #define EINVAL 22
 #define ENOSPC 28
 #define ERANGE 34
+#define ESPIPE 29
+#define ENOSYS 78
 
 /* extern ではなく仮定義で宣言する (iwac は
  * extern 宣言と定義が同じ TU にあると未代入

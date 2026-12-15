@@ -17,6 +17,10 @@ libc の関数の仕様を、使う側から見た形で書く場所。
 
 - [printf.md](printf.md) — printf 一族
 - [fopen.md](fopen.md) — FILE 入出力
+- [tail.md](tail.md) — tail コマンド
+- [strlcpy.md](strlcpy.md) — strlcpy / strlcat
+- [sleep.md](sleep.md) — sleep
+- [mmap.md](mmap.md) — mmap / munmap
 
 残り: malloc 一族、stat、getopt、err/warn、
 fmt_scaled、string、ctype、open/read/write。

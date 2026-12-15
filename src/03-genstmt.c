@@ -492,6 +492,9 @@ static int gen_stmt(int node) {
          * 結果は捨てる */
         return gen_expr(node);
     }
+    if (kind == NODE_NUM) {
+        return 1;  /* 空の本体 while (...) ; */
+    }
     if (kind == NODE_DECL) {
         /* 配列の宣言: 置き場所はコンパイラが静的に確保する
          * だけなので、実行時のコードは何も出ない */
@@ -954,7 +957,9 @@ static int gen_stmt(int node) {
         int body = node_rhs[node];
         for (int s = body; s != -1; s = node_next[s]) {
             if (node_kind[s] == NODE_FORSTEP) {
-                apply_patches(loop_cont_head[loop_depth], nasm);
+                if (!cont_done)
+                    apply_patches(loop_cont_head[loop_depth],
+                                  nasm);
                 cont_done = 1;
                 if (!gen_stmt(node_val[s]))
                     return 0;
@@ -2148,7 +2153,17 @@ static int gen_program(void) {
     if (!obj_mode) {
         for (int f = 0; f < nfunc; f++) {
             if (func_called[f] && !func_has_body[f]) {
-                errmsg = "定義のない関数が呼ばれています (宣言だけの関数です)";
+                static char undef_msg[96];
+                char *pre = "定義のない関数が呼ばれています: ";
+                int m = 0;
+                while (pre[m] != '\0') {
+                    undef_msg[m] = pre[m];
+                    m++;
+                }
+                for (int k = 0; k < func_name_len[f] && m < 94; k++)
+                    undef_msg[m++] = func_names[f * 32 + k];
+                undef_msg[m] = '\0';
+                errmsg = undef_msg;
                 return 0;
             }
         }
