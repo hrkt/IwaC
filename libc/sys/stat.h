@@ -1,13 +1,9 @@
 /* sys/stat.h -- ファイルの情報 (設計は doc/libc.md)
  *
- * KosabaOS に stat 系のシステムコールは無いので、
- * fstat は lseek で末尾位置を測る代用実装。
- * 取れるのは st_size と、通常ファイルかどうか
- * (st_mode の S_IFREG) だけ。コンソールや
- * パイプでは lseek が失敗するので、fstat は
- * 成功しても S_ISREG が立たない形にする
- * (呼び出し側は読んで数える側に落ちる)。
- * 時刻や所有者は 0 のまま。
+ * KosabaOS の stat 系システムコール
+ * (64 = fstat、65 = stat) を受けて埋める。
+ * 種類・モード・大きさ・更新時刻・inode 相当が
+ * 取れる。所有者は 0 のまま。
  */
 #ifndef SYS_STAT_H
 #define SYS_STAT_H
@@ -39,5 +35,7 @@ struct stat {
 };
 
 int fstat(int fd, struct stat *sb);
+int stat(char *path, struct stat *sb);
+int lstat(char *path, struct stat *sb);
 
 #endif
