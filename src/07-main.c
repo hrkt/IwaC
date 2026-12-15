@@ -125,6 +125,13 @@ static void print_stats(int src_len) {
     stats_line("insts", nasm);
     stats_line("relocs", obj_nreloc);
     stats_line("dfaddr", dfaddr_n);
+    stats_line("defs", ndef - ndef_base);
+    stats_line("labels", nlabels);
+    stats_line("econ", necon);
+    stats_line("sl", nsl);
+    stats_line("inls", inl_ninst);
+    stats_line("xloops", xform_nloops);
+    stats_line("xmods", xform_nmods);
 }
 
 int main(int argc, char **argv) {

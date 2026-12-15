@@ -4023,32 +4023,56 @@ capmax() {
 capmax2() {
     awk -v k="$1" '$1 == "stats" && $2 == k { if ($4 > m) m = $4 } END { print m + 0 }' "$TMP"/cap-*.txt "$TMP/cap-all.txt"
 }
+# frag プリセットの上限を src/01-head.c の caps_apply から読む。
+# 表がポインタ化 (v65) されて以来、旧来の配列宣言を grep する
+# 形では上限が取れず「/ ?」になっていた (2026-12-16 修正)
 capof() {
-    grep -o "$1" "$2" | head -1 | grep -o '[0-9]\+'
+    awk -v v="$1" '
+        /PRESET_FRAG/ { infrag = 1 }
+        /PRESET_BIG/ { infrag = 0 }
+        infrag && $0 ~ v " = [0-9]" {
+            line = $0
+            sub(".*" v " = ", "", line)
+            sub(";.*", "", line)
+            print line
+            exit
+        }' src/01-head.c
 }
 capline() {
-    if [ -n "$3" ]; then
-        echo "capacity: $1 $2 / $3 (余り $(( $3 - $2 )))"
+    # 使用量が上限の 9 割を超えたら警告を付ける (合否にはしない。
+    # 上限に当たる前に気づくための表示)
+    if [ -n "$3" ] && [ "$3" -gt 0 ]; then
+        pct=$(( $2 * 100 / $3 ))
+        warn=""
+        if [ "$pct" -ge 90 ]; then warn="  <-- 上限の ${pct}%"; fi
+        echo "capacity: $1 $2 / $3 (余り $(( $3 - $2 )), ${pct}%)$warn"
     else
         echo "capacity: $1 $2 / ?"
     fi
 }
-echo "--- 容量レポート (使用量 / 上限 / 余り) ---"
-capline src "$(capmax src)" "$(capof 'src_buf\[[0-9]*\]' src/05-input.c)"
-capline exp "$(capmax exp)" "$(capof 'exp_buf\[[0-9]*\]' src/06-preproc.c)"
-capline nodes "$(capmax nodes)" "$(capof 'node_kind\[[0-9]*\]' src/02-parse.c)"
-capline vars "$(capmax vars)" "$(capof 'var_etype\[[0-9]*\]' src/02-parse.c)"
-capline funcs "$(capmax funcs)" "$(capof 'func_names\[[0-9]*\]' src/02-parse.c)"
-capline arrays "$(capmax arrays)" "$(capof 'arr_etype\[[0-9]*\]' src/02-parse.c)"
-capline sigs "$(capmax sigs)" "$(capof 'sig_ret_etype\[[0-9]*\]' src/02-parse.c)"
-capline arrinit "$(capmax arrinit)" "$(capof 'arr_init_pool\[[0-9]\+\]' src/02-parse.c)"
-capline strings "$(capmax strings)" "$(capof 'str_off\[[0-9]*\]' src/02-parse.c)"
-capline strbytes "$(capmax2 strings)" "$(capof 'str_pool\[[0-9]*\]' src/02-parse.c)"
-capline typedefs "$(capmax typedefs)" "$(capof 'ntdef >= [0-9]*' src/02b-decl.c)"
-capline structs "$(capmax structs)" "$(capof 'nstag >= [0-9]*' src/02b-decl.c)"
-capline insts "$(capmax insts)" "$(capof 'asm_op\[[0-9]*\]' src/03-gen.c)"
-capline relocs "$(capmax relocs)" "$(capof 'obj_reloc_site\[[0-9]*\]' src/03-gen.c)"
-capline dfaddr "$(capmax dfaddr)" "$(capof 'dfaddr_site\[[0-9]*\]' src/03-gen.c)"
+echo "--- 容量レポート (frag 上限に対する使用量 / 上限 / 余り) ---"
+capline src "$(capmax src)" "$(capof cap_src)"
+capline exp "$(capmax exp)" "$(capof cap_src)"
+capline nodes "$(capmax nodes)" "$(capof cap_nodes)"
+capline vars "$(capmax vars)" "$(capof cap_vars)"
+capline funcs "$(capmax funcs)" "$(capof cap_funcs)"
+capline arrays "$(capmax arrays)" "$(capof cap_arrs)"
+capline sigs "$(capmax sigs)" "$(capof cap_sigs)"
+capline arrinit "$(capmax arrinit)" "$(capof cap_arrpool)"
+capline strings "$(capmax strings)" "$(capof cap_strs)"
+capline strbytes "$(capmax2 strings)" "$(capof cap_strpool)"
+capline typedefs "$(capmax typedefs)" "64"
+capline structs "$(capmax structs)" "32"
+capline insts "$(capmax insts)" "$(capof cap_insts)"
+capline relocs "$(capmax relocs)" "$(capof cap_relocs)"
+capline dfaddr "$(capmax dfaddr)" "$(capof cap_dfaddr)"
+capline defs "$(capmax defs)" "$(capof cap_defs)"
+capline labels "$(capmax labels)" "$(capof cap_labels)"
+capline econ "$(capmax econ)" "$(capof cap_econ)"
+capline sl "$(capmax sl)" "$(capof cap_sl)"
+capline inls "$(capmax inls)" "$(capof cap_inls)"
+capline xloops "$(capmax xloops)" "$(capof cap_xloops)"
+capline xmods "$(capmax xmods)" "$(capof cap_xmods)"
 
 # --- libdashi: 共通関数の束 ---
 # ホストで小さなテストプログラムと一緒に組み、出力を見る
