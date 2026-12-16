@@ -5,7 +5,7 @@
 //
 // 使い方 (KosabaOS 用 ELF):
 //   iwac -I libc examples/hello-libc.c \
-//        libc/stdio.c libc/string.c libc/kosaba_io.c > hello.elf
+//        libc/stdio.c libc/string.c libc/malloc.c libc/kosaba_io.c > hello.elf
 // できた hello.elf を KosabaOS で run すると
 // コンソールに Hello, World! と出る。
 
