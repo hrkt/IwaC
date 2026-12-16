@@ -1,3 +1,13 @@
+## 2026-12-16: libc に fts
+
+ls 移植の土台として、BSD の fts(3) のうち
+ls が使う範囲 (fts_open / fts_read /
+fts_children / fts_set / fts_close) を
+libc/fts.c に入れた。fts_open で木を全部作って
+子リストを並べ替え、fts_read は先行順に返す。
+シンボリックリンクが無いため FTS_LOGICAL 等は
+受け付けるだけ。man/fts.md 付き。
+
 ## 2026-12-16: libc に opendir / readdir
 
 ls 移植の土台として、libc に dirent 一式

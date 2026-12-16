@@ -6525,6 +6525,52 @@ grep -qx 'errno 2' "$TMP/libc_dirent.log" || fail "libc: opendir の ENOENT が�
 grep -qx 'octal 8 32768' "$TMP/libc_dirent.log" || fail "libc: 8進リテラルが違う"
 echo "ok: libc: opendir / readdir / closedir"
 
+# fts (ls 移植の土台。木を辿って子リストを返す)
+cat > "$TMP/libc_fts.c" <<'EOF'
+#include <stdio.h>
+#include <fts.h>
+#include <string.h>
+static int cmp(const FTSENT **a, const FTSENT **b) {
+    return strcmp((*a)->fts_name, (*b)->fts_name);
+}
+int main(void) {
+    char *argv[3];
+    FTS *f;
+    FTSENT *p;
+    FTSENT *q;
+    argv[0] = "/d";
+    argv[1] = "/nope";
+    argv[2] = NULL;
+    f = fts_open(argv, FTS_PHYSICAL, cmp);
+    if (f == NULL) {
+        printf("fts_open failed\n");
+        return 1;
+    }
+    for (q = fts_children(f, 0); q != NULL; q = q->fts_link)
+        printf("root %s %d %d\n", q->fts_name, q->fts_info, q->fts_errno);
+    while ((p = fts_read(f)) != NULL) {
+        printf("read %s %d %d %s\n", p->fts_name, p->fts_info,
+               p->fts_level, p->fts_path);
+        if (p->fts_info == FTS_D && p->fts_level == 0) {
+            for (q = fts_children(f, 0); q != NULL; q = q->fts_link)
+                printf("child %s %d\n", q->fts_name, q->fts_info);
+            fts_set(f, p, FTS_SKIP);
+        }
+    }
+    fts_close(f);
+    return 0;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/libc_fts.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/malloc.c libc/dirent.c libc/fts.c "$TMP/libc_memio.c" > "$TMP/libc_fts.bin" || fail "libc: fts の検証が訳せない"
+run_qemu "$TMP/libc_fts.bin" "$TMP/libc_fts.log" grep '[exit 0]' 3
+grep -qx 'root /d 1 0' "$TMP/libc_fts.log" || fail "libc: fts の根 (ディレクトリ) が違う"
+grep -qx 'root /nope 10 2' "$TMP/libc_fts.log" || fail "libc: fts の根 (無いパス) が違う"
+grep -qx 'child a.txt 8' "$TMP/libc_fts.log" || fail "libc: fts の子 (ファイル) が違う"
+grep -qx 'child sub 10' "$TMP/libc_fts.log" || fail "libc: fts の子 (stat できない) が違う"
+grep -qx 'read /d 6 0 /d' "$TMP/libc_fts.log" || fail "libc: fts の後始末 (FTS_DP) が違う"
+if grep -qx 'read a.txt 8 1 /d/a.txt' "$TMP/libc_fts.log"; then fail "libc: fts の FTS_SKIP が効いていない"; fi
+echo "ok: libc: fts_open / fts_read / fts_children"
+
 # 関数マクロの検証 (設計は doc/function-macros.md)
 cat > "$TMP/libc_macro.c" <<'EOF'
 #include <stdio.h>
