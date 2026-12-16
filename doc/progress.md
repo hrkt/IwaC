@@ -1,3 +1,15 @@
+## 2026-12-16: libc に opendir / readdir
+
+ls 移植の土台として、libc に dirent 一式
+(opendir / readdir / closedir / rewinddir) を
+入れた。OS の readdir (7) は番号指定で 1 件ずつ
+取る形なので、DIR はパスと次の番号を持つ。
+実装は libc/dirent.c、OS 側の口は
+kosaba_io.c の kosaba_readdir。man/dirent.md 付き。
+割り切り (列挙中の増減で番号がずれる、名前は
+31 バイトまで、"." と ".." は出ない) は
+man ページに明記した。
+
 ## 2026-12-16: tail 移植と関数マクロ
 
 OpenBSD の usr.bin/tail (2008 年頃の版、

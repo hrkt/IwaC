@@ -1145,9 +1145,20 @@ static int parse_number_value(void) {
     /* v25: 上限を int の範囲まで広げた (大きな数は生成が
      * auipc + addi の組み合わせで作る)。接尾辞 (u / l の
      * 並び) は読み捨てる */
+    /* 0 で始まる数字の並びは8進数 (C の決まり)。
+     * 長らく10進として読んでいたため、sys/stat.h の
+     * S_IFREG (0100000) や cat の 0100 が違う値に
+     * なっていた (2026-12-16、dirent 移植で発覚) */
     long value = 0;
+    int base = 10;
+    if (cur[0] == '0' && is_digit(cur[1]))
+        base = 8;
     while (is_digit(*cur)) {
-        value = value * 10 + (*cur - '0');
+        if (base == 8 && *cur >= '8') {
+            errmsg = "8進数に 8 と 9 は使えません";
+            return -1;
+        }
+        value = value * base + (*cur - '0');
         if (value > 2147483647L) {
             errmsg = "数字が大きすぎます";
             return -1;

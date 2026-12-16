@@ -13,6 +13,7 @@
  *   munmap -> 25
  *   fstat  -> 64
  *   stat   -> 65 (lstat も同じ口)
+ *   opendir/readdir -> 7 (番号指定で 1 件ずつ)
  *
  * OS は失敗を -1 で返すだけで理由を分けない
  * ので、errno は呼び出しの種類から大まかに
@@ -30,6 +31,8 @@
 #include <sys/stat.h>
 #include <sys/event.h>
 #include <stdlib.h>
+#include <string.h>
+#include <dirent.h>
 
 long write(int fd, void *buf, size_t count) {
     long n;
@@ -222,4 +225,12 @@ int kevent(int kq, struct kevent *changelist, int nchanges,
            struct kevent *eventlist, int nevents, void *timeout) {
     errno = ENOSYS;
     return -1;
+}
+
+
+/* ディレクトリ列挙の OS 側の口 (libc/dirent.c が使う)。
+ * 戻り値は OS のまま: 1 = ファイル、2 = ディレクトリ、
+ * 0 = 終わり、-1 = そのディレクトリは無い */
+int kosaba_readdir(int index, char *name, char *path) {
+    return syscall3(7, index, name, path);
 }

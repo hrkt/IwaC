@@ -8,5 +8,6 @@
 
 typedef long off_t;
 typedef long time_t;
+typedef long ino_t;
 
 #endif

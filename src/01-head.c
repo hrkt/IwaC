@@ -1300,9 +1300,13 @@ static void caps_apply(int preset) {
         /* cap_nodes は v75 (代入式ほか) で断片 TU の
          * ノードが 10,265 (02-parse) になり 10,240 を
          * 超えたので 10,752 へ。cat 移植で 10,784 に
-         * なり 10,752 を超えたので 11,264 へ (実測に
-         * 合わせる v65 の流儀) */
-        cap_nodes = 11264;
+         * なり 10,752 を超えたので 11,264 へ。8進
+         * リテラル (2026-12-16) で 11,277 になり
+         * 超えたので 11,776 へ。文字列の置き場も
+         * 8,200 になり 8,192 を超えたので 12,288 へ。
+         * 数字の引き上げはここまでが限界に近く、
+         * 次は doc/caps-growth.md の動的成長へ進む */
+        cap_nodes = 11776;
         /* cap_vars は v73 (スコープ) で断片 TU の
          * 変数が 820 (02b-decl) になり 768 を超えた
          * ので 896 へ (実測に合わせる v65 の流儀) */
@@ -1310,7 +1314,7 @@ static void caps_apply(int preset) {
         cap_labels = 256;
         cap_arrs = 192; cap_arrpool = 1024; cap_fref = 512;
         cap_fpbits = 512; cap_econ = 32; cap_sl = 64;
-        cap_defs = 18; cap_strpool = 8192; cap_strs = 256;
+        cap_defs = 18; cap_strpool = 12288; cap_strs = 256;
         /* cap_insts は代数的恒等式の簡約 (定数の
          * 結合、断片 TU の命令 22,772) と帰納変数
          * の除去 (同 23,095) が両方入ると 23,636

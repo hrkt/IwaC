@@ -5835,8 +5835,33 @@ int munmap(void *addr, unsigned long length) {
 /* tail 用の受け口: stat は失敗、sleep は即戻り、
  * kqueue は無い (利用側が sleep 経路へ落ちる) */
 int stat(char *path, void *sb) {
+    int *mode;
+    mode = (int *)((char *)sb + 16);
+    if (strcmp(path, "/d") == 0) {
+        *mode = 16877;      /* 0040755 */
+        return 0;
+    }
+    if (strcmp(path, "/d/a.txt") == 0) {
+        *mode = 33188;      /* 0100644 */
+        return 0;
+    }
     errno = ENOENT;
     return -1;
+}
+
+/* dirent 用の受け口: /d に a.txt と sub がある */
+int kosaba_readdir(int index, char *name, char *path) {
+    if (strcmp(path, "/d") != 0)
+        return -1;
+    if (index == 0) {
+        strcpy(name, "a.txt");
+        return 1;
+    }
+    if (index == 1) {
+        strcpy(name, "sub");
+        return 2;
+    }
+    return 0;
 }
 
 unsigned int sleep(unsigned int seconds) {
@@ -6458,6 +6483,47 @@ echo "ok: libc: tail -r"
 "$IWAC" -I libc examples/tail/tail.c examples/tail/forward.c examples/tail/reverse.c examples/tail/read.c examples/tail/misc.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_tail.elf" || fail "libc: tail の KosabaOS 向け ELF が出ない"
 [ "$(head -c 4 "$TMP/libc_tail.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: tail の出力が ELF ではない"
 echo "ok: libc: tail の KosabaOS 向け ELF"
+
+# opendir / readdir / closedir (ls 移植の土台)
+cat > "$TMP/libc_dirent.c" <<'EOF'
+#include <stdio.h>
+#include <dirent.h>
+#include <errno.h>
+int main(void) {
+    DIR *d;
+    struct dirent *e;
+    d = opendir("/d");
+    if (d == NULL) {
+        printf("opendir failed\n");
+        return 1;
+    }
+    while ((e = readdir(d)) != NULL)
+        printf("%s %d %d\n", e->d_name, e->d_type, e->d_namlen);
+    rewinddir(d);
+    e = readdir(d);
+    printf("again %s\n", e->d_name);
+    closedir(d);
+    if (opendir("/d/a.txt") != NULL)
+        printf("notdir accepted\n");
+    else
+        printf("errno %d\n", errno);
+    printf("octal %d %d\n", 010, 0100000);
+    if (opendir("/nope") != NULL)
+        printf("missing accepted\n");
+    else
+        printf("errno %d\n", errno);
+    return 0;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/libc_dirent.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/malloc.c libc/dirent.c "$TMP/libc_memio.c" > "$TMP/libc_dirent.bin" || fail "libc: dirent の検証が訳せない"
+run_qemu "$TMP/libc_dirent.bin" "$TMP/libc_dirent.log" grep '[exit 0]' 3
+grep -qx 'a.txt 8 5' "$TMP/libc_dirent.log" || fail "libc: readdir のファイルが違う"
+grep -qx 'sub 4 3' "$TMP/libc_dirent.log" || fail "libc: readdir のディレクトリが違う"
+grep -qx 'again a.txt' "$TMP/libc_dirent.log" || fail "libc: rewinddir が効いていない"
+grep -qx 'errno 20' "$TMP/libc_dirent.log" || fail "libc: opendir の ENOTDIR が違う"
+grep -qx 'errno 2' "$TMP/libc_dirent.log" || fail "libc: opendir の ENOENT が違う"
+grep -qx 'octal 8 32768' "$TMP/libc_dirent.log" || fail "libc: 8進リテラルが違う"
+echo "ok: libc: opendir / readdir / closedir"
 
 # 関数マクロの検証 (設計は doc/function-macros.md)
 cat > "$TMP/libc_macro.c" <<'EOF'
