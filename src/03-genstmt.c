@@ -2045,8 +2045,14 @@ static int gen_all(void) {
                 }
             }
             if (flush_f >= 0 || flush_decl >= 0) {
+                /* main の戻り値は a0。flush 呼び出しで
+                 * 壊れるので退避する (2026-12-17、
+                 * 式評価の残り t1 を退避していたため
+                 * printf の戻り文字数が終了ステータスに
+                 * なっていた。行き先指定で return が
+                 * a0 直行になって顕在化) */
                 asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
-                asm_push(OP_SD, 0, REG_SP, REG_T1, 0);
+                asm_push(OP_SD, 0, REG_SP, REG_A0, 0);
                 /* オブジェクト出力 (v31) では、この
                  * ファイルに flush が無くても呼び出し
                  * の形を残す (相手は別ファイルかも
@@ -2060,10 +2066,9 @@ static int gen_all(void) {
                     obj_flush_site = nasm - 1;
                 asm_push(OP_LD, REG_A0, REG_SP, 0, 0);
                 asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
-            } else {
-                /* mv a0, t1 -- main の戻り値がステータス */
-                asm_push(OP_ADDI, REG_A0, REG_T1, 0, 0);
             }
+            /* flush が無ければ a0 の main の戻り値が
+             * そのままステータスになる */
         }
     }
     if (target_kosaba) {

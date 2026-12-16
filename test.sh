@@ -6250,6 +6250,22 @@ grep -qx '       3       6      28 total' "$TMP/libc_wc.log" || fail "libc: wc �
 grep -qx '\[exit 0\]' "$TMP/libc_wc.log" || fail "libc: wc の終了ステータスが違う"
 echo "ok: libc: wc (2 ファイル + total)"
 
+# 終了ステータスは main の戻り値 (printf の戻り文字数
+# 14 ではない。2026-12-17、入口が t1 を退避していた)
+cat > "$TMP/libc_exit.c" <<'EOF'
+#include <stdio.h>
+int main(void) {
+    printf("Hello, World!\n");
+    return 7;
+}
+EOF
+# 入口は main の戻り値 a0 を退避して flush 後に戻す
+# (sd a0 / ld a0)。t1 (6) の退避に戻っていないこと
+"$IWAC" --asari -I libc "$TMP/libc_exit.c" libc/stdio.c libc/string.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_exit.asari" || fail "libc: 終了ステータスの検証が訳せない"
+sed -n '6,13p' "$TMP/libc_exit.asari" | grep -qx 'i sd 0 2 10 0' || fail "libc: 入口が main の戻り値 a0 を退避していない"
+sed -n '6,13p' "$TMP/libc_exit.asari" | grep -qx 'i ld 10 2 0 0' || fail "libc: 入口が main の戻り値 a0 を戻していない"
+echo "ok: libc: 終了ステータスは main の戻り値"
+
 # fmt_scaled (util.h) の単体確認
 cat > "$TMP/libc_fmt.c" <<'EOF'
 #include <stdio.h>
