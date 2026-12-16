@@ -1646,7 +1646,7 @@ static int list_needs_stack(int head) {
  *       レジスタ宛なら load を消す (dead reload)
  *   (3) 別レジスタ宛なら load を mv に替える (forwarding)
  *   (4) load した値をそのまま同じスロットへ戻す store を消す
- * 消す命令は asm_op を -1 にして印を付け、最後に圧縮する。
+ * 消す命令は asm_op を OP_DELETED にして印を付け、最後に圧縮する。
  * 分岐・ジャンプの飛び先は絶対命令番号なので、圧縮の前に
  * 「消えた命令の数」を差し引いて付け替える。命令番号を
  * 握る者は飛び先の他に func_entry[]、dfaddr_site[]、
@@ -1698,12 +1698,12 @@ static int peep_is_barrier(int op) {
     return op == OP_JAL || op == OP_JALR || op == OP_ECALL;
 }
 
-/* 位置 pos より前に消えた (asm_op が -1 の) 命令の数 */
+/* 位置 pos より前に消えた (asm_op が OP_DELETED の) 命令の数 */
 static int peep_deleted_before(int pos) {
     int c = 0;
     int i;
     for (i = 0; i < pos; i++)
-        if (asm_op[i] < 0)
+        if (asm_op[i] == OP_DELETED)
             c = c + 1;
     return c;
 }
@@ -1748,15 +1748,15 @@ static void peep_run(void) {
     }
     if (obj_flush_site >= 0)
         peep_settgt(obj_flush_site);
-    /* 2. パターンの適用 (削除は asm_op = -1 の印で) */
+    /* 2. パターンの適用 (削除は asm_op = OP_DELETED の印で) */
     for (i = 0; i < nasm; i++) {
         int op = asm_op[i];
-        if (op < 0)
+        if (op == OP_DELETED)
             continue;
         /* (1) nop move */
         if (op == OP_ADDI && asm_rd[i] == asm_rs1[i] &&
             asm_imm[i] == 0 && !peep_istgt(i)) {
-            asm_op[i] = -1;
+            asm_op[i] = (char)OP_DELETED;
             continue;
         }
         /* (2)(3) store の後の同じスロットへの load */
@@ -1769,7 +1769,7 @@ static void peep_run(void) {
                 wop = OP_LW;
             for (j = i + 1; j < nasm && j <= i + 6; j++) {
                 int jop = asm_op[j];
-                if (jop < 0)
+                if (jop == OP_DELETED)
                     continue;
                 if (peep_istgt(j))
                     break;
@@ -1778,7 +1778,7 @@ static void peep_run(void) {
                 if (jop == wop && asm_rs1[j] == base &&
                     asm_imm[j] == off) {
                     if (asm_rd[j] == src) {
-                        asm_op[j] = -1;  /* dead reload */
+                        asm_op[j] = (char)OP_DELETED;  /* dead reload */
                     } else {
                         /* forwarding: load を mv に替える */
                         asm_op[j] = OP_ADDI;
@@ -1804,7 +1804,7 @@ static void peep_run(void) {
                 wop = OP_SW;
             for (j = i + 1; j < nasm && j <= i + 4; j++) {
                 int jop = asm_op[j];
-                if (jop < 0)
+                if (jop == OP_DELETED)
                     continue;
                 if (peep_istgt(j))
                     break;
@@ -1812,7 +1812,7 @@ static void peep_run(void) {
                     break;
                 if (jop == wop && asm_rs1[j] == base &&
                     asm_rs2[j] == rd && asm_imm[j] == off) {
-                    asm_op[j] = -1;
+                    asm_op[j] = (char)OP_DELETED;
                     break;
                 }
                 if (peep_is_store(jop))
@@ -1851,7 +1851,7 @@ static void peep_run(void) {
     {
         int w = 0;
         for (i = 0; i < nasm; i++) {
-            if (asm_op[i] < 0)
+            if (asm_op[i] == OP_DELETED)
                 continue;
             if (w != i) {
                 asm_op[w] = asm_op[i];

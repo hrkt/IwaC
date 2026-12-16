@@ -169,6 +169,13 @@ static int OP_SRAIW = 73;     /* sraiw (v60): funct3 は 5、
  * gen_program にある)。op / rd / rs1 / rs2 は
  * 小さい値しか入らないので char にして、増量の
  * 対価 (imm と patch_next の増分) を払った */
+/* peephole が消す命令の印。asm_op は char の表で、
+ * iwac の char は符号なし 8 ビットなので -1 は
+ * 255 になって負数判定が効かない (2026-12-17、
+ * ゲスト iwac が消したはずの命令を wfi として
+ * 残し、生成物が fault して発覚)。op の実値
+ * (最大 73) と重ならない 127 を使う */
+static int OP_DELETED = 127;
 static char *asm_op;
 static char *asm_rd;
 static char *asm_rs1;

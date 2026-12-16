@@ -1,3 +1,15 @@
+## 2026-12-17: peephole の削除印がゲスト iwac で効かない不具合
+
+ゲスト iwac で libc hello を組むと生成物が
+illegal instruction で fault する件。peephole
+が消す命令の印に asm_op = -1 を使っていたが、
+asm_op は char の表で、iwac の char は符号なし
+8 ビットのため、iwac で組んだ iwac では -1 が
+255 になって負数判定が効かず、消したはずの
+命令が圧縮されずに残り、符号化の既定値 wfi
+として出ていた。印を OP_DELETED = 127 に
+変えた。ホスト生成物は修正前とバイト一致。
+
 ## 2026-12-17: stat_copy の st_blksize 化けを修正
 
 KosabaOS 側の検証で cat が malloc に失敗する

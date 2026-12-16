@@ -426,6 +426,7 @@ int init_zero_elem(int base, int mi, int idx, int tail);
 int init_chain_store(int tail, int elem, int val);
 int OP_LUI;
 int OP_ADDI;
+int OP_DELETED;
 int OP_ADD;
 int OP_SUB;
 int OP_SB;
