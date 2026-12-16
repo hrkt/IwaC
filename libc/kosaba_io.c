@@ -33,6 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <dirent.h>
+#include <stdint.h>
 
 long write(int fd, void *buf, size_t count) {
     long n;
@@ -160,9 +161,14 @@ int munmap(void *addr, size_t length) {
 /* カーネル固定レイアウト64バイトを struct stat へ
  * 写す (doc/stat-design.md 段2) */
 static void stat_copy(struct stat *sb, char *k) {
-    unsigned int *w;
+    /* iwac の unsigned int は 8 バイトなので、
+     * 4 バイト単位で読むには uint32_t を使う。
+     * unsigned int * で w[10] と書くと 80 バイト目を
+     * 読んで st_blksize が化ける (2026-12-17、
+     * cat が malloc に失敗して発覚) */
+    uint32_t *w;
     unsigned long *q;
-    w = (unsigned int *)k;
+    w = (uint32_t *)k;
     q = (unsigned long *)k;
     sb->st_dev = w[8];
     sb->st_ino = q[3];

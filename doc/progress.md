@@ -1,3 +1,13 @@
+## 2026-12-17: stat_copy の st_blksize 化けを修正
+
+KosabaOS 側の検証で cat が malloc に失敗する
+件。原因は libc/kosaba_io.c の stat_copy が
+カーネル固定レイアウトを unsigned int * で
+読んでいたこと。iwac の unsigned int は
+8 バイトなので w[10] は 80 バイト目を読み、
+st_blksize が化けた値になっていた。
+uint32_t * で読む形に直した。
+
 ## 2026-12-16: libc に fts
 
 ls 移植の土台として、BSD の fts(3) のうち
