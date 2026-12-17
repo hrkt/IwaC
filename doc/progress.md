@@ -2972,3 +2972,11 @@ libdashi.c を足し、分割では .iwo をつなぐ。
   子の stat を取らず種類は readdir で決める
 - test.sh に fts_open 直後の readdir 回数 0
   の確認を追加
+
+## 2026-12-18 バージョン 0.1.0
+
+- iwac と libc 共通のバージョン番号を付けた。
+  正本は VERSION、iwac --version と
+  libc/version.h はその写しで、test.sh が
+  一致を確認する。リリースノートは
+  CHANGELOG.md

@@ -76,6 +76,20 @@ if grep -q '^[[:space:]]*#' src/0*.c; then
 fi
 echo "ok: iwac 本体 (src/) にプリプロセッサ行が無い"
 
+# バージョンの一致: VERSION が正本で、iwac --version と
+# libc/version.h はその写し
+ver=$(cat VERSION)
+out=$("$IWAC" --version)
+if [ "$out" != "iwac $ver" ]; then
+    echo "FAIL: iwac --version ($out) が VERSION ($ver) と違う" >&2
+    exit 1
+fi
+if ! grep -q "#define IWAC_VERSION \"$ver\"" libc/version.h; then
+    echo "FAIL: libc/version.h が VERSION ($ver) と違う" >&2
+    exit 1
+fi
+echo "ok: バージョン $ver (VERSION / --version / libc)"
+
 fail() {
     echo "FAIL: $1" >&2
     exit 1
