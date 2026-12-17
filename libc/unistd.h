@@ -32,4 +32,14 @@ int optopt;
 int getopt(int argc, char **argv, char *optstring);
 unsigned int sleep(unsigned int seconds);
 
+/* ls 移植 (2026-12-17) で追加。
+ * isatty は fd_kind (syscall 19) 経由。
+ * getuid は通常ユーザ 1000 を返す (0 だと
+ * ls が root 扱いで自動 -A になるため)。
+ * readlink と pledge は実体が無い間の仮実装 */
+int isatty(int fd);
+uid_t getuid(void);
+long readlink(char *path, char *buf, size_t bufsize);
+int pledge(char *promises, char *execpromises);
+
 #endif

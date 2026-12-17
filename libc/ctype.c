@@ -48,3 +48,7 @@ int isascii(int c) {
 int toascii(int c) {
     return c & 127;
 }
+
+int isprint(int c) {
+    return c >= 32 && c < 127;
+}

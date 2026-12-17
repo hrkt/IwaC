@@ -24,5 +24,6 @@
 #define ULONG_MAX ((unsigned long)-1)
 #define SIZE_T_MAX ULONG_MAX
 #define SSIZE_MAX LONG_MAX
+#define PATH_MAX 1024
 
 #endif

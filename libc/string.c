@@ -150,3 +150,40 @@ size_t strlcat(char *dst, char *src, size_t size) {
     }
     return d + n;
 }
+
+/* strmode -- モードを "-rwxr-xr-x " の形にする
+ * (BSD)。bp は 12 バイト以上。最後は空白と
+ * 終端で、ls -l がそのまま印字する */
+void strmode(int mode, char *bp) {
+    int i;
+    char *perm;
+    if ((mode & 0170000) == 0040000)
+        bp[0] = 'd';
+    else if ((mode & 0170000) == 0120000)
+        bp[0] = 'l';
+    else if ((mode & 0170000) == 0020000)
+        bp[0] = 'c';
+    else if ((mode & 0170000) == 0060000)
+        bp[0] = 'b';
+    else if ((mode & 0170000) == 0010000)
+        bp[0] = 'p';
+    else if ((mode & 0170000) == 0140000)
+        bp[0] = 's';
+    else
+        bp[0] = '-';
+    perm = "rwxrwxrwx";
+    for (i = 0; i < 9; i++) {
+        if (mode & (0400 >> i))
+            bp[1 + i] = perm[i];
+        else
+            bp[1 + i] = '-';
+    }
+    if (mode & 04000)
+        bp[3] = (mode & 0100) ? 's' : 'S';
+    if (mode & 02000)
+        bp[6] = (mode & 0010) ? 's' : 'S';
+    if (mode & 01000)
+        bp[9] = (mode & 0001) ? 't' : 'T';
+    bp[10] = ' ';
+    bp[11] = 0;
+}

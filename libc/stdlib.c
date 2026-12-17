@@ -111,3 +111,42 @@ long strtol(char *s, char **endptr, int base) {
 long strtoll(char *s, char **endptr, int base) {
     return strtol(s, endptr, base);
 }
+
+/* 環境変数はまだ無い (ls 移植の段0) */
+char *getenv(char *name) {
+    return 0;
+}
+
+/* strtonum -- 範囲つきの数値変換 (OpenBSD)。
+ * 失敗したら errstrp に理由を入れて 0 */
+long long strtonum(char *nptr, long long minval,
+                   long long maxval, char **errstrp) {
+    char *end;
+    long v;
+    if (errstrp)
+        *errstrp = 0;
+    errno = 0;
+    v = strtol(nptr, &end, 10);
+    if (errno == ERANGE || v < minval || v > maxval) {
+        if (errstrp)
+            *errstrp = "out of range";
+        return 0;
+    }
+    if (end == nptr || *end != 0) {
+        if (errstrp)
+            *errstrp = "invalid";
+        return 0;
+    }
+    return v;
+}
+
+/* ブロック大きさの目安。環境変数 BLOCKSIZE は
+ * 読まず、512 固定 (ls -s の表示用) */
+char *getbsize(int *headerlenp, long *blocksizep) {
+    if (headerlenp)
+        *headerlenp = 0;
+    if (blocksizep)
+        *blocksizep = 512;
+    return 0;
+}
+

@@ -5841,6 +5841,10 @@ int stat(char *path, void *sb) {
         *mode = 16877;      /* 0040755 */
         return 0;
     }
+    if (strcmp(path, "/d/sub") == 0) {
+        *mode = 16877;      /* 0040755 */
+        return 0;
+    }
     if (strcmp(path, "/d/a.txt") == 0) {
         *mode = 33188;      /* 0100644 */
         return 0;
@@ -5876,6 +5880,15 @@ int kevent(int kq, void *changelist, int nchanges,
            void *eventlist, int nevents, void *timeout) {
     return -1;
 }
+
+/* ls 用の受け口 */
+int isatty(int fd) { return 0; }
+int getuid(void) { return 1000; }
+long readlink(char *path, char *buf, unsigned long bufsize) {
+    return -1;
+}
+int pledge(char *promises, char *execpromises) { return 0; }
+int ioctl(int fd, unsigned long request, ...) { return -1; }
 EOF
 cat > "$TMP/libc_hello.c" <<'EOF'
 #include <stdio.h>
@@ -6582,10 +6595,36 @@ run_qemu "$TMP/libc_fts.bin" "$TMP/libc_fts.log" grep '[exit 0]' 3
 grep -qx 'root /d 1 0' "$TMP/libc_fts.log" || fail "libc: fts の根 (ディレクトリ) が違う"
 grep -qx 'root /nope 10 2' "$TMP/libc_fts.log" || fail "libc: fts の根 (無いパス) が違う"
 grep -qx 'child a.txt 8' "$TMP/libc_fts.log" || fail "libc: fts の子 (ファイル) が違う"
-grep -qx 'child sub 10' "$TMP/libc_fts.log" || fail "libc: fts の子 (stat できない) が違う"
+grep -qx 'child sub 1' "$TMP/libc_fts.log" || fail "libc: fts の子 (ディレクトリ) が違う"
 grep -qx 'read /d 6 0 /d' "$TMP/libc_fts.log" || fail "libc: fts の後始末 (FTS_DP) が違う"
 if grep -qx 'read a.txt 8 1 /d/a.txt' "$TMP/libc_fts.log"; then fail "libc: fts の FTS_SKIP が効いていない"; fi
 echo "ok: libc: fts_open / fts_read / fts_children"
+
+# ls 移植 (段0)。/d の中身を -1 と -l で出す
+cat > "$TMP/libc_ls.c" <<'EOF'
+#include <stdio.h>
+void kosaba_init(int argc, char **argv);
+int ls_main(int argc, char *argv[]);
+int main(void) {
+    char *argv[4];
+    argv[0] = "ls";
+    argv[1] = "-l";
+    argv[2] = "/d";
+    argv[3] = NULL;
+    kosaba_init(3, argv);
+    ls_main(3, argv);
+    return 0;
+}
+#define main ls_main
+#include "ls.c"
+EOF
+"$IWAC" --bare -I libc -I examples/ls "$TMP/libc_ls.c" examples/ls/print.c examples/ls/cmp.c examples/ls/util.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/dirent.c libc/fts.c libc/util.c libc/time.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_ls.bin" || fail "libc: ls が訳せない"
+run_qemu "$TMP/libc_ls.bin" "$TMP/libc_ls.log" grep '[exit 0]' 3
+grep -q ' a.txt$' "$TMP/libc_ls.log" || fail "libc: ls -l に a.txt が無い"
+grep -q ' sub$' "$TMP/libc_ls.log" || fail "libc: ls -l に sub が無い"
+grep -q '^-rw-r--r-- ' "$TMP/libc_ls.log" || fail "libc: ls -l のモード表示が違う"
+grep -q '^drwxr-xr-x ' "$TMP/libc_ls.log" || fail "libc: ls -l のディレクトリ表示が違う"
+echo "ok: libc: ls -l"
 
 # 関数マクロの検証 (設計は doc/function-macros.md)
 cat > "$TMP/libc_macro.c" <<'EOF'

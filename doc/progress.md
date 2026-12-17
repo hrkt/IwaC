@@ -2946,3 +2946,18 @@ libdashi.c を足し、分割では .iwo をつなぐ。
   一括とバイト一致、断片プロファイルも
   再確認 (データ 756,834 バイトで不変)
 - rt と iwac 本体は移行しない (doc の線引き)
+
+## 2026-12-17 ls 移植段0
+
+- OpenBSD ls (bin/ls) を examples/ls へ移植。
+  本体は元の形のまま、差分は言語が受け付け
+  ない書き方の置き換えだけ (README 参照)
+- libc 小物: pwd.h / grp.h / time.h /
+  sys/ioctl.h、isprint、isatty (fd_kind)、
+  getuid 1000、getbsize 512、strmode、
+  名前の引きの固定表、reallocarray、
+  モードビット・型定義、struct stat の
+  st_flags と時刻の組、time 系の最小実体
+- man/ls.md 追加。test.sh に ls -l の検証
+- 段1: 壁時計と暦変換、端末幅、日本語名、
+  symlink と uid/gid の実体

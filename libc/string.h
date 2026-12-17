@@ -17,5 +17,7 @@ void *memset(void *dst, int c, size_t n);
 int memcmp(void *a, void *b, size_t n);
 size_t strlcpy(char *dst, char *src, size_t size);
 size_t strlcat(char *dst, char *src, size_t size);
+/* モードを "-rwxr-xr-x " の形 (12 バイト) にする */
+void strmode(int mode, char *bp);
 
 #endif

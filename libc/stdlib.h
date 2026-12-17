@@ -20,6 +20,14 @@ void exit(int status);
  * (err.h) で、スタートアップが argv[0] を入れる */
 char *getprogname(void);
 void setprogname(char *name);
+/* 環境変数はまだ無い。getenv は常に NULL。
+ * strtonum は OpenBSD の範囲つき変換。
+ * getbsize はブロック大きさの目安 (512 固定) */
+char *getenv(char *name);
+long long strtonum(char *nptr, long long minval,
+                   long long maxval, char **errstrp);
+char *getbsize(int *headerlenp, long *blocksizep);
+void *reallocarray(void *optr, size_t nmemb, size_t size);
 void *malloc(size_t size);
 void *calloc(size_t nmemb, size_t size);
 void *realloc(void *ptr, size_t size);

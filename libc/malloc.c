@@ -267,3 +267,12 @@ void *realloc(void *ptr, size_t size) {
     free(ptr);
     return newp;
 }
+
+/* reallocarray -- あふれ検査つき (OpenBSD) */
+void *reallocarray(void *optr, size_t nmemb, size_t size) {
+    if (size != 0 && nmemb > (size_t)-1 / size) {
+        errno = ENOMEM;
+        return 0;
+    }
+    return realloc(optr, nmemb * size);
+}

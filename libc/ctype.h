@@ -10,6 +10,7 @@ int islower(int c);
 int isupper(int c);
 int tolower(int c);
 int toupper(int c);
+int isprint(int c);
 int iscntrl(int c);
 int isascii(int c);
 int toascii(int c);

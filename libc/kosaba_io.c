@@ -34,6 +34,7 @@
 #include <string.h>
 #include <dirent.h>
 #include <stdint.h>
+#include <sys/ioctl.h>
 
 long write(int fd, void *buf, size_t count) {
     long n;
@@ -183,6 +184,13 @@ static void stat_copy(struct stat *sb, char *k) {
     sb->st_ctime = q[2];
     sb->st_blksize = w[10];
     sb->st_blocks = (sb->st_size + 511) / 512;
+    sb->st_flags = 0;
+    sb->st_atim.tv_sec = sb->st_atime;
+    sb->st_atim.tv_nsec = 0;
+    sb->st_mtim.tv_sec = sb->st_mtime;
+    sb->st_mtim.tv_nsec = 0;
+    sb->st_ctim.tv_sec = sb->st_ctime;
+    sb->st_ctim.tv_nsec = 0;
 }
 
 int fstat(int fd, struct stat *sb) {
@@ -239,4 +247,39 @@ int kevent(int kq, struct kevent *changelist, int nchanges,
  * 0 = 終わり、-1 = そのディレクトリは無い */
 int kosaba_readdir(int index, char *name, char *path) {
     return syscall3(7, index, name, path);
+}
+
+/* isatty -- fd_kind (syscall 19) で行き先を見る。
+ * 0 = コンソール、3 = ファイル等。コンソールと
+ * それ以外 (パイプ等) の混在は割り切りで、
+ * コンソールのときだけ 1 */
+int isatty(int fd) {
+    int r;
+    r = syscall3(19, fd, 0, 0);
+    if (r == 0)
+        return 1;
+    return 0;
+}
+
+/* ユーザの実体が無い間は通常ユーザ 1000。
+ * 0 を返すと ls が root 扱いで自動 -A になる */
+uid_t getuid(void) {
+    return 1000;
+}
+
+/* リンクはまだ無い */
+long readlink(char *path, char *buf, size_t bufsize) {
+    errno = ENOSYS;
+    return -1;
+}
+
+/* pledge は OpenBSD の約束。受け付けるだけ */
+int pledge(char *promises, char *execpromises) {
+    return 0;
+}
+
+/* ioctl はまだ無い。端末幅は既定値になる */
+int ioctl(int fd, unsigned long request, ...) {
+    errno = ENOSYS;
+    return -1;
 }

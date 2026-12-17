@@ -23,6 +23,7 @@ libc の関数の仕様を、使う側から見た形で書く場所。
 - [mmap.md](mmap.md) — mmap / munmap
 - [dirent.md](dirent.md) — opendir / readdir / closedir
 - [fts.md](fts.md) — ディレクトリの木を辿る
+- [ls.md](ls.md) — ls コマンド
 
 残り: malloc 一族、stat、getopt、err/warn、
 fmt_scaled、string、ctype、open/read/write。

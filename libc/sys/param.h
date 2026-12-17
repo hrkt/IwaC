@@ -22,4 +22,6 @@ typedef unsigned long u_long;
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 
+#define howmany(x, y) (((x) + ((y) - 1)) / (y))
+
 #endif
