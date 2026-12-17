@@ -145,7 +145,7 @@ int main(int argc, char **argv) {
     /* --version: バージョンを表示して終わる。
      * 番号の正本はリポジトリ直下の VERSION で、
      * ここはその写し (test.sh が一致を確認する)。
-     * libc も同じ番号 (libc/version.h) */
+     * libc は別番号 (libc/VERSION) */
     if (argc >= 2 && str_eq(argv[1], "--version")) {
         print_str(1, "iwac 0.1.0\n");
         return 0;

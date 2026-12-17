@@ -2975,8 +2975,10 @@ libdashi.c を足し、分割では .iwo をつなぐ。
 
 ## 2026-12-18 バージョン 0.1.0
 
-- iwac と libc 共通のバージョン番号を付けた。
-  正本は VERSION、iwac --version と
+- iwac と libc に別々のバージョン番号を
+  付けた (どちらも 0.1.0 から)。正本は
+  VERSION と libc/VERSION、iwac --version と
   libc/version.h はその写しで、test.sh が
   一致を確認する。リリースノートは
-  CHANGELOG.md
+  CHANGELOG.md と libc/CHANGELOG.md。
+  libc は機能が増えたら上げる

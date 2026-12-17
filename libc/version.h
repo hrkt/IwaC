@@ -1,17 +1,15 @@
-/* version.h -- iwac と libc のバージョン
- * (設計は doc/libc.md)
+/* version.h -- libc のバージョン (設計は doc/libc.md)
  *
- * iwac 本体と libc は同じ番号で進める。
- * 正本はリポジトリ直下の VERSION で、ここは
- * その写し (test.sh が一致を確認する)。
- * iwac --version でも同じ番号が出る。
+ * libc は iwac 本体とは別にバージョンを進める。
+ * 機能が増えたら上げる。正本は libc/VERSION で、
+ * ここはその写し (test.sh が一致を確認する)。
  */
 #ifndef VERSION_H
 #define VERSION_H
 
-#define IWAC_VERSION "0.1.0"
-#define IWAC_VERSION_MAJOR 0
-#define IWAC_VERSION_MINOR 1
-#define IWAC_VERSION_PATCH 0
+#define LIBC_VERSION "0.1.0"
+#define LIBC_VERSION_MAJOR 0
+#define LIBC_VERSION_MINOR 1
+#define LIBC_VERSION_PATCH 0
 
 #endif
