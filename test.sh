@@ -6631,6 +6631,78 @@ grep -q '^-rw-r--r-- ' "$TMP/libc_ls.log" || fail "libc: ls -l のモード表�
 grep -q '^drwxr-xr-x ' "$TMP/libc_ls.log" || fail "libc: ls -l のディレクトリ表示が違う"
 echo "ok: libc: ls -l"
 
+# 小物移植: echo / tr / cut / uniq / true / false
+for u in echo tr cut uniq; do
+    case $u in
+        echo) set -- "hello world" ;;
+        tr) set -- "HELLO" ;;
+        cut) set -- "b" ;;
+        uniq) set -- ".*2 a" ;;
+    esac
+    cat > "$TMP/libc_$u.c" <<EOF2
+#include <stdio.h>
+void kosaba_init(int argc, char **argv);
+void memio_set_stdin(char *s);
+int ${u}_main(int argc, char *argv[]);
+int main(void) {
+    char *argv[5];
+EOF2
+    case $u in
+        echo)
+            cat >> "$TMP/libc_$u.c" <<'EOF2'
+    argv[0] = "echo"; argv[1] = "-n"; argv[2] = "hello";
+    argv[3] = "world"; argv[4] = NULL;
+    kosaba_init(4, argv);
+    echo_main(4, argv);
+    printf("\n");
+EOF2
+            ;;
+        tr)
+            cat >> "$TMP/libc_$u.c" <<'EOF2'
+    memio_set_stdin("hello\n");
+    argv[0] = "tr"; argv[1] = "a-z"; argv[2] = "A-Z";
+    argv[3] = NULL;
+    kosaba_init(3, argv);
+    tr_main(3, argv);
+EOF2
+            ;;
+        cut)
+            cat >> "$TMP/libc_$u.c" <<'EOF2'
+    memio_set_stdin("a:b:c\n");
+    argv[0] = "cut"; argv[1] = "-d:"; argv[2] = "-f2";
+    argv[3] = NULL;
+    kosaba_init(3, argv);
+    cut_main(3, argv);
+EOF2
+            ;;
+        uniq)
+            cat >> "$TMP/libc_$u.c" <<'EOF2'
+    memio_set_stdin("a\na\nb\n");
+    argv[0] = "uniq"; argv[1] = "-c"; argv[2] = NULL;
+    kosaba_init(2, argv);
+    uniq_main(2, argv);
+EOF2
+            ;;
+    esac
+    cat >> "$TMP/libc_$u.c" <<EOF2
+    return 0;
+}
+#define main ${u}_main
+#include "$u.c"
+EOF2
+    extra=""
+    if [ "$u" = "tr" ]; then extra="examples/tr/str.c"; fi
+    "$IWAC" --bare -I libc -I examples/$u "$TMP/libc_$u.c" $extra libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/getline.c "$TMP/libc_memio.c" > "$TMP/libc_$u.bin" || fail "libc: $u が訳せない"
+    run_qemu "$TMP/libc_$u.bin" "$TMP/libc_$u.log" grep '[exit 0]' 3
+    grep -qx "$1" "$TMP/libc_$u.log" || fail "libc: $u の出力が違う"
+    echo "ok: libc: $u"
+done
+# tee / true / false はコンパイル確認
+for u in tee true false; do
+    "$IWAC" -I libc -I examples/$u examples/$u/$u.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_$u.elf" || fail "libc: $u が訳せない"
+    echo "ok: libc: $u (コンパイル)"
+done
+
 # 関数マクロの検証 (設計は doc/function-macros.md)
 cat > "$TMP/libc_macro.c" <<'EOF'
 #include <stdio.h>

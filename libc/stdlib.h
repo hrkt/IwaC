@@ -10,6 +10,10 @@
 
 #include <stddef.h>
 
+#define MB_CUR_MAX 1
+int mbtowc(int *pwc, char *s, size_t n);
+int mblen(char *s, size_t n);
+
 int atoi(char *s);
 long strtol(char *s, char **endptr, int base);
 long strtoll(char *s, char **endptr, int base);

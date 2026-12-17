@@ -330,6 +330,7 @@ char ident_buf[32];
 int ident_len;
 int parse_type_etype;
 int parse_type_plevel;
+int parse_type_decl_stars;
 int parse_type_struct;
 int parse_type_quals;
 int parse_ident(void);

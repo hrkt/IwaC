@@ -187,3 +187,85 @@ void strmode(int mode, char *bp) {
     bp[10] = ' ';
     bp[11] = 0;
 }
+
+static int lower_of(int c) {
+    if (c >= 65 && c <= 90)
+        return c + 32;
+    return c;
+}
+
+int strcasecmp(char *a, char *b) {
+    int i;
+    i = 0;
+    while (a[i] && lower_of(a[i]) == lower_of(b[i]))
+        i = i + 1;
+    return lower_of(a[i]) - lower_of(b[i]);
+}
+
+int strncasecmp(char *a, char *b, size_t n) {
+    size_t i;
+    i = 0;
+    while (i < n && a[i] && lower_of(a[i]) == lower_of(b[i]))
+        i = i + 1;
+    if (i == n)
+        return 0;
+    return lower_of(a[i]) - lower_of(b[i]);
+}
+
+size_t strspn(char *s, char *accept) {
+    size_t i;
+    i = 0;
+    while (s[i] && strchr(accept, s[i]))
+        i = i + 1;
+    return i;
+}
+
+size_t strcspn(char *s, char *reject) {
+    size_t i;
+    i = 0;
+    while (s[i] && !strchr(reject, s[i]))
+        i = i + 1;
+    return i;
+}
+
+char *strsep(char **stringp, char *delim) {
+    char *s;
+    char *e;
+    s = *stringp;
+    if (s == 0)
+        return 0;
+    e = s + strcspn(s, delim);
+    if (*e) {
+        *e = 0;
+        *stringp = e + 1;
+    } else {
+        *stringp = 0;
+    }
+    return s;
+}
+
+char *strstr(char *haystack, char *needle) {
+    size_t n;
+    n = strlen(needle);
+    if (n == 0)
+        return haystack;
+    while (*haystack) {
+        if (strncmp(haystack, needle, n) == 0)
+            return haystack;
+        haystack = haystack + 1;
+    }
+    return 0;
+}
+
+void bzero(void *s, size_t n) {
+    memset(s, 0, n);
+}
+
+char *strpbrk(char *s, char *accept) {
+    while (*s) {
+        if (strchr(accept, *s))
+            return s;
+        s = s + 1;
+    }
+    return 0;
+}

@@ -1185,7 +1185,15 @@ static int parse_init_const(long *out) {
                 v = '\t';
             else if (*cur == 'r')
                 v = '\r';
-            else if (*cur == '0')
+            else if (*cur == 'a')
+                v = 7;
+            else if (*cur == 'b')
+                v = 8;
+            else if (*cur == 'f')
+                v = 12;
+            else if (*cur == 'v')
+                v = 11;
+            else if (*cur == '0' && !(cur[1] >= '0' && cur[1] <= '7'))
                 v = 0;
             else if (*cur == '\\')
                 v = '\\';
@@ -2330,7 +2338,11 @@ static int parse_decl_comma(void) {
         return -1;
     }
     int bsize = parse_type_bsize;
-    int base_plevel = parse_type_plevel;
+    /* 型の後ろの * は1つ目の宣言子のもの。
+     * 2つ目以降は自分の * だけを数える
+     * (char *a, *b の b が char ** になっていた) */
+    int base_plevel = parse_type_plevel - parse_type_decl_stars;
+    int first_stars = parse_type_decl_stars;
     int etype = parse_type_etype;
     int strct = parse_type_struct;
     int fsig = parse_type_fsig;
@@ -2346,7 +2358,8 @@ static int parse_decl_comma(void) {
             cur++;
             skip_spaces();
         }
-        int plevel = base_plevel + stars;
+        int plevel = base_plevel + stars + first_stars;
+        first_stars = 0;
         int quals = qual_resolve(rawq, trailq, plevel);
         int is_static_local = (quals & 1) && parse_cur_func >= 0;
         if (!parse_ident()) {

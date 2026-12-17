@@ -1179,8 +1179,55 @@ int expr_size(int node);     /* sizeof の大きさ (同上) */
 /* 配列の大きさを読む (v47): 数字か、列挙子の名前か、
  * sizeof (v48)。どれでもなければカーソルを戻して
  * 数字として読む。失敗したら -1 (理由は errmsg) */
-static int parse_const_value(void) {
+static int parse_const_primary(void);
+static int parse_const_value(void);
+static int parse_const_tail(int v) {
+    for (;;) {
+        skip_spaces();
+        char op = *cur;
+        if (op != '+' && op != '-' && op != '*' && op != '/' &&
+            op != '%' && op != '|' && op != '&' && op != '^' &&
+            !(op == '<' && cur[1] == '<') &&
+            !(op == '>' && cur[1] == '>'))
+            return v;
+        if (op == '<' || op == '>')
+            cur++;
+        cur++;
+        int rhs = parse_const_primary();
+        if (op == '+') v = v + rhs;
+        else if (op == '-') v = v - rhs;
+        else if (op == '*') v = v * rhs;
+        else if (op == '/') v = rhs ? v / rhs : 0;
+        else if (op == '%') v = rhs ? v % rhs : 0;
+        else if (op == '|') v = v | rhs;
+        else if (op == '&') v = v & rhs;
+        else if (op == '^') v = v ^ rhs;
+        else if (op == '<') v = v << rhs;
+        else v = v >> rhs;
+    }
+}
+
+static int parse_const_primary(void) {
     skip_spaces();
+    /* かっこで囲んだ定数式と二項演算 (小物移植で
+     * 配列の大きさに (UCHAR_MAX + 1) の形が出た)。
+     * 優先順位は付けず左から順に計算する簡易形で、
+     * 使えるのは + - * / % << >> | & ^ だけ */
+    if (*cur == '(') {
+        cur++;
+        int v = parse_const_value();
+        skip_spaces();
+        if (*cur != ')') {
+            errmsg = "定数式のかっこが閉じていません";
+            return -1;
+        }
+        cur++;
+        return v;
+    }
+    if (*cur == '-') {
+        cur++;
+        return -parse_const_primary();
+    }
     if (is_ident_start(*cur)) {
         char *save = cur;
         if (parse_ident()) {
@@ -1202,6 +1249,10 @@ static int parse_const_value(void) {
         cur = save;
     }
     return parse_number_value();
+}
+
+static int parse_const_value(void) {
+    return parse_const_tail(parse_const_primary());
 }
 
 /* 16進数の1文字が表す値。16進数でなければ -1 */
@@ -1536,6 +1587,14 @@ static int parse_string_node(void) {
                 c = '\t';
             else if (*cur == 'r')
                 c = '\r';
+            else if (*cur == 'a')
+                c = 7;
+            else if (*cur == 'b')
+                c = 8;
+            else if (*cur == 'f')
+                c = 12;
+            else if (*cur == 'v')
+                c = 11;
             else if (*cur == '\\')
                 c = '\\';
             else if (*cur == '"')
@@ -1682,7 +1741,15 @@ static int parse_char_node(void) {
             value = '\t';
         else if (*cur == 'r')
             value = '\r';
-        else if (*cur == '0')
+        else if (*cur == 'a')
+            value = 7;
+        else if (*cur == 'b')
+            value = 8;
+        else if (*cur == 'f')
+            value = 12;
+        else if (*cur == 'v')
+            value = 11;
+        else if (*cur == '0' && !(cur[1] >= '0' && cur[1] <= '7'))
             value = 0;
         else if (*cur == '\\')
             value = '\\';
@@ -1766,6 +1833,12 @@ static int parse_primary_node(void) {
         return parse_string_node();
     if (*cur == '\'')
         return parse_char_node();
+    if (*cur == 'L' && cur[1] == '\'') {
+        /* ワイド文字リテラル L'x' は通常の文字として読む
+         * (uniq の L'?'。バイト単位の割り切り) */
+        cur++;
+        return parse_char_node();
+    }
     if (*cur == '(') {
         /* かっこ: 中身は式全体。かっこ自体は木を作らず、
          * 中身の木をそのまま返す (優先順位の指定だけが役目) */
@@ -2979,7 +3052,11 @@ static int parse_type_fsig;    /* 型そのものが関数ポインタなら
 /* parse_type_struct は前方で宣言済み (v37) */
 /* parse_type_plevel と parse_type_etype は前方で宣言済み */
 
+static int parse_type_decl_stars;  /* 型の後ろで読んだ
+                                * 宣言子の * の数 (コンマ宣言で
+                                * 2つ目以降に足さないため) */
 static int parse_type(void) {
+    parse_type_decl_stars = 0;
     parse_type_struct = -1;
     parse_type_fsig = 0;
     parse_type_quals = 0;
@@ -3037,6 +3114,7 @@ static int parse_type(void) {
             parse_type_etype = 8;
             parse_type_bsize = stag_size[tg];
             parse_type_plevel = stars;
+            parse_type_decl_stars = stars;
             return 1;
         }
         if (!parse_ident())
@@ -3057,6 +3135,7 @@ static int parse_type(void) {
         parse_type_etype = 8;
         parse_type_bsize = stag_size[tg];
         parse_type_plevel = stars;
+            parse_type_decl_stars = stars;
         return 1;
     }
     if (ident_is("enum")) {
@@ -3080,6 +3159,7 @@ static int parse_type(void) {
         parse_type_etype = 8;
         parse_type_bsize = 8;
         parse_type_plevel = stars;
+            parse_type_decl_stars = stars;
         return 1;
     }
     if (!is_type_word()) {
@@ -3101,6 +3181,7 @@ static int parse_type(void) {
         parse_type_etype = tdef_etype[td];
         parse_type_bsize = tdef_bsize[td];
         parse_type_plevel = tdef_plevel[td] + stars;
+        parse_type_decl_stars = stars;
         parse_type_struct = tdef_struct[td] - 1;
         parse_type_fsig = tdef_fsig[td];
         return 1;
@@ -3169,6 +3250,7 @@ static int parse_type(void) {
             parse_type_etype = parse_type_bsize + 16 + 32;
     }
     parse_type_plevel = stars;
+            parse_type_decl_stars = stars;
     return 1;
 }
 

@@ -24,6 +24,14 @@ libc の関数の仕様を、使う側から見た形で書く場所。
 - [dirent.md](dirent.md) — opendir / readdir / closedir
 - [fts.md](fts.md) — ディレクトリの木を辿る
 - [ls.md](ls.md) — ls コマンド
+- [echo.md](echo.md) — echo コマンド
+- [tee.md](tee.md) — tee コマンド
+- [tr.md](tr.md) — tr コマンド
+- [cut.md](cut.md) — cut コマンド
+- [uniq.md](uniq.md) — uniq コマンド
+- [true.md](true.md) — true コマンド
+- [false.md](false.md) — false コマンド
+- [getline.md](getline.md) — getline
 
 残り: malloc 一族、stat、getopt、err/warn、
 fmt_scaled、string、ctype、open/read/write。

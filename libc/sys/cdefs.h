@@ -5,5 +5,6 @@
 #define __P(protos) protos
 #define __BEGIN_DECLS
 #define __END_DECLS
+#define __dead
 
 #endif

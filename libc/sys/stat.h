@@ -10,6 +10,7 @@
 
 #include <sys/types.h>
 
+#define DEFFILEMODE 0644
 #define S_IFMT  0170000
 #define S_IFIFO 0010000
 #define S_IFCHR 0020000

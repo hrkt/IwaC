@@ -19,6 +19,7 @@
 #define STDIO_H
 
 #include <stddef.h>
+#include <sys/cdefs.h>
 #include <stdarg.h>
 
 #define EOF -1
@@ -57,6 +58,7 @@ int fgetc(FILE *fp);
 int getc(FILE *fp);
 int getchar(void);
 char *fgets(char *s, int size, FILE *fp);
+long getline(char **lineptr, size_t *n, FILE *fp);
 int fputc(int c, FILE *fp);
 int fputs(char *s, FILE *fp);
 int fflush(FILE *fp);

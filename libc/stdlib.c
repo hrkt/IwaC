@@ -7,6 +7,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <err.h>
 
 int atoi(char *s) {
     long v;
@@ -150,3 +151,38 @@ char *getbsize(int *headerlenp, long *blocksizep) {
     return 0;
 }
 
+
+/* assert の失敗。理由の文字列化は言語に無いので
+ * 固定の文面で止める */
+void __assert_fail(void) {
+    fprintf(stderr, "assertion failed\n");
+    exit(1);
+}
+
+/* シグナルの実体はまだ無い (signal.h 参照) */
+void *signal(int sig, void *handler) {
+    return 0;
+}
+
+/* バイト単位の文字変換 (wchar.h 参照) */
+int mbtowc(int *pwc, char *s, size_t n) {
+    if (s == 0)
+        return 0;
+    if (n == 0)
+        return -1;
+    if (pwc)
+        *pwc = (unsigned char)*s;
+    if (*s == 0)
+        return 0;
+    return 1;
+}
+
+int mblen(char *s, size_t n) {
+    if (s == 0)
+        return 0;
+    if (n == 0)
+        return -1;
+    if (*s == 0)
+        return 0;
+    return 1;
+}

@@ -2972,3 +2972,24 @@ libdashi.c を足し、分割では .iwo をつなぐ。
   子の stat を取らず種類は readdir で決める
 - test.sh に fts_open 直後の readdir 回数 0
   の確認を追加
+
+## 2026-12-18 小物移植 (echo / tee / tr / cut / uniq / true / false)
+
+- OpenBSD の小物を元の形で移植した。sort は
+  現行版が regex / md5 / wchar 等で重いため
+  今回は外した。
+- libc へ足したもの: assert.h、signal.h
+  (仮実装)、strings.h、wchar.h / wctype.h
+  (バイト単位)、sys/queue.h、getline、
+  strcasecmp、strspn / strcspn、strsep、
+  strstr、strpbrk、bzero、isxdigit /
+  isblank / isgraph / ispunct、mbtowc /
+  mblen、MB_CUR_MAX、LLONG_MAX 等、
+  _POSIX2_LINE_MAX、DEFFILEMODE、__dead。
+- 言語へ足したもの: エスケープ \a \b \f \v、
+  8進文字リテラル '\033'、定数式の
+  かっこと二項演算 (配列の大きさ用)、
+  ワイド文字リテラル L'x'。
+- コンマ宣言の不具合を直した: char *a, *b の
+  b が char ** として扱われ、*b がワード
+  読みになっていた (cut の出力がずれた)。

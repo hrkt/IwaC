@@ -52,3 +52,24 @@ int toascii(int c) {
 int isprint(int c) {
     return c >= 32 && c < 127;
 }
+
+int iswblank(int wc) {
+    return wc == 32 || wc == 9;
+}
+
+int isxdigit(int c) {
+    return isdigit(c) || (c >= 97 && c <= 102) ||
+           (c >= 65 && c <= 70);
+}
+
+int isblank(int c) {
+    return c == 32 || c == 9;
+}
+
+int isgraph(int c) {
+    return c > 32 && c < 127;
+}
+
+int ispunct(int c) {
+    return isgraph(c) && !isalnum(c);
+}
