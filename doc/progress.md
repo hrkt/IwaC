@@ -2961,3 +2961,14 @@ libdashi.c を足し、分割では .iwo をつなぐ。
 - man/ls.md 追加。test.sh に ls -l の検証
 - 段1: 壁時計と暦変換、端末幅、日本語名、
   symlink と uid/gid の実体
+
+## 2026-12-18 fts 遅延構築
+
+- 子リストは降りる時 (fts_read の次、または
+  fts_children) に作る。FTS_SKIP が来た枝は
+  読まない。ls / が配下の木全部を読んで
+  約1秒かかっていた実測への手当て
+- FTS_NOSTAT / FTS_NAMEONLY を実効化。
+  子の stat を取らず種類は readdir で決める
+- test.sh に fts_open 直後の readdir 回数 0
+  の確認を追加

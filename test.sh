@@ -5854,7 +5854,9 @@ int stat(char *path, void *sb) {
 }
 
 /* dirent 用の受け口: /d に a.txt と sub がある */
+int memio_readdir_calls;
 int kosaba_readdir(int index, char *name, char *path) {
+    memio_readdir_calls = memio_readdir_calls + 1;
     if (strcmp(path, "/d") != 0)
         return -1;
     if (index == 0) {
@@ -6559,6 +6561,7 @@ cat > "$TMP/libc_fts.c" <<'EOF'
 #include <stdio.h>
 #include <fts.h>
 #include <string.h>
+extern int memio_readdir_calls;
 static int cmp(const FTSENT **a, const FTSENT **b) {
     return strcmp((*a)->fts_name, (*b)->fts_name);
 }
@@ -6571,6 +6574,7 @@ int main(void) {
     argv[1] = "/nope";
     argv[2] = NULL;
     f = fts_open(argv, FTS_PHYSICAL, cmp);
+    printf("readdir after open %d\n", memio_readdir_calls);
     if (f == NULL) {
         printf("fts_open failed\n");
         return 1;
@@ -6592,6 +6596,7 @@ int main(void) {
 EOF
 "$IWAC" --bare -I libc "$TMP/libc_fts.c" libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/malloc.c libc/dirent.c libc/fts.c "$TMP/libc_memio.c" > "$TMP/libc_fts.bin" || fail "libc: fts の検証が訳せない"
 run_qemu "$TMP/libc_fts.bin" "$TMP/libc_fts.log" grep '[exit 0]' 3
+grep -qx 'readdir after open 0' "$TMP/libc_fts.log" || fail "libc: fts_open で木を全部作っている (遅延構築でない)"
 grep -qx 'root /d 1 0' "$TMP/libc_fts.log" || fail "libc: fts の根 (ディレクトリ) が違う"
 grep -qx 'root /nope 10 2' "$TMP/libc_fts.log" || fail "libc: fts の根 (無いパス) が違う"
 grep -qx 'child a.txt 8' "$TMP/libc_fts.log" || fail "libc: fts の子 (ファイル) が違う"

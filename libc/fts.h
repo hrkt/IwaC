@@ -70,6 +70,8 @@ struct _ftsent {
     struct _ftsent *child;          /* 子リストの先頭 */
     struct _ftsent *stack_next;     /* 辿る途中のスタック */
     int state;              /* 0 = 未訪問、1 = 降りた、2 = 済み */
+    int built;              /* 子リストを作ったか */
+    int nostat;             /* stat を取っていない子か */
 };
 
 /* FTS の中身は本来隠すものだが、iwac に前方宣言が
@@ -88,6 +90,7 @@ struct _fts {
     struct _ftsent *roots;          /* 根のリスト */
     struct _ftsent *stack;          /* 辿る途中のスタック */
     struct _ftsent *last_dir;       /* 直近に返したディレクトリ */
+    struct _ftsent *pending;        /* 子を積む前のディレクトリ */
     int started;            /* fts_read を始めたか */
 };
 

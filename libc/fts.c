@@ -1,11 +1,12 @@
 /* fts.c -- ディレクトリの木を辿る
  * (設計は doc/libc.md、使い方は man/fts.md)
  *
- * BSD の fts(3) のうち ls が使う範囲。fts_open で
- * 木を全部作って子リストを並べ替え、fts_read は
- * 先行順 (親、子、...、親の後始末) に返す。
- * 本家は読みながら辿るが、結果の順序と見え方は
- * 同じになる。シンボリックリンクが無いため、
+ * BSD の fts(3) のうち ls が使う範囲。子リストは
+ * 降りる時 (fts_read で次へ進む時、または
+ * fts_children) に作る遅延構築で、降りない枝は
+ * 読まない。fts_read は先行順 (親、子、...、
+ * 親の後始末) に返す。シンボリックリンクが
+ * 無いため、
  * FTS_LOGICAL / FTS_COMFOLLOW は受け付けるだけ。
  */
 #include <fts.h>
@@ -92,15 +93,20 @@ static char *fts_join(char *dir, char *name) {
     return path;
 }
 
-/* 要素の stat を取り、種類を決める。ディレクトリなら
- * 子も作る (再帰)。失敗は fts_info と fts_errno に残す */
-static void fts_build(FTS *ftsp, FTSENT *p) {
-    DIR *d;
-    struct dirent *e;
-    FTSENT *child;
-    FTSENT *tail;
-    char *path;
-
+/* 要素の stat を取り、種類を決める。子は作らない。
+ * nostat のときは dirent の種類 (dtype) で決め、
+ * statp は 0 のまま、info は FTS_NSOK にする
+ * (ディレクトリだけは降りる判断が要るので
+ * FTS_D にする) */
+static void fts_stat_one(FTSENT *p, int nostat, int dtype) {
+    if (nostat) {
+        p->nostat = 1;
+        if (dtype == DT_DIR)
+            p->fts_info = FTS_D;
+        else
+            p->fts_info = FTS_NSOK;
+        return;
+    }
     if (stat(p->fts_path, p->fts_statp) != 0) {
         p->fts_info = FTS_NS;
         p->fts_errno = errno;
@@ -112,6 +118,22 @@ static void fts_build(FTS *ftsp, FTSENT *p) {
         return;
     }
     p->fts_info = FTS_D;
+}
+
+/* ディレクトリ p の子リストを作る (1 回だけ)。
+ * nameonly のときは子の stat を取らない */
+static void fts_build_children(FTS *ftsp, FTSENT *p, int nameonly) {
+    DIR *d;
+    struct dirent *e;
+    FTSENT *child;
+    FTSENT *tail;
+    char *path;
+    int nostat;
+
+    if (p->built)
+        return;
+    p->built = 1;
+    nostat = nameonly || (ftsp->fts_options & FTS_NOSTAT);
     d = opendir(p->fts_path);
     if (d == NULL) {
         p->fts_info = FTS_DNR;
@@ -150,7 +172,7 @@ static void fts_build(FTS *ftsp, FTSENT *p) {
         if (child == NULL)
             continue;
         child->fts_parent = p;
-        fts_build(ftsp, child);
+        fts_stat_one(child, nostat, e->d_type);
         if (tail == NULL)
             p->child = child;
         else
@@ -187,7 +209,7 @@ FTS *fts_open(char **path_argv, int options,
             errno = ENOMEM;
             return NULL;
         }
-        fts_build(ftsp, p);
+        fts_stat_one(p, 0, 0);
         if (tail == NULL)
             ftsp->roots = p;
         else
@@ -222,6 +244,25 @@ FTSENT *fts_read(FTS *ftsp) {
         ftsp->started = 1;
         fts_push_list(ftsp, ftsp->roots);
     }
+    if (ftsp->pending != NULL) {
+        /* 直前に返したディレクトリへ降りる。
+         * その間に FTS_SKIP が来ていたら降りない */
+        p = ftsp->pending;
+        ftsp->pending = NULL;
+        if (p->fts_instr != FTS_SKIP) {
+            fts_build_children(ftsp, p, 0);
+            if (p->fts_info == FTS_D) {
+                /* 後始末用に自分を積み直してから子を積む */
+                p->stack_next = ftsp->stack;
+                ftsp->stack = p;
+                fts_push_list(ftsp, p->child);
+            } else {
+                p->state = 2;
+            }
+        } else {
+            p->state = 2;
+        }
+    }
     while (ftsp->stack != NULL) {
         p = ftsp->stack;
         ftsp->stack = p->stack_next;
@@ -239,14 +280,7 @@ FTSENT *fts_read(FTS *ftsp) {
         ftsp->fts_cur = p;
         if (p->fts_info == FTS_D) {
             ftsp->last_dir = p;
-            if (p->fts_instr != FTS_SKIP) {
-                /* 後始末用に自分を積み直してから子を積む */
-                p->stack_next = ftsp->stack;
-                ftsp->stack = p;
-                fts_push_list(ftsp, p->child);
-            } else {
-                p->state = 2;
-            }
+            ftsp->pending = p;
         }
         return p;
     }
@@ -261,12 +295,20 @@ FTSENT *fts_children(FTS *ftsp, int options) {
         errno = 0;
         return NULL;
     }
+    fts_build_children(ftsp, ftsp->last_dir,
+                       options & FTS_NAMEONLY);
     return ftsp->last_dir->child;
 }
 
 int fts_set(FTS *ftsp, FTSENT *p, int instr) {
     if (instr == FTS_SKIP) {
         p->fts_instr = FTS_SKIP;
+        if (ftsp->pending == p) {
+            /* 子は読まず、後始末 (FTS_DP) だけ返す */
+            ftsp->pending = NULL;
+            p->stack_next = ftsp->stack;
+            ftsp->stack = p;
+        }
         /* 既に子を積んでいたら取り除く */
         if (p->state == 1 && p->fts_info == FTS_D) {
             FTSENT **pp;

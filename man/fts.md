@@ -47,13 +47,16 @@ FTS_NOSTAT を受け付ける。
 
 ## 割り切り
 
-- fts_open の時点で木を全部作る。本家のように
-  読みながら辿らないので、大きな木ではメモリを
-  使う。列挙の途中の増減は見えない
+- 子リストは降りる時に作る (遅延構築)。
+  降りない枝は読まない。作った分は fts_close
+  まで保持するので、辿った範囲のメモリは使う
 - シンボリックリンクが無いため、FTS_LOGICAL と
   FTS_COMFOLLOW は受け付けるだけで、循環検出
   (FTS_DC) も起きない
-- FTS_NOSTAT でも stat は取る (結果は同じ)
+- FTS_NOSTAT / FTS_NAMEONLY では子の stat を
+  取らず、種類は readdir の情報で決める。
+  fts_info はディレクトリが FTS_D、それ以外は
+  FTS_NSOK で、fts_statp は 0 のまま
 - fts_set は FTS_SKIP と FTS_NOINSTR のみ。
   FTS_AGAIN / FTS_FOLLOW は EINVAL
 - 名前は 255 バイトまで。OS 側の制約で実際は
