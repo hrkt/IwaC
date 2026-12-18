@@ -3018,11 +3018,25 @@ libdashi.c を足し、分割では .iwo をつなぐ。
 
 ## 2026-12-19 od
 
-- バイト列ダンプ od を自前で書いた。
-  -A / -t (a c d o u x と大きさ1/2/4/8、
-  複数指定可) / -j / -N / -v / -w と
-  旧形式 -b -c -d -o -s -x。重複行は
-  * で省く。libc の変更は無い。
+- バイト列ダンプ od を自前で書いた後、
+  方針整理 (libc は自前、ユーザーランドは
+  本物を持ってくる) に合わせて OpenBSD od
+  (usr.bin/hexdump、argv[0] で od 書式) の
+  移植に差し替えた。自前版は kod として
+  examples/kod/ に残した。命名規則:
+  ni 接頭辞は Nish 内蔵、k 接頭辞は
+  自作の別実装コマンド。
+- 本体差分は言語制限の回避のみ: (void)
+  キャスト文、ポインタ配列初期化子
+  (conv の制御文字名と odsyntax の -t 表)、
+  メンバ経由の書き込み、float、複合代入の
+  式中使用、関数内 enum 等。
+- libc へ足したもの (0.3.0): strrchr、
+  strdup / strndup、asprintf / vasprintf、
+  fgetln、setvbuf、fseeko / ftello、
+  sys/types.h の BSD 型名、__inline。
+  浮動小数点形式は printf の %f 未対応で
+  割り切り。
 - grep は棚卸しのみ。仕様調査＋自前実装の
   方式で、BRE+ERE・後方参照なしの regex
   (約800〜1,100行) が推奨の到達点。

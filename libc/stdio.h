@@ -29,6 +29,10 @@
 #define SEEK_CUR 1
 #define SEEK_END 2
 
+#define _IOFBF 0
+#define _IOLBF 1
+#define _IONBF 2
+
 struct FILE {
     int fd;
     int flags;      /* 下の FILE_* の組み合わせ */
@@ -59,6 +63,7 @@ int getc(FILE *fp);
 int getchar(void);
 char *fgets(char *s, int size, FILE *fp);
 long getline(char **lineptr, size_t *n, FILE *fp);
+char *fgetln(FILE *fp, size_t *lenp);
 int fputc(int c, FILE *fp);
 int fputs(char *s, FILE *fp);
 int fflush(FILE *fp);
@@ -70,6 +75,9 @@ long ftell(FILE *fp);
 int fileno(FILE *fp);
 void clearerr(FILE *fp);
 void setbuf(FILE *fp, char *buf);
+int setvbuf(FILE *fp, char *buf, int mode, size_t size);
+int fseeko(FILE *fp, long offset, int whence);
+long ftello(FILE *fp);
 
 int printf(char *fmt, ...);
 int fprintf(FILE *fp, char *fmt, ...);
@@ -77,6 +85,9 @@ int vfprintf(FILE *fp, char *fmt, va_list ap);
 int snprintf(char *buf, size_t n, char *fmt, ...);
 int sprintf(char *buf, char *fmt, ...);
 int vsnprintf(char *buf, size_t n, char *fmt, va_list ap);
+/* 実体は strdup.c (malloc が要るため分けた) */
+int vasprintf(char **strp, char *fmt, va_list ap);
+int asprintf(char **strp, char *fmt, ...);
 int puts(char *s);
 int putchar(int c);
 

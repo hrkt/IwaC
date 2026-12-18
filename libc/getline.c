@@ -39,3 +39,16 @@ long getline(char **lineptr, size_t *n, FILE *fp) {
     return len;
 }
 
+/* fgetln -- 次の行へのポインタを返す (BSD)。
+ * バッファは静的で、次の呼び出しで上書きされる。
+ * *lenp に改行を含む長さが入る。EOF で NULL */
+char *fgetln(FILE *fp, size_t *lenp) {
+    static char *buf;
+    static size_t cap;
+    long len;
+    len = getline(&buf, &cap, fp);
+    if (len < 0)
+        return NULL;
+    *lenp = len;
+    return buf;
+}

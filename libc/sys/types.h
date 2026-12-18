@@ -16,6 +16,16 @@ typedef int uid_t;
 typedef int gid_t;
 typedef long dev_t;
 
+/* BSD の短い型名 (sys/param.h にも同じ定義がある) */
+typedef unsigned char u_char;
+typedef unsigned short u_short;
+typedef unsigned int u_int;
+typedef unsigned long u_long;
+typedef unsigned char u_int8_t;
+typedef unsigned short u_int16_t;
+typedef unsigned int u_int32_t;
+typedef unsigned long u_int64_t;
+
 /* デバイス番号の分解 (ls -l の表示用) */
 #define howmany(x, y) (((x) + ((y) - 1)) / (y))
 #define major(x) ((int)(((x) >> 8) & 0xff))

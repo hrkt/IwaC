@@ -73,6 +73,20 @@ char *strchr(char *s, int c) {
     }
 }
 
+char *strrchr(char *s, int c) {
+    char *found;
+    size_t i;
+    found = NULL;
+    i = 0;
+    while (1) {
+        if (s[i] == c)
+            found = s + i;
+        if (s[i] == 0)
+            return found;
+        i = i + 1;
+    }
+}
+
 void *memcpy(void *dst, void *src, size_t n) {
     char *d;
     char *s;

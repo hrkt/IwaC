@@ -207,6 +207,26 @@ void setbuf(FILE *fp, char *buf) {
         fp->flags = fp->flags | FILE_NOBUF;
 }
 
+/* バッファの指定。実体のバッファは静的な表の
+ * まま変えず、行バッファかどうかと無バッファ
+ * だけを反映する (割り切り) */
+int setvbuf(FILE *fp, char *buf, int mode, size_t size) {
+    file_init();
+    if (mode == _IONBF)
+        fp->flags = fp->flags | FILE_NOBUF;
+    else if (mode == _IOLBF) {
+        fp->flags = fp->flags & ~FILE_NOBUF;
+        fp->flags = fp->flags | FILE_LINEBUF;
+    } else if (mode == _IOFBF) {
+        fp->flags = fp->flags & ~FILE_NOBUF;
+        fp->flags = fp->flags & ~FILE_LINEBUF;
+    } else {
+        return -1;
+    }
+    return 0;
+}
+
+
 int feof(FILE *fp) {
     file_init();
     return (fp->flags & FILE_EOF) != 0;
@@ -440,6 +460,16 @@ long ftell(FILE *fp) {
     if (fp->len > fp->pos)
         r = r - (fp->len - fp->pos);
     return r;
+}
+
+/* off_t は long と同じ幅なので fseek / ftell へ
+ * そのまま渡す */
+int fseeko(FILE *fp, long offset, int whence) {
+    return fseek(fp, offset, whence);
+}
+
+long ftello(FILE *fp) {
+    return ftell(fp);
 }
 
 /* KosabaOS 向け入口のフック (iwac の約束):

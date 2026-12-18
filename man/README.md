@@ -31,6 +31,8 @@ libc の関数の仕様を、使う側から見た形で書く場所。
 - [uniq.md](uniq.md) — uniq コマンド
 - [fgrep.md](fgrep.md) — fgrep コマンド
 - [od.md](od.md) — od コマンド
+- [kod.md](kod.md) — kod コマンド (自前実装)
+- [strdup.md](strdup.md) — strdup / strndup / asprintf
 - [true.md](true.md) — true コマンド
 - [false.md](false.md) — false コマンド
 - [getline.md](getline.md) — getline

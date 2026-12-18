@@ -6647,7 +6647,7 @@ grep -q '^drwxr-xr-x ' "$TMP/libc_ls.log" || fail "libc: ls -l のディレク�
 echo "ok: libc: ls -l"
 
 # 小物移植: echo / tr / cut / uniq / true / false
-# fgrep は自前の固定文字列検索、od は自前のダンプ
+# fgrep は自前の固定文字列検索、od は OpenBSD hexdump の移植
 for u in echo tr cut uniq fgrep od; do
     case $u in
         echo) set -- "hello world" ;;
@@ -6655,7 +6655,7 @@ for u in echo tr cut uniq fgrep od; do
         cut) set -- "b" ;;
         uniq) set -- ".*2 a" ;;
         fgrep) set -- "hello" ;;
-        od) set -- "000000 41 42 0a" ;;
+        od) set -- "0000000   41  42  0a.*" ;;
     esac
     cat > "$TMP/libc_$u.c" <<EOF2
 #include <stdio.h>
@@ -6720,21 +6720,25 @@ EOF2
 EOF2
             ;;
     esac
+    inc="$u.c"
+    if [ "$u" = "od" ]; then inc="hexdump.c"; fi
     cat >> "$TMP/libc_$u.c" <<EOF2
     return 0;
 }
 #define main ${u}_main
-#include "$u.c"
+#include "$inc"
 EOF2
     extra=""
     if [ "$u" = "tr" ]; then extra="examples/tr/str.c"; fi
+    if [ "$u" = "od" ]; then extra="examples/od/conv.c examples/od/display.c examples/od/hexsyntax.c examples/od/odsyntax.c examples/od/parse.c libc/strdup.c"; fi
     "$IWAC" --bare -I libc -I examples/$u "$TMP/libc_$u.c" $extra libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/getline.c "$TMP/libc_memio.c" > "$TMP/libc_$u.bin" || fail "libc: $u が訳せない"
     run_qemu "$TMP/libc_$u.bin" "$TMP/libc_$u.log" grep '[exit 0]' 3
     grep -qx "$1" "$TMP/libc_$u.log" || fail "libc: $u の出力が違う"
     echo "ok: libc: $u"
 done
-# tee / true / false はコンパイル確認
-for u in tee true false; do
+# tee / true / false / kod はコンパイル確認
+# (kod は自前実装 od の残し)
+for u in tee true false kod; do
     "$IWAC" -I libc -I examples/$u examples/$u/$u.c libc/stdio.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_$u.elf" || fail "libc: $u が訳せない"
     echo "ok: libc: $u (コンパイル)"
 done

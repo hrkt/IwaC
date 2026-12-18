@@ -11,6 +11,10 @@ char *strcat(char *dst, char *src);
 int strcmp(char *a, char *b);
 int strncmp(char *a, char *b, size_t n);
 char *strchr(char *s, int c);
+char *strrchr(char *s, int c);
+/* 実体は strdup.c (malloc が要るため分けた) */
+char *strdup(char *s);
+char *strndup(char *s, size_t n);
 size_t strspn(char *s, char *accept);
 size_t strcspn(char *s, char *reject);
 char *strsep(char **stringp, char *delim);

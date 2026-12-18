@@ -1,4 +1,4 @@
-/* od.c -- バイト列をダンプする
+/* kod.c -- バイト列をダンプする
  *
  * POSIX の od の範囲を目安に書いた自前実装。
  * 形式は -t で複数指定でき、1ブロックにつき
@@ -27,7 +27,7 @@ static void
 usage(void)
 {
     fprintf(stderr,
-        "usage: od [-bcdosx] [-A d|o|x|n] [-j skip] [-N bytes] "
+        "usage: kod [-bcdosx] [-A d|o|x|n] [-j skip] [-N bytes] "
         "[-t type] [-v] [-w width] [file ...]\n");
     exit(1);
 }

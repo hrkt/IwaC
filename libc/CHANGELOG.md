@@ -6,6 +6,18 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.3.0 (2026-12-19)
+
+OpenBSD od (hexdump) 移植に伴う追加:
+
+- strrchr、strdup / strndup、asprintf /
+  vasprintf (実体は libc/strdup.c)
+- fgetln (libc/getline.c)
+- setvbuf と _IOFBF / _IOLBF / _IONBF、
+  fseeko / ftello
+- sys/types.h に u_char / u_short / u_int /
+  u_long / u_int8_t 等、sys/cdefs.h に __inline
+
 ## 0.2.0 (2026-12-18)
 
 小物移植 (echo / tee / tr / cut / uniq /
