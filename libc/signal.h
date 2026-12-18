@@ -10,11 +10,13 @@
  *
  * 実体は libc/signal.c。OS への受け口は
  * kosaba_io.c の kosaba_sig_disposition /
- * kosaba_job_kill で、signal.c と一緒に
+ * kosaba_kill で、signal.c と一緒に
  * リンクする。
  */
 #ifndef SIGNAL_H
 #define SIGNAL_H
+
+#include <sys/types.h>
 
 #define SIGINT 2
 #define SIGKILL 9
@@ -32,9 +34,13 @@ typedef void (*sighandler_t)(int);
 
 sighandler_t signal(int sig, sighandler_t handler);
 
-/* kill の第1引数は PID ではなくジョブ番号
- * (1〜4)。man/signal.md 参照 */
-int kill(int job, int sig);
+/* kill の第1引数は対象の PID。sig=0 は
+ * 存在確認。man/signal.md 参照 */
+int kill(pid_t pid, int sig);
+
+/* 自分宛てにシグナルを送る
+ * (getpid + kill)。man/signal.md 参照 */
+int raise(int sig);
 
 /* 独自の口: 保留シグナルの確認と消去。
  * 保留があれば 1、無ければ 0、失敗は -1 */

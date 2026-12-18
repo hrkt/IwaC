@@ -15,7 +15,9 @@
  *   stat   -> 65 (lstat も同じ口)
  *   opendir/readdir -> 7 (番号指定で 1 件ずつ)
  *   sig_disposition -> 28 (libc/signal.c の相手)
- *   job_kill        -> 23 (同上。a0 はジョブ番号)
+ *   kill            -> 84 (同上。a0 は PID、
+ *                      a1 は 0=存在確認 / 2/9/15)
+ *   getpid          -> 83 (a0=0 で自分、1 で親)
  *
  * シグナルで中断された待ちは OS が -4 を返す。
  * read / write / sleep は errno=EINTR に写して
@@ -261,10 +263,20 @@ int kosaba_sig_disposition(int sig, int mode) {
     return syscall3(28, sig, mode, 0);
 }
 
-/* job_kill: job はジョブ番号 (1〜4)、sig は
- * シグナル番号 */
-int kosaba_job_kill(int job, int sig) {
-    return syscall3(23, job, sig, 0);
+/* kill: pid は対象の PID、sig は 0 (存在確認)
+ * / 2 / 9 / 15 */
+int kosaba_kill(int pid, int sig) {
+    return syscall3(84, pid, sig, 0);
+}
+
+/* getpid / getppid: syscall 83 の写し。
+ * a0=0 で自分、1 で親 PID */
+pid_t getpid(void) {
+    return syscall3(83, 0, 0, 0);
+}
+
+pid_t getppid(void) {
+    return syscall3(83, 1, 0, 0);
 }
 
 /* kqueue は無い。失敗を返して利用側を

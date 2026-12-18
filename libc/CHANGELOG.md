@@ -8,16 +8,18 @@ libc は iwac 本体とは別にバージョンを進める。
 
 ## 0.5.0 (2026-12-19)
 
-シグナル (KosabaOS の sig_disposition /
-job_kill への写し):
+シグナルと PID (KosabaOS の sig_disposition /
+kill / getpid への写し):
 
-- signal / kill を実体化 (libc/signal.c)。
-  SIGINT / SIGKILL / SIGTERM の3種。捕捉は
-  保留フラグ + EINTR 型で、確認は独自の
-  sig_take_pending、問い合わせは
-  sig_get_disposition
-- kill の対象はジョブ番号 (1〜4)。
+- signal / kill / raise を実体化
+  (libc/signal.c)。SIGINT / SIGKILL /
+  SIGTERM の3種。捕捉は保留フラグ + EINTR
+  型で、確認は独自の sig_take_pending、
+  問い合わせは sig_get_disposition
+- kill の対象は PID。sig=0 は存在確認。
   OpenBSD kill 本体を examples/kill へ移植
+- getpid / getppid を追加 (unistd.h)。
+  PID は単調増加で再利用しない
 - read / write / sleep の中断を errno=EINTR
   へ写す。errno に EINTR / ESRCH を追加
 - sys_signame は INT / KILL / TERM のみ

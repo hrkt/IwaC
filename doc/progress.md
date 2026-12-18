@@ -3062,27 +3062,29 @@ libdashi.c を足し、分割では .iwo をつなぐ。
 
 ## 2026-12-19 signal / kill
 
-- KosabaOS 側のシグナル (syscall 28
-  sig_disposition、23 job_kill のシグナル
-  番号拡張) に合わせて libc を実体化した
-  (0.5.0)。signal / kill は libc/signal.c、
-  OS への受け口は kosaba_io.c の
-  kosaba_sig_disposition / kosaba_job_kill。
+- KosabaOS 側のシグナルと PID (syscall 28
+  sig_disposition、84 kill、83 getpid) に
+  合わせて libc を実体化した (0.5.0)。
+  signal / kill / raise は libc/signal.c、
+  getpid / getppid は kosaba_io.c、OS への
+  受け口は kosaba_sig_disposition /
+  kosaba_kill。
 - シグナルは SIGINT / SIGKILL / SIGTERM の
   3種。捕捉は保留フラグ + EINTR 型で
   ハンドラは呼ばれない。確認は独自の
   sig_take_pending、問い合わせは
   sig_get_disposition。kill の対象は PID
-  ではなくジョブ番号 (1〜4)。raise は
-  自分宛ての口が無いので無し。
+  (単調増加・再利用なし、sig=0 は存在
+  確認)。raise は getpid + kill。
 - read / write / sleep の中断 (-4) を
   errno=EINTR へ写した。getc 系は EOF +
   EINTR。errno に EINTR / ESRCH を追加。
 - 外部版 kill は OpenBSD bin/kill を
   examples/kill へ移植。本体差分は言語制限
   の回避と、sys_signame が3種だけ名前を
-  持つことへの NULL 確認、pid を job と
-  書く所だけ。Nish 内蔵は nikill。
+  持つことへの NULL 確認だけ。対象は PID の
+  まま。Nish 内蔵は nikill (素の数字が PID、
+  %N がジョブ番号)。
 - 検証は test.sh の memio 相手に写しの
   論理と kill の引数解釈まで。OS 実機での
   Ctrl-C の実挙動は未確認。

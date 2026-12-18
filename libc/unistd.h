@@ -39,6 +39,13 @@ unsigned int sleep(unsigned int seconds);
  * readlink と pledge は実体が無い間の仮実装 */
 int isatty(int fd);
 uid_t getuid(void);
+
+/* PID は単調増加で再利用しない (getty=1、
+ * clock=2、vtcon=3、Nish=4)。実体は
+ * kosaba_io.c の syscall 83 への写し。
+ * man/getpid.md 参照 */
+pid_t getpid(void);
+pid_t getppid(void);
 long readlink(char *path, char *buf, size_t bufsize);
 int pledge(char *promises, char *execpromises);
 

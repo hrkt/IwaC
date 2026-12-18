@@ -7,12 +7,13 @@
  *     -> syscall 28 (sig_disposition)
  *        a1: 0 既定 / 1 無視 / 2 捕捉 /
  *            -1 問い合わせ / 3 保留の確認と消去
- *   kill -> syscall 23 (job_kill)
- *        a0 はジョブ番号 (1〜4)、a1 は
- *        シグナル番号
+ *   kill -> syscall 84 (kill)
+ *        a0 は対象の PID、a1 はシグナル番号
+ *        (0 は存在確認)
+ *   raise -> getpid (syscall 83) + kill
  *
  * syscall そのものは kosaba_io.c の
- * kosaba_sig_disposition / kosaba_job_kill が
+ * kosaba_sig_disposition / kosaba_kill が
  * 担い、ここは引数の検査と写しだけを持つ
  * (test.sh の memio が代わりを務められる形)。
  *
@@ -23,9 +24,10 @@
 #include <signal.h>
 #include <errno.h>
 #include <stddef.h>
+#include <unistd.h>
 
 int kosaba_sig_disposition(int sig, int mode);
-int kosaba_job_kill(int job, int sig);
+int kosaba_kill(int pid, int sig);
 
 /* 捕捉として登録されたハンドラの控え。
  * 呼ばれることはない */
@@ -107,32 +109,30 @@ int sig_get_disposition(int sig) {
     return r;
 }
 
-int kill(int job, int sig) {
+int kill(pid_t pid, int sig) {
     int r;
-    if (job < 1 || job > 4) {
-        /* PID ではなくジョブ番号。負数は
-         * プロセスグループの意味だが実体が無い */
+    if (pid < 1) {
+        /* 負数はプロセスグループ、0 は
+         * 自グループの意味だが実体が無い */
         errno = ESRCH;
         return -1;
     }
-    if (sig == 0) {
-        /* 存在確認。OS の job_kill は a1=0 が
-         * SIGKILL の意味なので素通しできない。
-         * ジョブ番号の範囲だけ見て成功を返す
-         * 割り切り (man/signal.md) */
-        return 0;
-    }
-    if (sig != SIGINT && sig != SIGKILL &&
-        sig != SIGTERM) {
+    if (sig != 0 && sig != SIGINT &&
+        sig != SIGKILL && sig != SIGTERM) {
         errno = EINVAL;
         return -1;
     }
-    r = kosaba_job_kill(job, sig);
+    /* sig=0 は存在確認としてそのまま OS へ */
+    r = kosaba_kill(pid, sig);
     if (r < 0) {
         errno = ESRCH;
         return -1;
     }
     return 0;
+}
+
+int raise(int sig) {
+    return kill(getpid(), sig);
 }
 
 /* sys_signame の表。実在する3種だけ名前を持ち、

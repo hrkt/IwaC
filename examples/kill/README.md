@@ -4,9 +4,11 @@ OpenBSD の bin/kill を元の形のまま持ってきた
 もの。ライセンスはファイル冒頭の BSD
 ライセンスのまま。
 
-対象は PID ではなくジョブ番号 (1〜4)。
-Nish 内蔵の方は nikill に改名済みで、素の
-kill はこの外部版が解決される。
+対象は PID (KosabaOS の PID は単調増加で
+再利用しない。getty=1、clock=2、vtcon=3、
+Nish=4)。Nish 内蔵の方は nikill で、素の
+数字は PID、%N はジョブ番号。素の kill は
+この外部版が解決される。
 
 ## ビルド
 
@@ -36,9 +38,8 @@ kill はこの外部版が解決される。
   他は NULL (libc/signal.c) ので、名前引きと
   一覧表示に NULL の確認を足した。
   `kill -l` は `INT KILL TERM` と出る
-- usage と警告の pid を job に変えた
-  (対象がジョブ番号のため)
 
 不足分は libc 側へ足した (signal / kill /
-sig_take_pending、sys_signame、EINTR / ESRCH)。
+raise、sig_take_pending、sys_signame、
+EINTR / ESRCH)。
 libc 0.5.0。

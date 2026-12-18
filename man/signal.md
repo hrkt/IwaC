@@ -3,7 +3,8 @@
 ## 名前
 
 signal - シグナルの動作を設定する
-kill - ジョブへシグナルを送る
+kill - プロセスへシグナルを送る
+raise - 自分宛てにシグナルを送る
 
 ## 書式
 
@@ -11,7 +12,8 @@ kill - ジョブへシグナルを送る
 #include <signal.h>
 
 sighandler_t signal(int sig, sighandler_t handler);
-int kill(int job, int sig);
+int kill(pid_t pid, int sig);
+int raise(int sig);
 int sig_take_pending(int sig);
 int sig_get_disposition(int sig);
 ```
@@ -66,20 +68,23 @@ sig_get_disposition(sig) は現在の動作を
 0 (既定) / 1 (無視) / 2 (捕捉) で返す。
 失敗は -1。
 
-kill は job 番号 (1〜4) のジョブへ sig を
-送る。第1引数は PID ではない。成功で 0、
-失敗で -1。ジョブ番号が範囲外なら errno は
-ESRCH、sig が3種以外なら EINVAL。
-sig が 0 のときは存在確認のつもりで、
-ジョブ番号の範囲だけ見て 0 を返す
-(実際にジョブがあるかは確かめていない)。
+kill は pid のプロセスへ sig を送る。
+PID は単調増加で再利用しない (getty=1、
+clock=2、vtcon=3、Nish=4)。成功で 0、
+失敗で -1。pid が 1 未満か、対象が
+いなければ errno は ESRCH、sig が
+0 と3種以外なら EINVAL。
+sig が 0 のときはシグナルを送らず、
+対象が存在するかだけ確かめる。
+
+raise は自分宛てに sig を送る
+(getpid + kill と同じ)。成功で 0、
+失敗で -1。
 
 SIGPIPE は名前だけある。signal(SIGPIPE, ...)
 は受け付けて何もしない (パイプの書き込み先
 が閉じてもシグナルは来ない)。
 
-raise は無い。自分宛てに送る口が OS に
-無いため。
 
 ## 準拠
 
@@ -91,10 +96,8 @@ POSIX の signal / kill の形に合わせた
 - 捕捉してもハンドラは呼ばれない。
   保留フラグ + EINTR 型で、確認は
   sig_take_pending (独自の口) で行う
-- kill の対象は PID ではなくジョブ番号。
-  負数 (プロセスグループ) と 0 (自グループ)
-  は使えない
-- kill(job, 0) は存在を確かめていない
-- raise、sigaction、sigprocmask 等は無い
+- kill の負数 (プロセスグループ) と
+  0 (自グループ) は使えない (ESRCH)
+- sigaction、sigprocmask 等は無い
 - sys_signame は "INT" / "KILL" / "TERM"
   だけ名前を持ち、他は NULL。NSIG は 16

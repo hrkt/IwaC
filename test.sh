@@ -5908,13 +5908,16 @@ int pledge(char *promises, char *execpromises) { return 0; }
 int ioctl(int fd, unsigned long request, ...) { return -1; }
 
 /* signal 用の受け口: OS の sig_disposition /
- * job_kill の代わり。動作と保留を表に持ち、
- * job_kill の引数を控える。実挙動ではなく
- * libc/signal.c の写しの論理を見るためのもの */
+ * kill / getpid の代わり。動作と保留を表に
+ * 持ち、kill の引数を控える。実挙動ではなく
+ * libc/signal.c の写しの論理を見るためのもの。
+ * 自分の PID は 42、親は 4 とする */
 static int mem_sig_mode[16];
 static int mem_sig_pending[16];
-int memio_last_job;
+int memio_last_pid;
 int memio_last_sig;
+int getpid(void) { return 42; }
+int getppid(void) { return 4; }
 void memio_set_pending(int sig) {
     mem_sig_pending[sig] = 1;
 }
@@ -5935,22 +5938,25 @@ int kosaba_sig_disposition(int sig, int mode) {
     mem_sig_mode[sig] = mode;
     return prev;
 }
-int kosaba_job_kill(int job, int sig) {
+int kosaba_kill(int pid, int sig) {
     char *msg;
     int i;
-    memio_last_job = job;
+    memio_last_pid = pid;
     memio_last_sig = sig;
     /* kill 本体は exit するので、引数はここで出す */
-    msg = "job_kill ";
+    msg = "kill ";
     for (i = 0; msg[i] != 0; i++)
         uart_putc(msg[i]);
-    uart_putc(48 + job);
+    if (pid >= 10)
+        uart_putc(48 + pid / 10);
+    uart_putc(48 + pid % 10);
     uart_putc(32);
     if (sig >= 10)
         uart_putc(48 + sig / 10);
     uart_putc(48 + sig % 10);
     uart_putc(10);
-    if (job < 1 || job > 4)
+    /* 存在するのは PID 100 までとする */
+    if (pid < 1 || pid > 100)
         return -1;
     return 0;
 }
@@ -6836,9 +6842,10 @@ cat > "$TMP/libc_signal.c" <<'EOF'
 #include <stdio.h>
 #include <signal.h>
 #include <errno.h>
+#include <unistd.h>
 void kosaba_init(int argc, char **argv);
 void memio_set_pending(int sig);
-extern int memio_last_job;
+extern int memio_last_pid;
 extern int memio_last_sig;
 int kill_main(int argc, char *argv[]);
 static void on_int(int sig) {
@@ -6858,12 +6865,20 @@ static int check_signal(void) {
     memio_set_pending(SIGINT);
     if (sig_take_pending(SIGINT) != 1) bad++;
     if (sig_take_pending(SIGINT) != 0) bad++;
-    if (kill(2, SIGTERM) != 0) bad++;
-    if (memio_last_job != 2 || memio_last_sig != 15) bad++;
-    if (kill(9, SIGTERM) != -1 || errno != ESRCH) bad++;
-    if (kill(2, 1) != -1 || errno != EINVAL) bad++;
-    if (kill(2, 0) != 0) bad++;
-    if (memio_last_sig != 15) bad++;
+    if (getpid() != 42) bad++;
+    if (getppid() != 4) bad++;
+    if (kill(42, SIGTERM) != 0) bad++;
+    if (memio_last_pid != 42 || memio_last_sig != 15) bad++;
+    if (kill(9999, SIGTERM) != -1 || errno != ESRCH) bad++;
+    if (kill(0, SIGTERM) != -1 || errno != ESRCH) bad++;
+    if (kill(-1, SIGTERM) != -1 || errno != ESRCH) bad++;
+    if (kill(42, 1) != -1 || errno != EINVAL) bad++;
+    if (kill(42, 0) != 0) bad++;
+    if (memio_last_pid != 42 || memio_last_sig != 0) bad++;
+    if (kill(9999, 0) != -1 || errno != ESRCH) bad++;
+    if (raise(SIGINT) != 0) bad++;
+    if (memio_last_pid != 42 || memio_last_sig != 2) bad++;
+    if (raise(1) != -1 || errno != EINVAL) bad++;
     return bad;
 }
 int main(void) {
@@ -6884,7 +6899,7 @@ EOF
 "$IWAC" --bare -I libc -I examples/kill "$TMP/libc_signal.c" libc/signal.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_signal.bin" || fail "libc: signal / kill が訳せない"
 run_qemu "$TMP/libc_signal.bin" "$TMP/libc_signal.log" grep '[exit 0]' 3
 grep -qx 'signal bad=0' "$TMP/libc_signal.log" || fail "libc: signal の写しが違う"
-grep -qx 'job_kill 3 15' "$TMP/libc_signal.log" || fail "libc: kill の引数解釈が違う"
+grep -qx 'kill 3 15' "$TMP/libc_signal.log" || fail "libc: kill の引数解釈が違う"
 cat > "$TMP/libc_kill_l.c" <<'EOF'
 #include <stdio.h>
 void kosaba_init(int argc, char **argv);

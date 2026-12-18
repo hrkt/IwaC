@@ -2,21 +2,24 @@
 
 ## 名前
 
-kill - ジョブへシグナルを送る
+kill - プロセスへシグナルを送る
 
 ## 書式
 
 ```
 kill [-signal_number | -signal_name |
-      -s signal_name] job ...
+      -s signal_name] pid ...
 kill -l [exit_status]
 ```
 
 ## 説明
 
-job 番号 (1〜4) のジョブへシグナルを送る。
-対象は PID ではなくジョブ番号。Nish 内蔵の
-方は nikill で、素の kill はこの外部版。
+pid のプロセスへシグナルを送る。
+PID は単調増加で再利用しない (getty=1、
+clock=2、vtcon=3、Nish=4)。Nish 内蔵の
+方は nikill で、素の数字は PID、%N は
+ジョブ番号。素の kill はこの外部版で、
+対象は PID のみ。
 
 シグナルを指定しなければ SIGTERM。
 名前は INT / KILL / TERM の3種だけで、
@@ -38,6 +41,6 @@ SIG の接頭辞を付けてもよい (-SIGINT、
 POSIX の kill に準拠する形で、OpenBSD の
 本体を移植したもの。割り切り:
 
-- 対象は PID ではなくジョブ番号 (1〜4)
 - シグナルは INT / KILL / TERM の3種だけ
+  (0 は存在確認)
 - 負数の対象 (プロセスグループ) は無い

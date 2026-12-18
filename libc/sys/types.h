@@ -13,6 +13,7 @@ typedef int mode_t;
 typedef int nlink_t;
 typedef long blkcnt_t;
 typedef int uid_t;
+typedef int pid_t;
 typedef int gid_t;
 typedef long dev_t;
 

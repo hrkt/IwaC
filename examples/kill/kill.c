@@ -135,7 +135,7 @@ main(int argc, char *argv[])
 	for (errors = 0; argc; argc--) {
 		pid = strtonum(*argv, -INT_MAX, INT_MAX, &errstr);
 		if (errstr != NULL) {
-			warnx("illegal job number: %s", *argv);
+			warnx("illegal process id: %s", *argv);
 			errors = 1;
 		} else if (kill(pid, numsig) == -1) {
 			warn("%s", *argv);
@@ -188,7 +188,7 @@ void
 usage(void)
 {
 	fprintf(stderr, "usage: %s [-signal_number | -signal_name |"
-	    " -s signal_name] job ...\n", __progname);
+	    " -s signal_name] pid ...\n", __progname);
 	fprintf(stderr, "       %s -l [exit_status]\n", __progname);
 	exit(1);
 }
