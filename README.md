@@ -528,8 +528,8 @@ qemu-system-riscv64 -machine virt -bios default -kernel a.bin \
 ./iwac -I libc examples/hello-libc.c \
     libc/stdio.c libc/fmt_float.c libc/string.c libc/kosaba_io.c > hello.elf
 
-# OpenBSD wc の移植 (examples/wc.c) も組める:
-./iwac -I libc examples/wc.c libc/stdio.c libc/fmt_float.c libc/string.c \
+# OpenBSD wc の移植 (userland/ports/wc/wc.c) も組める:
+./iwac -I libc userland/ports/wc/wc.c libc/stdio.c libc/fmt_float.c libc/string.c \
     libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c \
     libc/getopt.c libc/locale.c libc/kosaba_io.c > wc.elf
 ```

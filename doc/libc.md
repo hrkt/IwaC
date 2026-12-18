@@ -134,7 +134,7 @@ int32 を渡すコードは、ワードとして読まれる
 
 ### 段3: wc で受け入れ確認 (実装済み、2026-12-13)
 
-OpenBSD wc.c (v1.12) の移植が examples/wc.c。
+OpenBSD wc.c (v1.12) の移植が userland/ports/wc/wc.c。
 適応点はファイル冒頭に書いた。
 
 ### 段4: malloc 一族 (実装済み、2026-12-13)
@@ -262,7 +262,7 @@ FILE と wc 移植を実装した。
   オプションだけ、並び替えなし、"--" で
   終わり)。setlocale は常に "C" を返す
   受け口だけ
-- wc は examples/wc.c。fstat の近道と -h
+- wc は userland/ports/wc/wc.c。fstat の近道と -h
   (fmt_scaled) を外し、連鎖代入・(void)
   キャスト・コンマ区切りの宣言・条件の中の
   代入を分けて書いた。__progname は main の

@@ -56,7 +56,7 @@ man ページに明記した。
 
 OpenBSD の usr.bin/tail (2008 年頃の版、
 tail / forward / reverse / read / misc の
-5 ファイル) を examples/tail/ へ移植した。
+5 ファイル) を userland/ports/tail/ へ移植した。
 新しい版は kqueue で複数ファイルを追う形で
 重いため時代の版を選んだ。元ソースとの差分は
 K&R 形式の関数定義を ANSI 形式に書き換えた
@@ -92,7 +92,7 @@ MAX / MIN を関数マクロにした。
 ## 2026-12-15: head 移植
 
 OpenBSD の usr.bin/head/head.c (rev 1.11) を
-examples/head.c へ移植した。足りなかったのは
+userland/ports/head/head.c へ移植した。足りなかったのは
 libc の limits.h / strtol・strtoll / freopen /
 ERANGE と、言語の2点で、どちらも足して
 head.c 本体は元の形のままにした。言語の2点は
@@ -105,7 +105,7 @@ head.c 本体は元の形のままにした。言語の2点は
 
 ## 2026-12-15: cat 移植
 
-OpenBSD 4.6 の bin/cat/cat.c を examples/cat.c へ
+OpenBSD 4.6 の bin/cat/cat.c を userland/ports/cat/cat.c へ
 移植した。足りなかったのは libc の小物
 (setbuf / clearerr / fileno / getc / BUFSIZ /
 iscntrl / isascii / toascii / ssize_t / MAX・MIN)
@@ -292,7 +292,7 @@ wc の移植差分を詰めるための言語拡張4点。
   名前[大きさ], 名前 = 式; の並び。
   { } の初期化子と static な配列は対象外
 
-examples/wc.c は元の形に戻して 281 行から
+userland/ports/wc/wc.c は元の形に戻して 281 行から
 258 行へ。残る差分はヘッダの置き換え、
 fstat の近道と -h の削除、open の引数、
 argv の形、__progname の初期化。
@@ -391,7 +391,7 @@ KosabaOS 側で先に入った。
   フラッシュする
 - warn / err 一族、errno / strerror、
   getopt、setlocale の受け口も足した
-- OpenBSD wc.c (v1.12) を examples/wc.c へ
+- OpenBSD wc.c (v1.12) を userland/ports/wc/wc.c へ
   移植。fstat の近道と -h を外した適応で、
   2 ファイル + total、-l、無いファイルの
   warn と終了ステータスまで test.sh で確認
@@ -2949,7 +2949,7 @@ libdashi.c を足し、分割では .iwo をつなぐ。
 
 ## 2026-12-17 ls 移植段0
 
-- OpenBSD ls (bin/ls) を examples/ls へ移植。
+- OpenBSD ls (bin/ls) を userland/ports/ls へ移植。
   本体は元の形のまま、差分は言語が受け付け
   ない書き方の置き換えだけ (README 参照)
 - libc 小物: pwd.h / grp.h / time.h /
@@ -3023,7 +3023,7 @@ libdashi.c を足し、分割では .iwo をつなぐ。
   本物を持ってくる) に合わせて OpenBSD od
   (usr.bin/hexdump、argv[0] で od 書式) の
   移植に差し替えた。自前版は kod として
-  examples/kod/ に残した。命名規則:
+  userland/own/kod/ に残した。命名規則:
   ni 接頭辞は Nish 内蔵、k 接頭辞は
   自作の別実装コマンド。
 - 本体差分は言語制限の回避のみ: (void)
@@ -3050,7 +3050,7 @@ libdashi.c を足し、分割では .iwo をつなぐ。
   doc/printf-float.md。変換の核は
   libc/fmt_float.c に分けたので、printf を
   使うプログラムは stdio.c と一緒に
-  リンクする (examples の README と
+  リンクする (userland の README と
   test.sh のリンク行を更新済み)。
 - od の浮動小数点形式もこれで正しく出る。
 - 検証: test.sh の libc 節に代表値の確認を
@@ -3080,7 +3080,7 @@ libdashi.c を足し、分割では .iwo をつなぐ。
   errno=EINTR へ写した。getc 系は EOF +
   EINTR。errno に EINTR / ESRCH を追加。
 - 外部版 kill は OpenBSD bin/kill を
-  examples/kill へ移植。本体差分は言語制限
+  userland/ports/kill へ移植。本体差分は言語制限
   の回避と、sys_signame が3種だけ名前を
   持つことへの NULL 確認だけ。対象は PID の
   まま。Nish 内蔵は nikill (素の数字が PID、
@@ -3101,3 +3101,18 @@ libdashi.c を足し、分割では .iwo をつなぐ。
 - libc へ clock_gettime (CLOCK_MONOTONIC
   のみ、uptime の写し) と kosaba_job_run /
   kosaba_job_wait を足し、0.6.0 へ。
+
+## 2026-12-19 userland 分け
+
+- コマンド類を examples/ から userland/ へ
+  移した。own/ は自作 (fgrep、kod、ktime)、
+  ports/ は本物の移植 (cat、cut、echo、
+  false、head、kill、ls、od、tail、tee、
+  tr、true、uniq、wc)。examples/ には
+  hello 系サンプルだけが残る。
+- 単体ファイルだった cat.c / head.c / wc.c は
+  他の移植と揃えて ports/cat/ 等へ
+  ディレクトリ化し、README を付けた。
+- kyacc の設計メモを doc/kyacc-design.md
+  として取り込んだ (置き場所は
+  userland/own/kyacc/ の予定、実装はまだ)。

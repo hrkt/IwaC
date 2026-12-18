@@ -33,7 +33,7 @@ ls は各ファイル、またはディレクトリの中身を
 
 ## 割り切り (段0)
 
-OpenBSD ls の移植 (examples/ls) で、段0 の
+OpenBSD ls の移植 (userland/ports/ls) で、段0 の
 範囲では次が粗い:
 
 - 所有者名は固定表 (0 は root、1000 は user、

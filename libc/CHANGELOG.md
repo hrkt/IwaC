@@ -16,7 +16,7 @@ libc は iwac 本体とは別にバージョンを進める。
   CLOCK_REALTIME は壁時計が無く EINVAL
 - kosaba_job_run / kosaba_job_wait を
   kosaba_io.c へ追加 (ktime の相手)
-- 自作コマンド ktime を examples/ktime へ
+- 自作コマンド ktime を userland/own/ktime へ
 
 ## 0.5.0 (2026-12-19)
 
@@ -29,7 +29,7 @@ kill / getpid への写し):
   型で、確認は独自の sig_take_pending、
   問い合わせは sig_get_disposition
 - kill の対象は PID。sig=0 は存在確認。
-  OpenBSD kill 本体を examples/kill へ移植
+  OpenBSD kill 本体を userland/ports/kill へ移植
 - getpid / getppid を追加 (unistd.h)。
   PID は単調増加で再利用しない
 - read / write / sleep の中断を errno=EINTR
