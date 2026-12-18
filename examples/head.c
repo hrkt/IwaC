@@ -2,7 +2,7 @@
  * 本体は元のまま。足りなかった limits.h / strtol /
  * freopen は libc 側に足した。
  * ビルド例 (KosabaOS 用 ELF):
- *   iwac -I libc examples/head.c libc/stdio.c libc/string.c \
+ *   iwac -I libc examples/head.c libc/stdio.c libc/fmt_float.c libc/string.c \
  *     libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c \
  *     libc/getopt.c libc/kosaba_io.c -o head
  */

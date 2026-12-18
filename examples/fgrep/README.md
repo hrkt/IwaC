@@ -8,7 +8,7 @@ POSIX の fgrep の範囲を目安にした。
 
 ```
 ./iwac -I libc examples/fgrep/fgrep.c \
-  libc/stdio.c libc/string.c libc/stdlib.c \
+  libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
   libc/ctype.c libc/errno.c libc/err.c \
   libc/getopt.c libc/locale.c libc/stat.c \
   libc/malloc.c libc/getline.c \

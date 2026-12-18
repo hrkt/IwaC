@@ -526,10 +526,10 @@ qemu-system-riscv64 -machine virt -bios default -kernel a.bin \
 
 # libc (doc/libc.md) を使うと入門 C 言語の形そのまま:
 ./iwac -I libc examples/hello-libc.c \
-    libc/stdio.c libc/string.c libc/kosaba_io.c > hello.elf
+    libc/stdio.c libc/fmt_float.c libc/string.c libc/kosaba_io.c > hello.elf
 
 # OpenBSD wc の移植 (examples/wc.c) も組める:
-./iwac -I libc examples/wc.c libc/stdio.c libc/string.c \
+./iwac -I libc examples/wc.c libc/stdio.c libc/fmt_float.c libc/string.c \
     libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c \
     libc/getopt.c libc/locale.c libc/kosaba_io.c > wc.elf
 ```

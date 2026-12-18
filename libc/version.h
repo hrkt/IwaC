@@ -7,9 +7,9 @@
 #ifndef VERSION_H
 #define VERSION_H
 
-#define LIBC_VERSION "0.3.0"
+#define LIBC_VERSION "0.4.0"
 #define LIBC_VERSION_MAJOR 0
-#define LIBC_VERSION_MINOR 3
+#define LIBC_VERSION_MINOR 4
 #define LIBC_VERSION_PATCH 0
 
 #endif

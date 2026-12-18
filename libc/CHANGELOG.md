@@ -6,6 +6,17 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.4.0 (2026-12-19)
+
+printf の浮動小数点変換:
+
+- %f / %F / %e / %E / %g / %G / %a / %A。
+  double の正確な10進展開から最近接偶数で
+  丸める (設計は doc/printf-float.md)
+- 変換の核は libc/fmt_float.c に分けた。
+  printf を使うプログラムは stdio.c と
+  一緒にリンクする
+
 ## 0.3.0 (2026-12-19)
 
 OpenBSD od (hexdump) 移植に伴う追加:

@@ -13,7 +13,8 @@
  * 8 バイト)。長さ修飾子 (h / l / ll / z / j /
  * t) は受け付けて読み飛ばし、どれもワードと
  * して扱う。%c は格上げ済みの int32 を読む。
- * %f は浮動小数点段2のときに足す。
+ * %f 一族は libc/fmt_float.c の正確な桁列を
+ * 丸めて整形する (doc/printf-float.md)。
  *
  * FILE は malloc がまだ無いので静的な表に
  * 置く (最大 8 本、バッファ 512 バイト)。
@@ -607,6 +608,462 @@ static void fmt_int(struct fmt_out *o, unsigned long mag,
         fmt_pad(o, ' ', spaces);
 }
 
+/* 浮動小数点変換の核は libc/fmt_float.c。
+ * 正確な桁列 (10進または16進) を受け取り、
+ * ここでは丸めと整形だけを行う。
+ * 設計は doc/printf-float.md */
+int __fmt_float_decimal(double v, char *digs, int *ndig,
+                        int *exp10, int *sign);
+int __fmt_float_hex(double v, char *digs, int *ndig,
+                    int *exp2, int *sign);
+
+static int
+fmt_digit_val(int c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    return c - 'a' + 10;
+}
+
+static int
+fmt_digit_ch(int v, int upper)
+{
+    if (v < 10)
+        return '0' + v;
+    if (upper)
+        return 'A' + v - 10;
+    return 'a' + v - 10;
+}
+
+/* 桁列 digs (ndig 桁、末尾 0 なし、正確な値) を
+ * keep 桁に丸める。base は 10 か 16。
+ * 丸めは最近接偶数: 捨てる部分がちょうど半分
+ * (半分の桁 + 以降全部 0) のときは、残る最後の
+ * 桁が偶数になる方へ寄せる。keep が 0 のときは
+ * 先頭桁の1つ上の位へ丸める (残る桁は暗黙の0)。
+ * keep が負なら半分にも届かないのでゼロになる。
+ * 桁上がりで桁数が増えたら *exp を1つ上げる。
+ * 戻り値は丸めた後の桁数 (ゼロは1) */
+static int
+fmt_round(char *digs, int ndig, long keep, int base,
+          int *exp)
+{
+    int d;
+    int rest;
+    int up;
+    long i;
+    if (keep >= ndig)
+        return ndig;
+    if (keep < 0) {
+        digs[0] = '0';
+        digs[1] = 0;
+        return 1;
+    }
+    d = fmt_digit_val(digs[keep]);
+    rest = 0;
+    for (i = keep + 1; i < ndig; i++) {
+        if (digs[i] != '0')
+            rest = 1;
+    }
+    up = 0;
+    if (d > base / 2)
+        up = 1;
+    else if (d == base / 2) {
+        if (rest)
+            up = 1;
+        else if (keep > 0 &&
+                 (fmt_digit_val(digs[keep - 1]) & 1))
+            up = 1;
+    }
+    if (!up) {
+        if (keep == 0) {
+            digs[0] = '0';
+            digs[1] = 0;
+            return 1;
+        }
+        digs[keep] = 0;
+        return (int)keep;
+    }
+    if (keep == 0) {
+        digs[0] = '1';
+        digs[1] = 0;
+        *exp = *exp + 1;
+        return 1;
+    }
+    i = keep - 1;
+    while (i >= 0) {
+        int v;
+        v = fmt_digit_val(digs[i]) + 1;
+        if (v < base) {
+            digs[i] = fmt_digit_ch(v, 0);
+            digs[keep] = 0;
+            return (int)keep;
+        }
+        digs[i] = '0';
+        i = i - 1;
+    }
+    /* 999 -> 1000 の形。指数を上げて 1 だけ残す */
+    digs[0] = '1';
+    digs[1] = 0;
+    *exp = *exp + 1;
+    return 1;
+}
+
+/* 指数部の桁数 (符号は含まない) */
+static int
+fmt_exp_digits(int exp)
+{
+    int n;
+    n = 1;
+    if (exp < 0)
+        exp = -exp;
+    while (exp >= 10) {
+        exp = exp / 10;
+        n = n + 1;
+    }
+    return n;
+}
+
+static void
+fmt_put_exp(struct fmt_out *o, int ech, int exp, int minw)
+{
+    char buf[16];
+    int n;
+    int i;
+    int v;
+    fmt_ch(o, ech);
+    if (exp < 0) {
+        fmt_ch(o, '-');
+        v = -exp;
+    } else {
+        fmt_ch(o, '+');
+        v = exp;
+    }
+    n = 0;
+    if (v == 0) {
+        buf[n] = '0';
+        n = n + 1;
+    }
+    while (v > 0) {
+        buf[n] = '0' + (v % 10);
+        n = n + 1;
+        v = v / 10;
+    }
+    for (i = n; i < minw; i++)
+        fmt_ch(o, '0');
+    while (n > 0) {
+        n = n - 1;
+        fmt_ch(o, buf[n]);
+    }
+}
+
+/* inf / nan の整形。0 詰めは効かない */
+static void
+fmt_float_word(struct fmt_out *o, char *word, int sign,
+               struct fmt_spec *sp)
+{
+    long body;
+    long spaces;
+    body = 3;
+    if (sign != 0)
+        body = body + 1;
+    spaces = 0;
+    if (sp->width > body)
+        spaces = sp->width - body;
+    if (!sp->flag_minus)
+        fmt_pad(o, ' ', spaces);
+    if (sign != 0)
+        fmt_ch(o, sign);
+    fmt_strn(o, word, 3);
+    if (sp->flag_minus)
+        fmt_pad(o, ' ', spaces);
+}
+
+/* %a / %A の整形。digs は16進の正確な桁列 */
+static void
+fmt_float_hex(struct fmt_out *o, double v, int upper,
+              int sign, struct fmt_spec *sp)
+{
+    char digs[16];
+    int ndig;
+    int exp2;
+    int sgn;
+    int cls;
+    long prec;
+    long eff;
+    long body;
+    long spaces;
+    long zeros;
+    int point;
+    int i;
+    cls = __fmt_float_hex(v, digs, &ndig, &exp2, &sgn);
+    if (cls != 0) {
+        if (cls == 1)
+            fmt_float_word(o, upper ? "INF" : "inf",
+                           sign, sp);
+        else
+            fmt_float_word(o, upper ? "NAN" : "nan",
+                           sign, sp);
+        return;
+    }
+    if (sp->prec < 0) {
+        /* 精度省略: 正確に表せるだけ出す */
+        eff = ndig - 1;
+    } else {
+        prec = sp->prec;
+        ndig = fmt_round(digs, ndig, prec + 1, 16,
+                         &exp2);
+        eff = prec;
+    }
+    point = (eff > 0 || sp->flag_hash);
+    body = 2 + 1 + eff + 2 + fmt_exp_digits(exp2);
+    if (point)
+        body = body + 1;
+    if (sign != 0)
+        body = body + 1;
+    spaces = 0;
+    if (sp->width > body)
+        spaces = sp->width - body;
+    zeros = 0;
+    if (sp->flag_zero && !sp->flag_minus) {
+        zeros = spaces;
+        spaces = 0;
+    }
+    if (!sp->flag_minus)
+        fmt_pad(o, ' ', spaces);
+    if (sign != 0)
+        fmt_ch(o, sign);
+    fmt_ch(o, '0');
+    fmt_ch(o, upper ? 'X' : 'x');
+    /* 0 詰めは 0x の後ろに入る */
+    fmt_pad(o, '0', zeros);
+    fmt_ch(o, fmt_digit_ch(fmt_digit_val(digs[0]),
+                           upper));
+    if (point) {
+        long shown;
+        fmt_ch(o, '.');
+        shown = eff;
+        if (shown > ndig - 1)
+            shown = ndig - 1;
+        for (i = 0; i < shown; i++) {
+            fmt_ch(o, fmt_digit_ch(
+                fmt_digit_val(digs[1 + i]), upper));
+        }
+        /* 正確な展開が終わった先は 0 で埋める */
+        fmt_pad(o, '0', eff - shown);
+    }
+    fmt_put_exp(o, upper ? 'P' : 'p', exp2, 1);
+    if (sp->flag_minus)
+        fmt_pad(o, ' ', spaces);
+}
+
+/* %f / %e / %g 一族の整形。
+ * digs は10進の正確な桁列で、値は
+ * digs[0].digs[1..] * 10^exp10 */
+static void
+fmt_float_dec(struct fmt_out *o, double v, int conv,
+              int upper, int sign, struct fmt_spec *sp)
+{
+    char digs[800];
+    int ndig;
+    int exp10;
+    int sgn;
+    int cls;
+    long prec;
+    long prec_f;
+    long eff;
+    int estyle;
+    int point;
+    long int_digits;
+    long exp_len;
+    long body;
+    long spaces;
+    long zeros;
+    cls = __fmt_float_decimal(v, digs, &ndig, &exp10,
+                              &sgn);
+    if (cls != 0) {
+        if (cls == 1)
+            fmt_float_word(o, upper ? "INF" : "inf",
+                           sign, sp);
+        else
+            fmt_float_word(o, upper ? "NAN" : "nan",
+                           sign, sp);
+        return;
+    }
+    estyle = 0;
+    if (conv == 'f' || conv == 'F') {
+        prec = sp->prec;
+        if (prec < 0)
+            prec = 6;
+        ndig = fmt_round(digs, ndig, exp10 + 1 + prec,
+                         10, &exp10);
+        prec_f = prec;
+    } else if (conv == 'e' || conv == 'E') {
+        prec = sp->prec;
+        if (prec < 0)
+            prec = 6;
+        ndig = fmt_round(digs, ndig, prec + 1, 10,
+                         &exp10);
+        prec_f = prec;
+        estyle = 1;
+    } else {
+        /* %g: 有効数字 prec 桁に丸めてから、
+         * 指数で %f 形か %e 形かを決める */
+        prec = sp->prec;
+        if (prec < 0)
+            prec = 6;
+        if (prec == 0)
+            prec = 1;
+        ndig = fmt_round(digs, ndig, prec, 10, &exp10);
+        while (ndig > 1 && digs[ndig - 1] == '0') {
+            ndig = ndig - 1;
+            digs[ndig] = 0;
+        }
+        if (prec > exp10 && exp10 >= -4) {
+            prec_f = prec - 1 - exp10;
+        } else {
+            prec_f = prec - 1;
+            estyle = 1;
+        }
+    }
+    /* 小数部の出す桁数。%g は末尾の 0 を落とす
+     * (# のときは落とさない) */
+    eff = prec_f;
+    if ((conv == 'g' || conv == 'G') && !sp->flag_hash) {
+        if (estyle) {
+            if (eff > ndig - 1)
+                eff = ndig - 1;
+        } else {
+            long last;
+            last = ndig - 1;
+            if (last > exp10 + prec_f)
+                last = exp10 + prec_f;
+            eff = last - exp10;
+            if (eff < 0)
+                eff = 0;
+        }
+    }
+    point = (eff > 0 || sp->flag_hash);
+    if (estyle)
+        int_digits = 1;
+    else if (exp10 >= 0)
+        int_digits = exp10 + 1;
+    else
+        int_digits = 1;
+    exp_len = 0;
+    if (estyle) {
+        int ed;
+        ed = fmt_exp_digits(exp10);
+        if (ed < 2)
+            ed = 2;
+        exp_len = 2 + ed;
+    }
+    body = int_digits + eff + exp_len;
+    if (point)
+        body = body + 1;
+    if (sign != 0)
+        body = body + 1;
+    spaces = 0;
+    if (sp->width > body)
+        spaces = sp->width - body;
+    zeros = 0;
+    if (sp->flag_zero && !sp->flag_minus) {
+        zeros = spaces;
+        spaces = 0;
+    }
+    if (!sp->flag_minus)
+        fmt_pad(o, ' ', spaces);
+    if (sign != 0)
+        fmt_ch(o, sign);
+    fmt_pad(o, '0', zeros);
+    if (estyle) {
+        fmt_ch(o, digs[0]);
+    } else if (exp10 < 0) {
+        fmt_ch(o, '0');
+    } else {
+        int i;
+        for (i = 0; i <= exp10; i++) {
+            if (i < ndig)
+                fmt_ch(o, digs[i]);
+            else
+                fmt_ch(o, '0');
+        }
+    }
+    if (point) {
+        fmt_ch(o, '.');
+        if (eff > 0) {
+            if (estyle) {
+                long shown;
+                int i;
+                shown = eff;
+                if (shown > ndig - 1)
+                    shown = ndig - 1;
+                for (i = 0; i < shown; i++)
+                    fmt_ch(o, digs[1 + i]);
+                fmt_pad(o, '0', eff - shown);
+            } else {
+                /* 小数部の桁位置は桁列の添字
+                 * exp10+1 から exp10+eff まで。
+                 * 添字が負の分と桁列を超えた分は
+                 * 0 で、数えて出す */
+                long start;
+                long lead;
+                long first;
+                long last;
+                long i;
+                start = exp10 + 1;
+                lead = 0;
+                if (start < 0) {
+                    lead = -start;
+                    if (lead > eff)
+                        lead = eff;
+                }
+                fmt_pad(o, '0', lead);
+                first = start;
+                if (first < 0)
+                    first = 0;
+                last = exp10 + eff;
+                if (last > ndig - 1)
+                    last = ndig - 1;
+                for (i = first; i <= last; i++)
+                    fmt_ch(o, digs[i]);
+                if (last >= first)
+                    fmt_pad(o, '0',
+                            eff - lead - (last - first + 1));
+                else
+                    fmt_pad(o, '0', eff - lead);
+            }
+        }
+    }
+    if (estyle)
+        fmt_put_exp(o, upper ? 'E' : 'e', exp10, 2);
+    if (sp->flag_minus)
+        fmt_pad(o, ' ', spaces);
+}
+
+static void
+fmt_float(struct fmt_out *o, double v, int conv,
+          struct fmt_spec *sp)
+{
+    int upper;
+    int sign;
+    unsigned long bits;
+    upper = (conv >= 'A' && conv <= 'Z');
+    bits = *(unsigned long *)&v;
+    if (bits >> 63)
+        sign = '-';
+    else if (sp->flag_plus)
+        sign = '+';
+    else if (sp->flag_space)
+        sign = ' ';
+    else
+        sign = 0;
+    if (conv == 'a' || conv == 'A')
+        fmt_float_hex(o, v, upper, sign, sp);
+    else
+        fmt_float_dec(o, v, conv, upper, sign, sp);
+}
+
 /* 書式文字列を解釈して出す本体 */
 static long fmt_core(struct fmt_out *o, char *fmt, va_list ap) {
     long i;
@@ -761,6 +1218,13 @@ static long fmt_core(struct fmt_out *o, char *fmt, va_list ap) {
             } else {
                 fmt_int(o, mag, 16, 0, 0, "0x", &sp);
             }
+        } else if (conv == 'f' || conv == 'F' ||
+                   conv == 'e' || conv == 'E' ||
+                   conv == 'g' || conv == 'G' ||
+                   conv == 'a' || conv == 'A') {
+            double v;
+            v = va_arg(ap, double);
+            fmt_float(o, v, conv, &sp);
         } else if (conv == '%') {
             fmt_ch(o, '%');
         } else if (conv != 0) {

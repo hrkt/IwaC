@@ -8,7 +8,7 @@ od 本体は OpenBSD 版 (examples/od/) に
 
 ```
 ./iwac -I libc examples/kod/kod.c \
-  libc/stdio.c libc/string.c libc/stdlib.c \
+  libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
   libc/ctype.c libc/errno.c libc/err.c \
   libc/getopt.c libc/locale.c libc/stat.c \
   libc/malloc.c libc/kosaba_io.c > kod.elf

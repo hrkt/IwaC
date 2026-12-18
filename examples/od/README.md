@@ -17,7 +17,7 @@ od の書式 (oldsyntax) で動く。
   examples/od/hexdump.c examples/od/conv.c \
   examples/od/display.c examples/od/hexsyntax.c \
   examples/od/odsyntax.c examples/od/parse.c \
-  libc/stdio.c libc/string.c libc/stdlib.c \
+  libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
   libc/ctype.c libc/errno.c libc/err.c \
   libc/getopt.c libc/locale.c libc/stat.c \
   libc/malloc.c libc/strdup.c libc/getline.c \

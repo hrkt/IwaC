@@ -48,7 +48,7 @@ misc.c の 2 つを ANSI 形式のプロトタイプに
 iwac -I libc examples/tail/tail.c \
   examples/tail/forward.c examples/tail/reverse.c \
   examples/tail/read.c examples/tail/misc.c \
-  libc/stdio.c libc/string.c libc/stdlib.c \
+  libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
   libc/ctype.c libc/errno.c libc/err.c \
   libc/getopt.c libc/locale.c libc/stat.c \
   libc/malloc.c libc/kosaba_io.c > tail.elf

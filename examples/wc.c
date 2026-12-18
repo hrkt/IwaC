@@ -13,7 +13,7 @@
  *     なったので、元の形に戻した
  *
  * ビルド例 (KosabaOS 用 ELF):
- *   iwac -I libc examples/wc.c libc/stdio.c libc/string.c
+ *   iwac -I libc examples/wc.c libc/stdio.c libc/fmt_float.c libc/string.c
  *        libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c
  *        libc/getopt.c libc/locale.c libc/stat.c
  *        libc/fmt_scaled.c

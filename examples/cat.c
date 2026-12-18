@@ -9,7 +9,7 @@
  *     (MAX は関数マクロの代わりに同名の関数)
  *
  * ビルド例 (KosabaOS 用 ELF):
- *   iwac -I libc examples/cat.c libc/stdio.c
+ *   iwac -I libc examples/cat.c libc/stdio.c libc/fmt_float.c
  *        libc/string.c libc/stdlib.c libc/ctype.c
  *        libc/errno.c libc/err.c libc/getopt.c
  *        libc/locale.c libc/stat.c libc/malloc.c

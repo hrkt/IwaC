@@ -10,7 +10,7 @@ OpenBSD の `bin/ls` (ls.c rev 1.57 ほか) を
 ./iwac -I libc -I examples/ls \
   examples/ls/ls.c examples/ls/print.c \
   examples/ls/cmp.c examples/ls/util.c \
-  libc/stdio.c libc/string.c libc/stdlib.c \
+  libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
   libc/ctype.c libc/errno.c libc/err.c \
   libc/getopt.c libc/locale.c libc/stat.c \
   libc/fmt_scaled.c libc/dirent.c libc/fts.c \

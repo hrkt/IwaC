@@ -9,7 +9,7 @@ OpenBSD の tr を元の形のまま持ってきたもの。
 ```
 ./iwac -I libc -I examples/tr \
   examples/tr/tr.c examples/tr/str.c \
-  libc/stdio.c libc/string.c libc/stdlib.c \
+  libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
   libc/ctype.c libc/errno.c libc/err.c \
   libc/getopt.c libc/locale.c libc/stat.c \
   libc/malloc.c libc/getline.c \
