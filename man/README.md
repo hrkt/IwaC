@@ -30,6 +30,7 @@ libc の関数の仕様を、使う側から見た形で書く場所。
 - [cut.md](cut.md) — cut コマンド
 - [uniq.md](uniq.md) — uniq コマンド
 - [fgrep.md](fgrep.md) — fgrep コマンド
+- [od.md](od.md) — od コマンド
 - [true.md](true.md) — true コマンド
 - [false.md](false.md) — false コマンド
 - [getline.md](getline.md) — getline
