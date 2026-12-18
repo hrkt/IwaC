@@ -14,6 +14,12 @@
  *   fstat  -> 64
  *   stat   -> 65 (lstat も同じ口)
  *   opendir/readdir -> 7 (番号指定で 1 件ずつ)
+ *   sig_disposition -> 28 (libc/signal.c の相手)
+ *   job_kill        -> 23 (同上。a0 はジョブ番号)
+ *
+ * シグナルで中断された待ちは OS が -4 を返す。
+ * read / write / sleep は errno=EINTR に写して
+ * -1 (sleep は要求秒数) を返す。
  *
  * OS は失敗を -1 で返すだけで理由を分けない
  * ので、errno は呼び出しの種類から大まかに
@@ -39,6 +45,10 @@
 long write(int fd, void *buf, size_t count) {
     long n;
     n = syscall3(10, fd, buf, count);
+    if (n == -4) {
+        errno = EINTR;
+        return -1;
+    }
     if (n < 0)
         errno = EIO;
     return n;
@@ -47,6 +57,12 @@ long write(int fd, void *buf, size_t count) {
 long read(int fd, void *buf, size_t count) {
     long n;
     n = syscall3(5, fd, buf, count);
+    if (n == -4) {
+        /* シグナルによる中断。getc / fread は
+         * EOF を返し、errno に EINTR が残る */
+        errno = EINTR;
+        return -1;
+    }
     if (n < 0)
         errno = EIO;
     return n;
@@ -222,10 +238,33 @@ int lstat(char *path, struct stat *sb) {
     return stat(path, sb);
 }
 
-/* sleep: syscall 34 (sleep_ms) へ */
+/* sleep: syscall 34 (sleep_ms) へ。
+ * シグナルで中断されたら errno=EINTR で、
+ * 眠り残しは分からないので要求秒数を返す
+ * (man/sleep.md) */
 unsigned int sleep(unsigned int seconds) {
-    syscall3(34, seconds * 1000, 0, 0);
+    long r;
+    r = syscall3(34, seconds * 1000, 0, 0);
+    if (r == -4) {
+        errno = EINTR;
+        return seconds;
+    }
     return 0;
+}
+
+/* シグナルの OS 側の口 (libc/signal.c が使う)。
+ * sig_disposition: mode は 0 既定 / 1 無視 /
+ * 2 捕捉 / -1 問い合わせ / 3 保留の確認と消去。
+ * 設定時は前の動作、問い合わせ時は現在の動作、
+ * 保留確認時は保留の有無を返す */
+int kosaba_sig_disposition(int sig, int mode) {
+    return syscall3(28, sig, mode, 0);
+}
+
+/* job_kill: job はジョブ番号 (1〜4)、sig は
+ * シグナル番号 */
+int kosaba_job_kill(int job, int sig) {
+    return syscall3(23, job, sig, 0);
 }
 
 /* kqueue は無い。失敗を返して利用側を

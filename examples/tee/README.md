@@ -12,7 +12,7 @@ OpenBSD の tee を元の形のまま持ってきたもの。
   libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
   libc/ctype.c libc/errno.c libc/err.c \
   libc/getopt.c libc/locale.c libc/stat.c \
-  libc/malloc.c libc/getline.c \
+  libc/malloc.c libc/getline.c libc/signal.c \
   libc/kosaba_io.c > tee.elf
 ```
 

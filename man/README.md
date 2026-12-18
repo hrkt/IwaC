@@ -36,6 +36,8 @@ libc の関数の仕様を、使う側から見た形で書く場所。
 - [true.md](true.md) — true コマンド
 - [false.md](false.md) — false コマンド
 - [getline.md](getline.md) — getline
+- [signal.md](signal.md) — signal / kill 関数
+- [kill.md](kill.md) — kill コマンド
 
 残り: malloc 一族、stat、getopt、err/warn、
 fmt_scaled、string、ctype、open/read/write。

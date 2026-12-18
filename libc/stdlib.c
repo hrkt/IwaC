@@ -159,11 +159,6 @@ void __assert_fail(void) {
     exit(1);
 }
 
-/* シグナルの実体はまだ無い (signal.h 参照) */
-void *signal(int sig, void *handler) {
-    return 0;
-}
-
 /* バイト単位の文字変換 (wchar.h 参照) */
 int mbtowc(int *pwc, char *s, size_t n) {
     if (s == 0)

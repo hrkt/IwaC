@@ -10,6 +10,10 @@ char *strerror(int errnum) {
         return "Operation not permitted";
     if (errnum == ENOENT)
         return "No such file or directory";
+    if (errnum == ESRCH)
+        return "No such process";
+    if (errnum == EINTR)
+        return "Interrupted system call";
     if (errnum == EIO)
         return "Input/output error";
     if (errnum == EBADF)

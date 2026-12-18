@@ -5906,6 +5906,54 @@ long readlink(char *path, char *buf, unsigned long bufsize) {
 }
 int pledge(char *promises, char *execpromises) { return 0; }
 int ioctl(int fd, unsigned long request, ...) { return -1; }
+
+/* signal 用の受け口: OS の sig_disposition /
+ * job_kill の代わり。動作と保留を表に持ち、
+ * job_kill の引数を控える。実挙動ではなく
+ * libc/signal.c の写しの論理を見るためのもの */
+static int mem_sig_mode[16];
+static int mem_sig_pending[16];
+int memio_last_job;
+int memio_last_sig;
+void memio_set_pending(int sig) {
+    mem_sig_pending[sig] = 1;
+}
+int kosaba_sig_disposition(int sig, int mode) {
+    int prev;
+    if (sig < 0 || sig >= 16)
+        return -1;
+    if (mode == -1)
+        return mem_sig_mode[sig];
+    if (mode == 3) {
+        prev = mem_sig_pending[sig];
+        mem_sig_pending[sig] = 0;
+        return prev;
+    }
+    if (sig == 9)
+        return -1;
+    prev = mem_sig_mode[sig];
+    mem_sig_mode[sig] = mode;
+    return prev;
+}
+int kosaba_job_kill(int job, int sig) {
+    char *msg;
+    int i;
+    memio_last_job = job;
+    memio_last_sig = sig;
+    /* kill 本体は exit するので、引数はここで出す */
+    msg = "job_kill ";
+    for (i = 0; msg[i] != 0; i++)
+        uart_putc(msg[i]);
+    uart_putc(48 + job);
+    uart_putc(32);
+    if (sig >= 10)
+        uart_putc(48 + sig / 10);
+    uart_putc(48 + sig % 10);
+    uart_putc(10);
+    if (job < 1 || job > 4)
+        return -1;
+    return 0;
+}
 EOF
 cat > "$TMP/libc_hello.c" <<'EOF'
 #include <stdio.h>
@@ -6775,9 +6823,86 @@ done
 # tee / true / false / kod はコンパイル確認
 # (kod は自前実装 od の残し)
 for u in tee true false kod; do
-    "$IWAC" -I libc -I examples/$u examples/$u/$u.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_$u.elf" || fail "libc: $u が訳せない"
+    extra=""
+    if [ "$u" = "tee" ]; then extra="libc/signal.c"; fi
+    "$IWAC" -I libc -I examples/$u examples/$u/$u.c $extra libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/kosaba_io.c > "$TMP/libc_$u.elf" || fail "libc: $u が訳せない"
     echo "ok: libc: $u (コンパイル)"
 done
+
+# signal / kill: memio 相手に libc/signal.c の
+# 写しの論理と、OpenBSD kill の引数解釈を見る。
+# OS の実挙動 (Ctrl-C 等) はここでは確かめられない
+cat > "$TMP/libc_signal.c" <<'EOF'
+#include <stdio.h>
+#include <signal.h>
+#include <errno.h>
+void kosaba_init(int argc, char **argv);
+void memio_set_pending(int sig);
+extern int memio_last_job;
+extern int memio_last_sig;
+int kill_main(int argc, char *argv[]);
+static void on_int(int sig) {
+}
+static int check_signal(void) {
+    int bad;
+    bad = 0;
+    if (signal(SIGINT, SIG_IGN) != SIG_DFL) bad++;
+    if (sig_get_disposition(SIGINT) != 1) bad++;
+    if (signal(SIGINT, on_int) != SIG_IGN) bad++;
+    if (sig_get_disposition(SIGINT) != 2) bad++;
+    if (signal(SIGINT, SIG_DFL) != on_int) bad++;
+    if (signal(SIGKILL, SIG_IGN) != SIG_ERR) bad++;
+    if (errno != EINVAL) bad++;
+    if (signal(1, SIG_IGN) != SIG_ERR) bad++;
+    if (sig_take_pending(SIGINT) != 0) bad++;
+    memio_set_pending(SIGINT);
+    if (sig_take_pending(SIGINT) != 1) bad++;
+    if (sig_take_pending(SIGINT) != 0) bad++;
+    if (kill(2, SIGTERM) != 0) bad++;
+    if (memio_last_job != 2 || memio_last_sig != 15) bad++;
+    if (kill(9, SIGTERM) != -1 || errno != ESRCH) bad++;
+    if (kill(2, 1) != -1 || errno != EINVAL) bad++;
+    if (kill(2, 0) != 0) bad++;
+    if (memio_last_sig != 15) bad++;
+    return bad;
+}
+int main(void) {
+    char *argv[4];
+    int bad;
+    bad = check_signal();
+    printf("signal bad=%d\n", bad);
+    /* kill 本体は exit する。引数は memio が出す */
+    argv[0] = "kill"; argv[1] = "-TERM"; argv[2] = "3";
+    argv[3] = NULL;
+    kosaba_init(3, argv);
+    kill_main(3, argv);
+    return 0;
+}
+#define main kill_main
+#include "kill.c"
+EOF
+"$IWAC" --bare -I libc -I examples/kill "$TMP/libc_signal.c" libc/signal.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_signal.bin" || fail "libc: signal / kill が訳せない"
+run_qemu "$TMP/libc_signal.bin" "$TMP/libc_signal.log" grep '[exit 0]' 3
+grep -qx 'signal bad=0' "$TMP/libc_signal.log" || fail "libc: signal の写しが違う"
+grep -qx 'job_kill 3 15' "$TMP/libc_signal.log" || fail "libc: kill の引数解釈が違う"
+cat > "$TMP/libc_kill_l.c" <<'EOF'
+#include <stdio.h>
+void kosaba_init(int argc, char **argv);
+int kill_main(int argc, char *argv[]);
+int main(void) {
+    char *argv[3];
+    argv[0] = "kill"; argv[1] = "-l"; argv[2] = NULL;
+    kosaba_init(2, argv);
+    kill_main(2, argv);
+    return 0;
+}
+#define main kill_main
+#include "kill.c"
+EOF
+"$IWAC" --bare -I libc -I examples/kill "$TMP/libc_kill_l.c" libc/signal.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_kill_l.bin" || fail "libc: kill -l が訳せない"
+run_qemu "$TMP/libc_kill_l.bin" "$TMP/libc_kill_l.log" grep '[exit 0]' 3
+grep -qx 'INT KILL TERM ' "$TMP/libc_kill_l.log" || fail "libc: kill -l の一覧が違う"
+echo "ok: libc: signal / kill"
 
 # 関数マクロの検証 (設計は doc/function-macros.md)
 cat > "$TMP/libc_macro.c" <<'EOF'
