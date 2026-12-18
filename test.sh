@@ -5960,6 +5960,39 @@ int kosaba_kill(int pid, int sig) {
         return -1;
     return 0;
 }
+
+/* ktime 用の受け口: job_run / job_wait /
+ * clock_gettime の代わり。/bin/hello だけ
+ * 起動でき、終了ステータスは 3、時計は
+ * 読むたび 1500ms 進む。実挙動ではなく
+ * 解決の順序と表示の論理を見るためのもの */
+#include <time.h>
+static long mem_clock_ms;
+int clock_gettime(int clk_id, struct timespec *tp) {
+    if (clk_id != CLOCK_MONOTONIC)
+        return -1;
+    mem_clock_ms += 1500;
+    tp->tv_sec = mem_clock_ms / 1000;
+    tp->tv_nsec = (mem_clock_ms % 1000) * 1000000;
+    return 0;
+}
+int kosaba_job_run(char *path, char *args) {
+    int i;
+    char *want;
+    want = "/bin/hello";
+    for (i = 0; want[i] != 0; i++) {
+        if (path[i] != want[i])
+            return -1;
+    }
+    if (path[i] != 0)
+        return -1;
+    return 1;
+}
+int kosaba_job_wait(int job) {
+    if (job != 1)
+        return -1;
+    return 3;
+}
 EOF
 cat > "$TMP/libc_hello.c" <<'EOF'
 #include <stdio.h>
@@ -6918,6 +6951,32 @@ EOF
 run_qemu "$TMP/libc_kill_l.bin" "$TMP/libc_kill_l.log" grep '[exit 0]' 3
 grep -qx 'INT KILL TERM ' "$TMP/libc_kill_l.log" || fail "libc: kill -l の一覧が違う"
 echo "ok: libc: signal / kill"
+
+# ktime: memio 相手に解決の順序 (/bin/hello に
+# 当たる) と -p 表示、終了ステータスの受け渡しを
+# 見る。OS の実挙動はここでは確かめられない
+cat > "$TMP/libc_ktime.c" <<'EOF'
+#include <stdio.h>
+void kosaba_init(int argc, char **argv);
+int ktime_main(int argc, char *argv[]);
+int main(void) {
+    char *argv[5];
+    int st;
+    argv[0] = "ktime"; argv[1] = "-p"; argv[2] = "hello";
+    argv[3] = "x"; argv[4] = NULL;
+    kosaba_init(4, argv);
+    st = ktime_main(4, argv);
+    printf("ktime status=%d\n", st);
+    return 0;
+}
+#define main ktime_main
+#include "ktime.c"
+EOF
+"$IWAC" --bare -I libc -I examples/ktime "$TMP/libc_ktime.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/time.c "$TMP/libc_memio.c" > "$TMP/libc_ktime.bin" || fail "libc: ktime が訳せない"
+run_qemu "$TMP/libc_ktime.bin" "$TMP/libc_ktime.log" grep '[exit 0]' 3
+grep -qx 'real 1.50' "$TMP/libc_ktime.log" || fail "libc: ktime の実時間表示が違う"
+grep -qx 'ktime status=3' "$TMP/libc_ktime.log" || fail "libc: ktime の終了ステータスが違う"
+echo "ok: libc: ktime"
 
 # 関数マクロの検証 (設計は doc/function-macros.md)
 cat > "$TMP/libc_macro.c" <<'EOF'

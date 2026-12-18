@@ -3088,3 +3088,16 @@ libdashi.c を足し、分割では .iwo をつなぐ。
 - 検証は test.sh の memio 相手に写しの
   論理と kill の引数解釈まで。OS 実機での
   Ctrl-C の実挙動は未確認。
+
+## 2026-12-19 ktime
+
+- time 相当の自作コマンド ktime を書いた。
+  本物は fork / wait4 / getrusage 前提で
+  OS に無いため、job_run / job_wait と
+  uptime で実時間だけ測る。-p 形式あり、
+  user / sys は 0.00。コマンド解決は
+  Nish と同じ順序 (cwd、/bin、/usr/bin、
+  /mnt/sd、.elf 補完)。
+- libc へ clock_gettime (CLOCK_MONOTONIC
+  のみ、uptime の写し) と kosaba_job_run /
+  kosaba_job_wait を足し、0.6.0 へ。

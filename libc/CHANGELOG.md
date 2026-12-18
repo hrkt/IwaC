@@ -6,6 +6,18 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.6.0 (2026-12-19)
+
+経過時間の計測 (ktime 用):
+
+- clock_gettime (CLOCK_MONOTONIC のみ、
+  uptime の写し、分解能 1ms) と
+  struct timespec を time.h へ追加。
+  CLOCK_REALTIME は壁時計が無く EINVAL
+- kosaba_job_run / kosaba_job_wait を
+  kosaba_io.c へ追加 (ktime の相手)
+- 自作コマンド ktime を examples/ktime へ
+
 ## 0.5.0 (2026-12-19)
 
 シグナルと PID (KosabaOS の sig_disposition /

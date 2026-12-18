@@ -18,6 +18,9 @@
  *   kill            -> 84 (同上。a0 は PID、
  *                      a1 は 0=存在確認 / 2/9/15)
  *   getpid          -> 83 (a0=0 で自分、1 で親)
+ *   job_run         -> 20 (ktime の相手)
+ *   job_wait        -> 22 (同上)
+ *   clock_gettime   -> 31 uptime (ミリ秒)
  *
  * シグナルで中断された待ちは OS が -4 を返す。
  * read / write / sleep は errno=EINTR に写して
@@ -43,6 +46,7 @@
 #include <dirent.h>
 #include <stdint.h>
 #include <sys/ioctl.h>
+#include <time.h>
 
 long write(int fd, void *buf, size_t count) {
     long n;
@@ -277,6 +281,38 @@ pid_t getpid(void) {
 
 pid_t getppid(void) {
     return syscall3(83, 1, 0, 0);
+}
+
+/* ジョブの起動と回収 (ktime が使う)。
+ * job_run: path のプログラムを引数文字列
+ * (空白区切り、先頭が argv[0]、511 バイト・
+ * 16 要素まで) で起こし、ジョブ番号を返す。
+ * 失敗は -1 (ファイルが無い、ELF でない、
+ * ジョブ満杯など、理由は分かれない)。
+ * job_wait: 終了を待って終了ステータスを返す。
+ * -2 は保護違反、-1 はそのジョブが無い */
+int kosaba_job_run(char *path, char *args) {
+    return syscall3(20, path, args, 0);
+}
+
+int kosaba_job_wait(int job) {
+    return syscall3(22, job, 0, 0);
+}
+
+/* clock_gettime: CLOCK_MONOTONIC だけ。
+ * uptime (syscall 31、起動以来のミリ秒) を
+ * 写す。分解能は 1ms。壁時計が無いので
+ * CLOCK_REALTIME は EINVAL (man 参照) */
+int clock_gettime(int clk_id, struct timespec *tp) {
+    long ms;
+    if (clk_id != CLOCK_MONOTONIC || tp == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    ms = syscall3(31, 0, 0, 0);
+    tp->tv_sec = ms / 1000;
+    tp->tv_nsec = (ms % 1000) * 1000000;
+    return 0;
 }
 
 /* kqueue は無い。失敗を返して利用側を

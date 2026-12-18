@@ -39,6 +39,8 @@ libc の関数の仕様を、使う側から見た形で書く場所。
 - [signal.md](signal.md) — signal / kill 関数
 - [kill.md](kill.md) — kill コマンド
 - [getpid.md](getpid.md) — getpid / getppid
+- [ktime.md](ktime.md) — ktime コマンド
+- [clock_gettime.md](clock_gettime.md) — clock_gettime 関数
 
 残り: malloc 一族、stat、getopt、err/warn、
 fmt_scaled、string、ctype、open/read/write。
