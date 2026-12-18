@@ -41,6 +41,12 @@ libc の関数の仕様を、使う側から見た形で書く場所。
 - [getpid.md](getpid.md) — getpid / getppid
 - [ktime.md](ktime.md) — ktime コマンド
 - [clock_gettime.md](clock_gettime.md) — clock_gettime 関数
+- [cp.md](cp.md) — cp コマンド
+- [mv.md](mv.md) — mv コマンド
+- [rm.md](rm.md) — rm コマンド
+- [mkdir.md](mkdir.md) — mkdir コマンド
+- [rmdir.md](rmdir.md) — rmdir コマンド
+- [fileops.md](fileops.md) — ファイル操作 (unlink / mkdir / rename 等)
 
 残り: malloc 一族、stat、getopt、err/warn、
 fmt_scaled、string、ctype、open/read/write。

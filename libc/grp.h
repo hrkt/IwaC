@@ -15,5 +15,6 @@ struct group {
 };
 
 struct group *getgrgid(gid_t gid);
+char *group_from_gid(gid_t gid, int nogroup);
 
 #endif

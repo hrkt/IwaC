@@ -24,6 +24,11 @@
 #define ERANGE 34
 #define ESPIPE 29
 #define ENOSYS 78
+#define EXDEV 18
+#define ENOTEMPTY 39
+#define ELOOP 40
+#define ENAMETOOLONG 36
+#define EOPNOTSUPP 95
 
 /* extern ではなく仮定義で宣言する (iwac は
  * extern 宣言と定義が同じ TU にあると未代入

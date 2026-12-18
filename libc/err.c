@@ -69,3 +69,27 @@ void errx(int eval, char *fmt, ...) {
     va_end(ap);
     exit(eval);
 }
+
+/* 理由を引数で渡す形。errno は変えない */
+void warnc(int code, char *fmt, ...) {
+    va_list ap;
+    fprintf(stderr, "%s: ", __progname);
+    if (fmt != NULL) {
+        va_start(ap, fmt);
+        vfprintf(stderr, fmt, ap);
+        va_end(ap);
+    }
+    fprintf(stderr, ": %s\n", strerror(code));
+}
+
+void errc(int eval, int code, char *fmt, ...) {
+    va_list ap;
+    fprintf(stderr, "%s: ", __progname);
+    if (fmt != NULL) {
+        va_start(ap, fmt);
+        vfprintf(stderr, fmt, ap);
+        va_end(ap);
+    }
+    fprintf(stderr, ": %s\n", strerror(code));
+    exit(eval);
+}

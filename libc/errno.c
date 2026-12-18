@@ -32,5 +32,17 @@ char *strerror(int errnum) {
         return "Invalid argument";
     if (errnum == ENOSPC)
         return "No space left on device";
+    if (errnum == EXDEV)
+        return "Cross-device link";
+    if (errnum == ENOTEMPTY)
+        return "Directory not empty";
+    if (errnum == ELOOP)
+        return "Too many levels of symbolic links";
+    if (errnum == ENAMETOOLONG)
+        return "File name too long";
+    if (errnum == EOPNOTSUPP)
+        return "Operation not supported";
+    if (errnum == ENOSYS)
+        return "Function not implemented";
     return "Unknown error";
 }

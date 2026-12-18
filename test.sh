@@ -6986,6 +6986,745 @@ grep -qx 'real 1.50' "$TMP/libc_ktime.log" || fail "libc: ktime の実時間表�
 grep -qx 'ktime status=3' "$TMP/libc_ktime.log" || fail "libc: ktime の終了ステータスが違う"
 echo "ok: libc: ktime"
 
+# cp / mv / rm / mkdir / rmdir: メモリ FS 相手に
+# 本体と libc/file.c の論理を見る。OS の実挙動
+# (syscall 12〜16 / 60 の実体) はここでは
+# 確かめられない。受け口は共通の memio へ入れず
+# 専用にする (ktime と同じ理由)
+cat > "$TMP/libc_fileops_fs.c" <<'EOF'
+/* file-utils 用の受け口: kosaba_io.c の代わり。
+ * 小さいメモリ FS を持ち、open / stat /
+ * kosaba_* の相手をする。OS の実挙動ではなく
+ * cp/mv/rm/mkdir/rmdir 本体と libc/file.c の
+ * 論理を見るためのもの */
+#include <string.h>
+#include <errno.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdarg.h>
+
+static void uart_putc(int c) {
+    while ((*0x10000005 & 32) == 0) {
+    }
+    *0x10000000 = c;
+}
+
+#define MEM_NFILE 24
+#define MEM_SIZE 1024
+#define MEM_PATH 64
+
+static char mem_names[MEM_NFILE][MEM_PATH];
+static char mem_data[MEM_NFILE][MEM_SIZE];
+static long mem_len[MEM_NFILE];
+static long mem_pos[MEM_NFILE];
+static int mem_used[MEM_NFILE];
+static int mem_isdir[MEM_NFILE];
+static int mem_mode[MEM_NFILE];
+static char mem_cwd[MEM_PATH];
+static mode_t mem_umask;
+
+static void mem_add(char *path, int isdir, int mode,
+                    char *data) {
+    int i;
+    int j;
+    for (i = 0; i < MEM_NFILE; i++) {
+        if (!mem_used[i])
+            break;
+    }
+    strcpy(mem_names[i], path);
+    mem_used[i] = 1;
+    mem_isdir[i] = isdir;
+    mem_mode[i] = mode;
+    mem_pos[i] = 0;
+    mem_len[i] = 0;
+    if (data != NULL) {
+        for (j = 0; data[j] != 0; j++)
+            mem_data[i][j] = data[j];
+        mem_len[i] = j;
+    }
+}
+
+void memfs_init(void) {
+    strcpy(mem_cwd, "/");
+    mem_umask = 022;
+    mem_add("/", 1, 0755, NULL);
+    mem_add("/src.txt", 0, 0644, "hello\n");
+    mem_add("/exec.sh", 0, 0755, "x\n");
+    mem_add("/d", 1, 0755, NULL);
+    mem_add("/d/a.txt", 0, 0644, "aaa\n");
+    mem_add("/d/sub", 1, 0755, NULL);
+    mem_add("/d/sub/b.txt", 0, 0644, "bbb\n");
+    mem_add("/empty", 1, 0755, NULL);
+    mem_add("/p", 1, 0755, NULL);
+    mem_add("/p/q", 1, 0755, NULL);
+}
+
+/* 相対パスを cwd とつないで正規化する
+ * (末尾の / は落とす。"." ".." は扱わない) */
+static void mem_resolve(char *path, char *out) {
+    int n;
+    if (path[0] == '/') {
+        strcpy(out, path);
+    } else {
+        strcpy(out, mem_cwd);
+        if (strcmp(mem_cwd, "/") != 0)
+            strcat(out, "/");
+        strcat(out, path);
+    }
+    n = strlen(out);
+    while (n > 1 && out[n - 1] == '/') {
+        out[n - 1] = 0;
+        n--;
+    }
+}
+
+static int mem_find(char *path) {
+    char full[MEM_PATH];
+    int i;
+    mem_resolve(path, full);
+    for (i = 0; i < MEM_NFILE; i++) {
+        if (mem_used[i] &&
+            strcmp(mem_names[i], full) == 0)
+            return i;
+    }
+    return -1;
+}
+
+static int mem_parent_ok(char *full) {
+    char parent[MEM_PATH];
+    char *slash;
+    int i;
+    strcpy(parent, full);
+    slash = strrchr(parent, '/');
+    if (slash == parent)
+        return 1;
+    *slash = 0;
+    for (i = 0; i < MEM_NFILE; i++) {
+        if (mem_used[i] && mem_isdir[i] &&
+            strcmp(mem_names[i], parent) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+mode_t umask(mode_t mask) {
+    mode_t old;
+    old = mem_umask;
+    mem_umask = mask & 0777;
+    return old;
+}
+
+int open(char *path, int flags, ...) {
+    char full[MEM_PATH];
+    int i;
+    int mode;
+    va_list ap;
+    va_start(ap, flags);
+    mode = va_arg(ap, int);
+    va_end(ap);
+    mem_resolve(path, full);
+    i = mem_find(path);
+    if (flags & O_CREAT) {
+        if (i < 0) {
+            if (!mem_parent_ok(full)) {
+                errno = ENOENT;
+                return -1;
+            }
+            mem_add(full, 0, 0644, NULL);
+            i = mem_find(path);
+            if (mode != 0)
+                mem_mode[i] = mode & 07777 & ~mem_umask;
+        }
+        if (mem_isdir[i]) {
+            errno = EISDIR;
+            return -1;
+        }
+        if (flags & O_TRUNC)
+            mem_len[i] = 0;
+        mem_pos[i] = 0;
+        if (flags & O_APPEND)
+            mem_pos[i] = mem_len[i];
+        return i + 3;
+    }
+    if (i < 0) {
+        errno = ENOENT;
+        return -1;
+    }
+    mem_pos[i] = 0;
+    return i + 3;
+}
+
+long read(int fd, void *buf, unsigned long count) {
+    char *dst;
+    long n;
+    long i;
+    long k;
+    dst = buf;
+    if (fd == 0)
+        return 0;
+    i = fd - 3;
+    if (i < 0 || i >= MEM_NFILE || !mem_used[i]) {
+        errno = EBADF;
+        return -1;
+    }
+    n = mem_len[i] - mem_pos[i];
+    if (n > count)
+        n = count;
+    for (k = 0; k < n; k++)
+        dst[k] = mem_data[i][mem_pos[i] + k];
+    mem_pos[i] = mem_pos[i] + n;
+    return n;
+}
+
+long write(int fd, void *buf, unsigned long count) {
+    char *src;
+    long i;
+    long k;
+    src = buf;
+    if (fd == 1 || fd == 2) {
+        for (i = 0; i < count; i++)
+            uart_putc(src[i]);
+        return count;
+    }
+    i = fd - 3;
+    if (i < 0 || i >= MEM_NFILE || !mem_used[i]) {
+        errno = EBADF;
+        return -1;
+    }
+    for (k = 0; k < count; k++) {
+        if (mem_pos[i] < MEM_SIZE)
+            mem_data[i][mem_pos[i]] = src[k];
+        mem_pos[i] = mem_pos[i] + 1;
+    }
+    if (mem_pos[i] > mem_len[i])
+        mem_len[i] = mem_pos[i];
+    return count;
+}
+
+int close(int fd) {
+    return 0;
+}
+
+long lseek(int fd, long offset, int whence) {
+    int i;
+    long base;
+    i = fd - 3;
+    if (i < 0 || i >= MEM_NFILE || !mem_used[i]) {
+        errno = EBADF;
+        return -1;
+    }
+    base = 0;
+    if (whence == 1)
+        base = mem_pos[i];
+    if (whence == 2)
+        base = mem_len[i];
+    mem_pos[i] = base + offset;
+    if (mem_pos[i] < 0)
+        mem_pos[i] = 0;
+    return mem_pos[i];
+}
+
+static void mem_fill_stat(int i, struct stat *sb) {
+    sb->st_dev = 1;
+    sb->st_ino = i + 1;
+    sb->st_mode = mem_mode[i] |
+        (mem_isdir[i] ? S_IFDIR : S_IFREG);
+    sb->st_nlink = 1;
+    sb->st_uid = 1000;
+    sb->st_gid = 1000;
+    sb->st_rdev = 0;
+    sb->st_size = mem_len[i];
+    sb->st_atime = 0;
+    sb->st_mtime = 0;
+    sb->st_ctime = 0;
+    sb->st_blksize = 512;
+    sb->st_blocks = 1;
+    sb->st_flags = 0;
+    sb->st_atim.tv_sec = 0;
+    sb->st_atim.tv_nsec = 0;
+    sb->st_mtim.tv_sec = 0;
+    sb->st_mtim.tv_nsec = 0;
+    sb->st_ctim.tv_sec = 0;
+    sb->st_ctim.tv_nsec = 0;
+}
+
+int stat(char *path, struct stat *sb) {
+    int i;
+    i = mem_find(path);
+    if (i < 0) {
+        errno = ENOENT;
+        return -1;
+    }
+    mem_fill_stat(i, sb);
+    return 0;
+}
+
+int lstat(char *path, struct stat *sb) {
+    return stat(path, sb);
+}
+
+int fstat(int fd, struct stat *sb) {
+    int i;
+    i = fd - 3;
+    if (i < 0 || i >= MEM_NFILE || !mem_used[i]) {
+        errno = EBADF;
+        return -1;
+    }
+    mem_fill_stat(i, sb);
+    return 0;
+}
+
+int kosaba_readdir(int index, char *name, char *path) {
+    char full[MEM_PATH];
+    int i;
+    int seen;
+    int plen;
+    mem_resolve(path, full);
+    if (mem_find(path) < 0)
+        return -1;
+    plen = strlen(full);
+    seen = 0;
+    for (i = 0; i < MEM_NFILE; i++) {
+        char *rest;
+        char *row;
+        if (!mem_used[i])
+            continue;
+        if (strcmp(mem_names[i], full) == 0)
+            continue;
+        /* 2次元配列の行へ直接足すと行の大きさで
+         * 増えるので、いったんポインタへ受ける */
+        row = mem_names[i];
+        if (plen == 1) {
+            /* 根: 先頭の / の次に / が無いもの */
+            rest = row + 1;
+            if (strchr(rest, '/') != NULL)
+                continue;
+        } else {
+            if (strncmp(mem_names[i], full, plen) != 0)
+                continue;
+            if (mem_names[i][plen] != '/')
+                continue;
+            rest = row + plen + 1;
+            if (strchr(rest, '/') != NULL)
+                continue;
+        }
+        if (seen == index) {
+            strcpy(name, rest);
+            return mem_isdir[i] ? 2 : 1;
+        }
+        seen++;
+    }
+    return 0;
+}
+
+int kosaba_unlink(char *path) {
+    int i;
+    i = mem_find(path);
+    if (i < 0 || mem_isdir[i])
+        return -1;
+    mem_used[i] = 0;
+    return 0;
+}
+
+int kosaba_mkdir(char *path) {
+    char full[MEM_PATH];
+    mem_resolve(path, full);
+    if (mem_find(path) >= 0)
+        return -1;
+    if (!mem_parent_ok(full))
+        return -1;
+    mem_add(full, 1, 0755, NULL);
+    return 0;
+}
+
+int kosaba_rmdir(char *path) {
+    char full[MEM_PATH];
+    int i;
+    int plen;
+    i = mem_find(path);
+    if (i < 0 || !mem_isdir[i])
+        return -1;
+    mem_resolve(path, full);
+    plen = strlen(full);
+    for (i = 0; i < MEM_NFILE; i++) {
+        if (!mem_used[i])
+            continue;
+        if (strncmp(mem_names[i], full, plen) == 0 &&
+            mem_names[i][plen] == '/')
+            return -1;
+    }
+    i = mem_find(path);
+    mem_used[i] = 0;
+    return 0;
+}
+
+int kosaba_chdir(char *path) {
+    char full[MEM_PATH];
+    int i;
+    i = mem_find(path);
+    if (i < 0 || !mem_isdir[i])
+        return -1;
+    mem_resolve(path, full);
+    strcpy(mem_cwd, full);
+    return 0;
+}
+
+int kosaba_getcwd(char *buf, int size) {
+    if (strlen(mem_cwd) + 1 > size)
+        return -1;
+    strcpy(buf, mem_cwd);
+    return strlen(mem_cwd) + 1;
+}
+
+int kosaba_chmod(char *path, int mode) {
+    int i;
+    i = mem_find(path);
+    if (i < 0)
+        return -1;
+    mem_mode[i] = mode & 07777;
+    return 0;
+}
+
+/* mv のように exit する本体の後始末確認用。
+ * 設定されていれば _exit の前に1回呼ぶ */
+void (*memfs_on_exit)(int);
+
+void _exit(int status) {
+    char *msg;
+    void (*hook)(int);
+    if (memfs_on_exit != NULL) {
+        hook = memfs_on_exit;
+        memfs_on_exit = NULL;
+        (*hook)(status);
+    }
+    int i;
+    msg = "[exit ";
+    for (i = 0; msg[i] != 0; i++)
+        uart_putc(msg[i]);
+    uart_putc(48 + status);
+    uart_putc(93);
+    uart_putc(10);
+    while (1) {
+    }
+}
+
+static long mmap_arena[262144];
+static long mmap_used;
+
+void *mmap(void *addr, unsigned long length, int prot,
+           int flags, int fd, long offset) {
+    long len;
+    char *p;
+    long base;
+    long aligned;
+    if (addr != NULL || fd != -1 ||
+        !(flags & MAP_ANONYMOUS) ||
+        (flags & MAP_SHARED)) {
+        errno = EINVAL;
+        return MAP_FAILED;
+    }
+    len = (length + 4095) & (-4096);
+    base = (long)mmap_arena;
+    aligned = (base + mmap_used + 4095) & (-4096);
+    if (aligned + len > base + 2097152) {
+        errno = ENOMEM;
+        return MAP_FAILED;
+    }
+    mmap_used = (aligned - base) + len;
+    p = (char *)aligned;
+    return p;
+}
+
+int munmap(void *addr, unsigned long length) {
+    return 0;
+}
+
+int isatty(int fd) { return 0; }
+int getuid(void) { return 1000; }
+int getpid(void) { return 42; }
+int getppid(void) { return 4; }
+long readlink(char *path, char *buf,
+              unsigned long bufsize) {
+    errno = ENOSYS;
+    return -1;
+}
+int pledge(char *promises, char *execpromises) {
+    return 0;
+}
+int ioctl(int fd, unsigned long request, ...) {
+    errno = ENOSYS;
+    return -1;
+}
+unsigned int sleep(unsigned int seconds) {
+    return 0;
+}
+EOF
+cat > "$TMP/libc_cp.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+void kosaba_init(int argc, char **argv);
+void memfs_init(void);
+int cp_main(int argc, char *argv[]);
+static int check_file(char *path, char *want) {
+    FILE *fp;
+    char buf[64];
+    fp = fopen(path, "r");
+    if (fp == NULL)
+        return 1;
+    if (fgets(buf, sizeof buf, fp) == NULL)
+        return 1;
+    fclose(fp);
+    return strcmp(buf, want) != 0;
+}
+int main(void) {
+    char *argv[5];
+    struct stat sb;
+    int bad;
+    bad = 0;
+    memfs_init();
+    argv[0] = "cp"; argv[1] = "/src.txt";
+    argv[2] = "/dst.txt"; argv[3] = NULL;
+    kosaba_init(3, argv);
+    if (cp_main(3, argv) != 0) bad++;
+    if (check_file("/dst.txt", "hello\n")) bad++;
+    argv[0] = "cp"; argv[1] = "-R"; argv[2] = "/d";
+    argv[3] = "/e"; argv[4] = NULL;
+    optind = 1;
+    kosaba_init(4, argv);
+    if (cp_main(4, argv) != 0) bad++;
+    if (check_file("/e/a.txt", "aaa\n")) bad++;
+    if (check_file("/e/sub/b.txt", "bbb\n")) bad++;
+    argv[0] = "cp"; argv[1] = "/exec.sh";
+    argv[2] = "/exec2"; argv[3] = NULL;
+    optind = 1;
+    kosaba_init(3, argv);
+    if (cp_main(3, argv) != 0) bad++;
+    if (stat("/exec2", &sb) != 0) bad++;
+    else if (!(sb.st_mode & 0100)) bad++;
+    printf("cp bad=%d\n", bad);
+    return 0;
+}
+#define main cp_main
+#include "cp.c"
+#include "utils.c"
+EOF
+"$IWAC" --bare -I libc -I userland/ports/cp "$TMP/libc_cp.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/file.c libc/dirent.c libc/fts.c libc/util.c "$TMP/libc_fileops_fs.c" > "$TMP/libc_cp.bin" || fail "libc: cp が訳せない"
+run_qemu "$TMP/libc_cp.bin" "$TMP/libc_cp.log" grep 'cp bad=' 3
+grep -qx 'cp bad=0' "$TMP/libc_cp.log" || fail "libc: cp の結果が違う"
+echo "ok: libc: cp"
+cat > "$TMP/libc_mv.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+void kosaba_init(int argc, char **argv);
+void memfs_init(void);
+extern void (*memfs_on_exit)(int);
+int mv_main(int argc, char *argv[]);
+static int check_file(char *path, char *want) {
+    FILE *fp;
+    char buf[64];
+    fp = fopen(path, "r");
+    if (fp == NULL)
+        return 1;
+    if (fgets(buf, sizeof buf, fp) == NULL)
+        return 1;
+    fclose(fp);
+    return strcmp(buf, want) != 0;
+}
+static void after_file(int status) {
+    struct stat sb;
+    int bad;
+    bad = 0;
+    if (status != 0) bad++;
+    if (stat("/src.txt", &sb) == 0) bad++;
+    if (check_file("/moved.txt", "hello\n")) bad++;
+    printf("mv bad=%d\n", bad);
+}
+int main(void) {
+    char *argv[4];
+    memfs_init();
+    argv[0] = "mv"; argv[1] = "/src.txt";
+    argv[2] = "/moved.txt"; argv[3] = NULL;
+    kosaba_init(3, argv);
+    memfs_on_exit = after_file;
+    mv_main(3, argv);
+    return 0;
+}
+#define main mv_main
+#include "mv.c"
+#include "cp.c"
+#include "rm.c"
+EOF
+"$IWAC" --bare -I libc -I userland/ports/mv "$TMP/libc_mv.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/file.c libc/dirent.c libc/fts.c libc/util.c "$TMP/libc_fileops_fs.c" > "$TMP/libc_mv.bin" || fail "libc: mv が訳せない"
+run_qemu "$TMP/libc_mv.bin" "$TMP/libc_mv.log" grep 'mv bad=' 3
+grep -qx 'mv bad=0' "$TMP/libc_mv.log" || fail "libc: mv の結果が違う"
+echo "ok: libc: mv"
+cat > "$TMP/libc_rm.c" <<'EOF'
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
+void kosaba_init(int argc, char **argv);
+void memfs_init(void);
+int rm_main(int argc, char *argv[]);
+int main(void) {
+    char *argv[5];
+    struct stat sb;
+    int bad;
+    bad = 0;
+    memfs_init();
+    argv[0] = "rm"; argv[1] = "/src.txt";
+    argv[2] = NULL;
+    kosaba_init(2, argv);
+    if (rm_main(2, argv) != 0) bad++;
+    if (stat("/src.txt", &sb) == 0) bad++;
+    optind = 1;
+    argv[0] = "rm"; argv[1] = "-r"; argv[2] = "/d";
+    argv[3] = NULL;
+    kosaba_init(3, argv);
+    if (rm_main(3, argv) != 0) bad++;
+    if (stat("/d", &sb) == 0) bad++;
+    if (stat("/d/a.txt", &sb) == 0) bad++;
+    optind = 1;
+    argv[0] = "rm"; argv[1] = "-f";
+    argv[2] = "/nonexistent"; argv[3] = NULL;
+    kosaba_init(3, argv);
+    if (rm_main(3, argv) != 0) bad++;
+    printf("rm bad=%d\n", bad);
+    return 0;
+}
+#define main rm_main
+#include "rm.c"
+EOF
+"$IWAC" --bare -I libc -I userland/ports/rm "$TMP/libc_rm.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/file.c libc/dirent.c libc/fts.c libc/util.c "$TMP/libc_fileops_fs.c" > "$TMP/libc_rm.bin" || fail "libc: rm が訳せない"
+run_qemu "$TMP/libc_rm.bin" "$TMP/libc_rm.log" grep 'rm bad=' 3
+grep -qx 'rm bad=0' "$TMP/libc_rm.log" || fail "libc: rm の結果が違う"
+echo "ok: libc: rm"
+cat > "$TMP/libc_mkdir.c" <<'EOF'
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
+void kosaba_init(int argc, char **argv);
+void memfs_init(void);
+int mkdir_main(int argc, char *argv[]);
+int main(void) {
+    char *argv[6];
+    struct stat sb;
+    int bad;
+    bad = 0;
+    memfs_init();
+    argv[0] = "mkdir"; argv[1] = "-p";
+    argv[2] = "/x/y/z"; argv[3] = NULL;
+    kosaba_init(3, argv);
+    if (mkdir_main(3, argv) != 0) bad++;
+    if (stat("/x/y/z", &sb) != 0) bad++;
+    else if (!S_ISDIR(sb.st_mode)) bad++;
+    optind = 1;
+    argv[0] = "mkdir"; argv[1] = "-m";
+    argv[2] = "700"; argv[3] = "/secret";
+    argv[4] = NULL;
+    kosaba_init(4, argv);
+    if (mkdir_main(4, argv) != 0) bad++;
+    if (stat("/secret", &sb) != 0) bad++;
+    else if ((sb.st_mode & 0777) != 0700) bad++;
+    printf("mkdir bad=%d\n", bad);
+    return 0;
+}
+#define main mkdir_main
+#include "mkdir.c"
+EOF
+"$IWAC" --bare -I libc -I userland/ports/mkdir "$TMP/libc_mkdir.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/file.c libc/dirent.c libc/fts.c libc/util.c "$TMP/libc_fileops_fs.c" > "$TMP/libc_mkdir.bin" || fail "libc: mkdir が訳せない"
+run_qemu "$TMP/libc_mkdir.bin" "$TMP/libc_mkdir.log" grep 'mkdir bad=' 3
+grep -qx 'mkdir bad=0' "$TMP/libc_mkdir.log" || fail "libc: mkdir の結果が違う"
+echo "ok: libc: mkdir"
+cat > "$TMP/libc_rmdir.c" <<'EOF'
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
+void kosaba_init(int argc, char **argv);
+void memfs_init(void);
+int rmdir_main(int argc, char *argv[]);
+int main(void) {
+    char *argv[5];
+    struct stat sb;
+    int bad;
+    bad = 0;
+    memfs_init();
+    argv[0] = "rmdir"; argv[1] = "/empty";
+    argv[2] = NULL;
+    kosaba_init(2, argv);
+    if (rmdir_main(2, argv) != 0) bad++;
+    if (stat("/empty", &sb) == 0) bad++;
+    optind = 1;
+    argv[0] = "rmdir"; argv[1] = "-p";
+    argv[2] = "/p/q"; argv[3] = NULL;
+    kosaba_init(3, argv);
+    if (rmdir_main(3, argv) != 0) bad++;
+    if (stat("/p", &sb) == 0) bad++;
+    printf("rmdir bad=%d\n", bad);
+    return 0;
+}
+#define main rmdir_main
+#include "rmdir.c"
+EOF
+"$IWAC" --bare -I libc -I userland/ports/rmdir "$TMP/libc_rmdir.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/file.c libc/dirent.c libc/fts.c libc/util.c "$TMP/libc_fileops_fs.c" > "$TMP/libc_rmdir.bin" || fail "libc: rmdir が訳せない"
+run_qemu "$TMP/libc_rmdir.bin" "$TMP/libc_rmdir.log" grep 'rmdir bad=' 3
+grep -qx 'rmdir bad=0' "$TMP/libc_rmdir.log" || fail "libc: rmdir の結果が違う"
+echo "ok: libc: rmdir"
+cat > "$TMP/libc_mvdir.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+void kosaba_init(int argc, char **argv);
+void memfs_init(void);
+extern void (*memfs_on_exit)(int);
+int mv_main(int argc, char *argv[]);
+static int check_file(char *path, char *want) {
+    FILE *fp;
+    char buf[64];
+    fp = fopen(path, "r");
+    if (fp == NULL)
+        return 1;
+    if (fgets(buf, sizeof buf, fp) == NULL)
+        return 1;
+    fclose(fp);
+    return strcmp(buf, want) != 0;
+}
+static void after_dir(int status) {
+    struct stat sb;
+    int bad;
+    bad = 0;
+    if (status != 0) bad++;
+    if (stat("/d", &sb) == 0) bad++;
+    if (check_file("/f/a.txt", "aaa\n")) bad++;
+    if (check_file("/f/sub/b.txt", "bbb\n")) bad++;
+    printf("mv bad=%d\n", bad);
+}
+int main(void) {
+    char *argv[4];
+    memfs_init();
+    argv[0] = "mv"; argv[1] = "/d";
+    argv[2] = "/f"; argv[3] = NULL;
+    kosaba_init(3, argv);
+    memfs_on_exit = after_dir;
+    mv_main(3, argv);
+    return 0;
+}
+#define main mv_main
+#include "mv.c"
+#include "cp.c"
+#include "rm.c"
+EOF
+"$IWAC" --bare -I libc -I userland/ports/mv "$TMP/libc_mvdir.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/file.c libc/dirent.c libc/fts.c libc/util.c "$TMP/libc_fileops_fs.c" > "$TMP/libc_mvdir.bin" || fail "libc: mv (dir) が訳せない"
+run_qemu "$TMP/libc_mvdir.bin" "$TMP/libc_mvdir.log" grep 'mv bad=' 3
+grep -qx 'mv bad=0' "$TMP/libc_mvdir.log" || fail "libc: mv (dir) の結果が違う"
+echo "ok: libc: mv (ディレクトリ)"
+
 # 関数マクロの検証 (設計は doc/function-macros.md)
 cat > "$TMP/libc_macro.c" <<'EOF'
 #include <stdio.h>

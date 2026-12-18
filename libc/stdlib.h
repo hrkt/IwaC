@@ -9,6 +9,7 @@
 #define STDLIB_H
 
 #include <stddef.h>
+#include <sys/types.h>
 
 #define MB_CUR_MAX 1
 int mbtowc(int *pwc, char *s, size_t n);
@@ -36,5 +37,17 @@ void *malloc(size_t size);
 void *calloc(size_t nmemb, size_t size);
 void *realloc(void *ptr, size_t size);
 void free(void *ptr);
+
+/* cp/mv/rm/mkdir/rmdir 移植 (2026-12-19) で追加。
+ * 実体は libc/file.c。realpath は字句的な
+ * 正規化のみ (リンクが無いため)。
+ * setmode/getmode は BSD のモード文字列解析で、
+ * 8進と [ugoa][+-=][rwxXst] の範囲。
+ * arc4random_buf は暗号用途には使えない
+ * 簡易な乱数 (rm -P の上書き用) */
+char *realpath(char *path, char *resolved);
+void *setmode(char *mode_str);
+mode_t getmode(void *set, mode_t mode);
+void arc4random_buf(void *buf, size_t nbytes);
 
 #endif

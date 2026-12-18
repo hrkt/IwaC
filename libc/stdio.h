@@ -54,6 +54,11 @@ FILE __file_table[8];
 #define stderr (&__file_table[2])
 
 FILE *fopen(char *path, char *mode);
+/* 実体は libc/file.c (man/fileops.md)。
+ * rename は通常ファイルのコピー+unlink、
+ * ディレクトリは EXDEV */
+int rename(char *oldpath, char *newpath);
+int remove(char *path);
 FILE *freopen(char *path, char *mode, FILE *fp);
 int fclose(FILE *fp);
 size_t fread(void *ptr, size_t size, size_t nmemb, FILE *fp);

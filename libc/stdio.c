@@ -132,7 +132,7 @@ FILE *fopen(char *path, char *mode) {
         if (mode[i] == '+')
             flags = flags | FILE_READ | FILE_WRITE;
     }
-    fd = open(path, oflags);
+    fd = open(path, oflags, 0666);
     if (fd < 0)
         return NULL;
     for (i = 0; i < NFILE; i++) {

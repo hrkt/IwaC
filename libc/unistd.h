@@ -49,4 +49,25 @@ pid_t getppid(void);
 long readlink(char *path, char *buf, size_t bufsize);
 int pledge(char *promises, char *execpromises);
 
+/* cp/mv/rm/mkdir/rmdir 移植 (2026-12-19) で追加。
+ * 実体は libc/file.c。rename は OS に口が無いので
+ * 通常ファイルはコピー+unlink、ディレクトリは
+ * EXDEV を返す (mv が cp+rm 経路へ落ちる)。
+ * symlink は実体が無く ENOSYS (man/fileops.md) */
+#define F_OK 0
+#define X_OK 1
+#define W_OK 2
+#define R_OK 4
+int unlink(char *path);
+int rmdir(char *path);
+int access(char *path, int mode);
+int chdir(char *path);
+char *getcwd(char *buf, size_t size);
+int fsync(int fd);
+int ftruncate(int fd, off_t length);
+int symlink(char *target, char *path);
+int chown(char *path, uid_t owner, gid_t group);
+int fchown(int fd, uid_t owner, gid_t group);
+int lchown(char *path, uid_t owner, gid_t group);
+
 #endif

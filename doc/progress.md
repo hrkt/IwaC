@@ -3116,3 +3116,25 @@ libdashi.c を足し、分割では .iwo をつなぐ。
 - kyacc の設計メモを doc/kyacc-design.md
   として取り込んだ (置き場所は
   userland/own/kyacc/ の予定、実装はまだ)。
+
+## 2026-12-19 cp / mv / rm / mkdir / rmdir
+
+- OpenBSD 本体を userland/ports/ へ移植した
+  (cp 871行、mv 1,177行、rm 445行、
+  mkdir 175行、rmdir 111行)。本体差分は
+  言語制限の回避のみで、rm / mkdir / rmdir は
+  差分なし。
+- libc/file.c を新設し、ファイル操作の口を
+  足して 0.7.0 へ。rename は OS に口が無いので
+  通常ファイルのコピー+unlink、ディレクトリは
+  EXDEV で mv の内蔵 cp+rm 経路へ落とす形。
+  umask を libc で持ち、open / mkdir が
+  mode を付けるので cp で実行ビットが写る。
+- スタックが 4KB しかないため、file.c の
+  大きい配列 (rename / realpath) と mv 本体の
+  PATH_MAX 配列2つは静的に置いた。
+  PATH_MAX を下げる案は ls が壊れるため見送り。
+- 検証はメモリ FS 相手に本体と file.c の
+  論理まで (cp -R と実行ビット、mv の
+  ファイル/ディレクトリ、rm -r、mkdir -p/-m、
+  rmdir -p)。OS 実機での実挙動は未確認。

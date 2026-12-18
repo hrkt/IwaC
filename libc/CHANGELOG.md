@@ -6,6 +6,29 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.7.0 (2026-12-19)
+
+ファイル操作 (cp / mv / rm / mkdir / rmdir
+移植用):
+
+- libc/file.c を新設: unlink / mkdir / rmdir /
+  chmod / access / chdir / getcwd / rename /
+  remove / realpath / setmode / getmode /
+  arc4random_buf と、実体の無い symlink /
+  mkfifo / mknod / chown 一族 / futimens /
+  utimensat / fchflags / chflagsat / statfs /
+  fstatfs の受け口。rename は通常ファイルの
+  コピー+unlink、ディレクトリは EXDEV
+- umask を kosaba_io.c で持ち、open の
+  新規作成と mkdir が mode を付けるようにした
+  (cp で実行ビットが写る)
+- warnc / errc、strncat、sys/mount.h、
+  sys/time.h、sys/wait.h を追加。
+  errno に EXDEV / ENOTEMPTY / ELOOP /
+  ENAMETOOLONG / EOPNOTSUPP を追加
+- OpenBSD cp / mv / rm / mkdir / rmdir を
+  userland/ports/ へ移植
+
 ## 0.6.0 (2026-12-19)
 
 経過時間の計測 (ktime 用):

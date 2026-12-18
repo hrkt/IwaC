@@ -16,5 +16,8 @@ void warn(char *fmt, ...);
 void warnx(char *fmt, ...);
 void err(int eval, char *fmt, ...);
 void errx(int eval, char *fmt, ...);
+/* 理由を引数で渡す形 (rm/cp/mv 移植で追加) */
+void warnc(int code, char *fmt, ...);
+void errc(int eval, int code, char *fmt, ...);
 
 #endif

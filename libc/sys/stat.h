@@ -29,6 +29,7 @@
 #define S_ISUID 04000
 #define S_ISGID 02000
 #define S_ISVTX 01000
+#define S_ISTXT 01000
 #define S_IRWXU 0700
 #define S_IRUSR 0400
 #define S_IWUSR 0200
@@ -73,5 +74,25 @@ struct stat {
 int fstat(int fd, struct stat *sb);
 int stat(char *path, struct stat *sb);
 int lstat(char *path, struct stat *sb);
+
+/* cp/mv/rm/mkdir/rmdir 移植 (2026-12-19) で追加。
+ * 実体は libc/file.c。mkdir の mode は umask で
+ * 落として chmod (syscall 60) で付ける。
+ * fchmod は fd からパスが引けないので何もしない
+ * 割り切り。時刻・所有者・フラグも実体が無い
+ * (man/fileops.md 参照) */
+int mkdir(char *path, mode_t mode);
+int chmod(char *path, mode_t mode);
+int fchmod(int fd, mode_t mode);
+int fchmodat(int fd, char *path, mode_t mode, int flags);
+mode_t umask(mode_t mask);
+int mkfifo(char *path, mode_t mode);
+int mknod(char *path, mode_t mode, dev_t dev);
+int futimens(int fd, struct timespec *ts);
+int utimensat(int fd, char *path, struct timespec *ts,
+              int flags);
+int fchflags(int fd, unsigned long flags);
+int chflagsat(int fd, char *path, unsigned long flags,
+              int flags2);
 
 #endif

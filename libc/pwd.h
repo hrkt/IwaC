@@ -19,5 +19,8 @@ struct passwd {
 };
 
 struct passwd *getpwuid(uid_t uid);
+/* BSD では util.h の宣言。rm / mv が pwd.h
+ * だけ include するのでここにも置く */
+char *user_from_uid(uid_t uid, int nouser);
 
 #endif

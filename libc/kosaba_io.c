@@ -21,6 +21,9 @@
  *   job_run         -> 20 (ktime の相手)
  *   job_wait        -> 22 (同上)
  *   clock_gettime   -> 31 uptime (ミリ秒)
+ *   unlink -> 12  mkdir -> 13  rmdir -> 14
+ *   chdir  -> 15  getcwd -> 16  chmod -> 60
+ *   (libc/file.c の相手。umask はここで持つ)
  *
  * シグナルで中断された待ちは OS が -4 を返す。
  * read / write / sleep は errno=EINTR に写して
@@ -74,11 +77,28 @@ long read(int fd, void *buf, size_t count) {
     return n;
 }
 
+/* umask はプロセスごとの値としてここで持つ。
+ * OS 側には無く、open / mkdir が mode を
+ * 落とすときに使う (libc/file.c) */
+static mode_t kosaba_umask = 022;
+
+mode_t umask(mode_t mask) {
+    mode_t old;
+    old = kosaba_umask;
+    kosaba_umask = mask & 0777;
+    return old;
+}
+
 int open(char *path, int flags, ...) {
     int fd;
+    int mode;
+    int existed;
+    struct stat sb;
     va_list ap;
     va_start(ap, flags);
+    mode = va_arg(ap, int);
     va_end(ap);
+    existed = (stat(path, &sb) == 0);
     if (flags & O_CREAT) {
         /* create の第2引数: 0 = 同名があれば空に
          * する、1 = 中身を保って書き込み用に開く
@@ -90,8 +110,15 @@ int open(char *path, int flags, ...) {
     } else {
         fd = syscall3(4, path, 0, 0);
     }
-    if (fd < 0)
+    if (fd < 0) {
         errno = ENOENT;
+        return fd;
+    }
+    /* 新規作成のときは mode を umask で落として
+     * 付ける (cp が実行ビットを写すのに要る)。
+     * 既存ファイルの mode は変えない */
+    if ((flags & O_CREAT) && !existed && mode != 0)
+        syscall3(60, path, mode & 07777 & ~kosaba_umask, 0);
     return fd;
 }
 
@@ -369,4 +396,31 @@ int pledge(char *promises, char *execpromises) {
 int ioctl(int fd, unsigned long request, ...) {
     errno = ENOSYS;
     return -1;
+}
+
+/* ファイル操作の OS 側の口 (libc/file.c が使う)。
+ * 戻り値は OS のまま: 0 = 成功、-1 = 失敗
+ * (getcwd は書いたバイト数 NUL 込み) */
+int kosaba_unlink(char *path) {
+    return syscall3(12, path, 0, 0);
+}
+
+int kosaba_mkdir(char *path) {
+    return syscall3(13, path, 0, 0);
+}
+
+int kosaba_rmdir(char *path) {
+    return syscall3(14, path, 0, 0);
+}
+
+int kosaba_chdir(char *path) {
+    return syscall3(15, path, 0, 0);
+}
+
+int kosaba_getcwd(char *buf, int size) {
+    return syscall3(16, buf, size, 0);
+}
+
+int kosaba_chmod(char *path, int mode) {
+    return syscall3(60, path, mode, 0);
 }

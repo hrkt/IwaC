@@ -43,6 +43,16 @@ char *strcat(char *dst, char *src) {
     return dst;
 }
 
+char *strncat(char *dst, char *src, size_t n) {
+    size_t dlen;
+    size_t i;
+    dlen = strlen(dst);
+    for (i = 0; i < n && src[i] != 0; i++)
+        dst[dlen + i] = src[i];
+    dst[dlen + i] = 0;
+    return dst;
+}
+
 int strcmp(char *a, char *b) {
     size_t i;
     i = 0;

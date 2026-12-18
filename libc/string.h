@@ -8,6 +8,7 @@ size_t strlen(char *s);
 char *strcpy(char *dst, char *src);
 char *strncpy(char *dst, char *src, size_t n);
 char *strcat(char *dst, char *src);
+char *strncat(char *dst, char *src, size_t n);
 int strcmp(char *a, char *b);
 int strncmp(char *a, char *b, size_t n);
 char *strchr(char *s, int c);
