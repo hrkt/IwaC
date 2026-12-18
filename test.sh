@@ -6647,12 +6647,14 @@ grep -q '^drwxr-xr-x ' "$TMP/libc_ls.log" || fail "libc: ls -l のディレク�
 echo "ok: libc: ls -l"
 
 # 小物移植: echo / tr / cut / uniq / true / false
-for u in echo tr cut uniq; do
+# fgrep は自前の固定文字列検索
+for u in echo tr cut uniq fgrep; do
     case $u in
         echo) set -- "hello world" ;;
         tr) set -- "HELLO" ;;
         cut) set -- "b" ;;
         uniq) set -- ".*2 a" ;;
+        fgrep) set -- "hello" ;;
     esac
     cat > "$TMP/libc_$u.c" <<EOF2
 #include <stdio.h>
@@ -6696,6 +6698,15 @@ EOF2
     argv[0] = "uniq"; argv[1] = "-c"; argv[2] = NULL;
     kosaba_init(2, argv);
     uniq_main(2, argv);
+EOF2
+            ;;
+        fgrep)
+            cat >> "$TMP/libc_$u.c" <<'EOF2'
+    memio_set_stdin("hello\nworld\nHELLO\n");
+    argv[0] = "fgrep"; argv[1] = "-i"; argv[2] = "ell";
+    argv[3] = NULL;
+    kosaba_init(3, argv);
+    fgrep_main(3, argv);
 EOF2
             ;;
     esac

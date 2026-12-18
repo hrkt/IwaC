@@ -3007,3 +3007,11 @@ libdashi.c を足し、分割では .iwo をつなぐ。
   一致を確認する。リリースノートは
   CHANGELOG.md と libc/CHANGELOG.md。
   libc は機能が増えたら上げる
+
+## 2026-12-18 fgrep
+
+- 固定文字列検索 fgrep (grep -F 相当) を
+  自前で書いた。-c -e -f -i -l -n -q -s -v -x。
+  正規表現版 grep は libc に regex が入った
+  ときに考える (sort も regex が要る)。
+- libc の変更は無いのでバージョンは据え置き。
