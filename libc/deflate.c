@@ -1,7 +1,7 @@
-/* deflate.c -- DEFLATE 伸長と gzip 包みの核
+/* deflate.c -- DEFLATE 伸長・圧縮と gzip 包みの核
  *
- * 主成果物はこの核である。gunzip / zcat は核の
- * 最初の利用者であり副産物。核は OS 層 (カーネル
+ * 主成果物はこの核である。gzip / gunzip / zcat は
+ * 核の利用者であり副産物。核は OS 層 (カーネル
  * や kfs) へ持ち込めるよう、FILE、malloc、errno、
  * グローバルな可変状態に依存せず、このファイル
  * 単体と deflate.h だけで完結する。libc の他の
@@ -14,7 +14,8 @@
  * zlib / gzip / BusyBox 等の実装ソースや既存
  * ヘッダは参照していない。RFC 付録のサンプル
  * コードも写していない。
- * 対応テスト: D0-01 から D0-36。
+ * 対応テスト: D0-01 から D0-36、D1-01 から
+ * D1-18。
  */
 #include <deflate.h>
 
@@ -46,6 +47,66 @@ struct cursor {
     unsigned char *out;
     size_t out_cap;
     size_t produced;
+};
+
+/* Huffman 表。counts は符号長ごとの記号数、
+ * symbols は符号長順・記号順に並べた記号列、
+ * first_code / first_index は正準符号の復号用。 */
+struct deflate_huffman {
+    int counts[16];
+    int first_code[16];
+    int first_index[16];
+    int symbols[288];
+};
+
+/* 伸長状態の実体。公開側 (deflate.h) は不透明な
+ * 領域だけを持ち、ここで実体へ読み替える。 */
+struct deflate_inflate_impl {
+    unsigned char *window;
+    uint32_t window_pos;
+    uint32_t history;
+    uint64_t total_out;
+    uint64_t bitbuf;
+    int bitcnt;
+    int phase;
+    int final_block;
+    int started;
+    int ended;
+    int error;
+    uint32_t stored_left;
+    uint32_t match_left;
+    uint32_t match_dist;
+    int hlit;
+    int hdist;
+    int hclen;
+    int dyn_index;
+    int dyn_prev;
+    int dyn_repeat;
+    int dyn_repeat_len;
+    int lengths[320];
+    struct deflate_huffman lit;
+    struct deflate_huffman dist;
+    int dist_none;
+};
+
+struct gzip_inflate_impl {
+    struct deflate_inflate_impl inflate;
+    int phase;
+    int error;
+    int members;
+    int flags;
+    int header_index;
+    int extra_left;
+    int extra_index;
+    uint32_t header_crc;
+    uint32_t crc;
+    uint64_t member_out;
+    uint32_t trailer_crc;
+    uint32_t trailer_isize;
+    int trailer_index;
+    unsigned char queue[16];
+    int queue_pos;
+    int queue_len;
 };
 
 static void
@@ -81,7 +142,7 @@ deflate_crc32(uint32_t crc, unsigned char *buf, size_t len)
  * ビットから詰める。先読み分は bitbuf の下位
  * 側が次に読むビットになるよう蓄える。 */
 static void
-fill_bits(struct deflate_inflate *st, struct cursor *cur)
+fill_bits(struct deflate_inflate_impl *st, struct cursor *cur)
 {
     while (st->bitcnt <= 56 && cur->in_pos < cur->in_len) {
         st->bitbuf = st->bitbuf |
@@ -92,7 +153,7 @@ fill_bits(struct deflate_inflate *st, struct cursor *cur)
 }
 
 static int
-need_bits(struct deflate_inflate *st, struct cursor *cur, int n)
+need_bits(struct deflate_inflate_impl *st, struct cursor *cur, int n)
 {
     fill_bits(st, cur);
     if (st->bitcnt >= n)
@@ -105,7 +166,7 @@ need_bits(struct deflate_inflate *st, struct cursor *cur, int n)
 /* 通常の要素は下位ビットから読む (RFC 1951
  * §3.1.1)。need_bits 済みの前提で呼ぶ。 */
 static uint32_t
-take_bits(struct deflate_inflate *st, int n)
+take_bits(struct deflate_inflate_impl *st, int n)
 {
     uint32_t v;
     if (n == 0)
@@ -186,7 +247,7 @@ build_huffman(struct deflate_huffman *tab,
  * §3.1.1)。記号が決まるまでビットは消費しない。
  * 戻り値は記号か、負の状態。 */
 static int
-decode_symbol(struct deflate_inflate *st,
+decode_symbol(struct deflate_inflate_impl *st,
     struct deflate_huffman *tab, struct cursor *cur)
 {
     int len;
@@ -219,7 +280,7 @@ decode_symbol(struct deflate_inflate *st,
  * 距離符号は 30 と 31 も 5 ビットで現れうるが、
  * §3.2.5 の字母に無いので使われたらエラー。 */
 static int
-build_fixed(struct deflate_inflate *st)
+build_fixed(struct deflate_inflate_impl *st)
 {
     int i;
     int r;
@@ -296,7 +357,7 @@ distance_base(int sym)
  * 後方参照はブロック境界をまたげる
  * (RFC 1951 §2、§3.2.3)。 */
 static void
-emit_byte(struct deflate_inflate *st,
+emit_byte(struct deflate_inflate_impl *st,
     struct cursor *cur, unsigned char b)
 {
     unsigned char *out;
@@ -314,10 +375,13 @@ emit_byte(struct deflate_inflate *st,
 }
 
 int
-deflate_inflate_init(struct deflate_inflate *st,
+deflate_inflate_init(struct deflate_inflate *arg,
     unsigned char *window)
 {
-    if (st == NULL || window == NULL)
+    struct deflate_inflate_impl *st;
+    st = (struct deflate_inflate_impl *)arg;
+    if (st == NULL || window == NULL ||
+        sizeof(*st) > sizeof(*arg))
         return DEFLATE_INVALID_ARGUMENT;
     zero_bytes((unsigned char *)st, sizeof(*st));
     st->window = window;
@@ -329,10 +393,12 @@ deflate_inflate_init(struct deflate_inflate *st,
  * 辞書として渡す使い方を想定する (自前判断)。
  * 32KB を超える分は末尾だけが効く。 */
 int
-deflate_inflate_dictionary(struct deflate_inflate *st,
+deflate_inflate_dictionary(struct deflate_inflate *arg,
     unsigned char *dict, size_t len)
 {
+    struct deflate_inflate_impl *st;
     size_t i;
+    st = (struct deflate_inflate_impl *)arg;
     size_t start;
     if (st == NULL || (len > 0 && dict == NULL))
         return DEFLATE_INVALID_ARGUMENT;
@@ -358,10 +424,12 @@ deflate_inflate_dictionary(struct deflate_inflate *st,
  * バイトの余りビット (詰め物) は捨てる
  * (RFC 1951 §3.1.1)。 */
 size_t
-deflate_inflate_leftover(struct deflate_inflate *st,
+deflate_inflate_leftover(struct deflate_inflate *arg,
     unsigned char *out, size_t cap)
 {
+    struct deflate_inflate_impl *st;
     int padding;
+    st = (struct deflate_inflate_impl *)arg;
     int whole;
     size_t n;
     size_t i;
@@ -397,7 +465,7 @@ clen_order(int i)
 }
 
 static int
-block_done(struct deflate_inflate *st)
+block_done(struct deflate_inflate_impl *st)
 {
     if (st->final_block) {
         st->phase = PH_DONE;
@@ -413,7 +481,7 @@ block_done(struct deflate_inflate *st)
  * (RFC 1951 §3.2.7)。終端符号 256 の符号長が
  * 0 の表は受け付けない。 */
 static int
-build_dynamic(struct deflate_inflate *st)
+build_dynamic(struct deflate_inflate_impl *st)
 {
     int r;
     if (st->lengths[256] == 0)
@@ -435,12 +503,14 @@ build_dynamic(struct deflate_inflate *st)
 }
 
 int
-deflate_inflate(struct deflate_inflate *st,
+deflate_inflate(struct deflate_inflate *arg,
     unsigned char *in, size_t in_len, int finish,
     size_t *used, unsigned char *out, size_t out_cap,
     size_t *produced)
 {
+    struct deflate_inflate_impl *st;
     struct cursor cur;
+    st = (struct deflate_inflate_impl *)arg;
     int r;
     int sym;
     int dsym;
@@ -747,21 +817,25 @@ deflate_inflate(struct deflate_inflate *st,
  * RFC の最低限より厳しい自前判断。 */
 
 int
-gzip_inflate_init(struct gzip_inflate *st,
+gzip_inflate_init(struct gzip_inflate *arg,
     unsigned char *window)
 {
-    if (st == NULL || window == NULL)
+    struct gzip_inflate_impl *st;
+    st = (struct gzip_inflate_impl *)arg;
+    if (st == NULL || window == NULL ||
+        sizeof(*st) > sizeof(*arg))
         return DEFLATE_INVALID_ARGUMENT;
     zero_bytes((unsigned char *)st, sizeof(*st));
     st->phase = GZ_HEADER;
-    return deflate_inflate_init(&st->inflate, window);
+    return deflate_inflate_init(
+        (struct deflate_inflate *)&st->inflate, window);
 }
 
 /* ヘッダの任意欄は FEXTRA、FNAME、FCOMMENT、
  * FHCRC の順 (RFC 1952 §2.3)。次に読む局面を
  * 決める。stage は終えた欄の番号。 */
 static void
-gzip_next_optional(struct gzip_inflate *st, int stage)
+gzip_next_optional(struct gzip_inflate_impl *st, int stage)
 {
     if (stage < 1 && (st->flags & 4)) {
         st->phase = GZ_EXTRA_LEN;
@@ -783,19 +857,23 @@ gzip_next_optional(struct gzip_inflate *st, int stage)
         st->extra_left = 0;
         return;
     }
-    deflate_inflate_init(&st->inflate, st->inflate.window);
+    deflate_inflate_init(
+        (struct deflate_inflate *)&st->inflate,
+        st->inflate.window);
     st->crc = 0;
     st->member_out = 0;
     st->phase = GZ_DATA;
 }
 
 int
-gzip_inflate(struct gzip_inflate *st,
+gzip_inflate(struct gzip_inflate *arg,
     unsigned char *in, size_t in_len, int finish,
     size_t *used, unsigned char *out, size_t out_cap,
     size_t *produced)
 {
+    struct gzip_inflate_impl *st;
     size_t in_pos;
+    st = (struct gzip_inflate_impl *)arg;
     size_t out_pos;
     size_t seg_used;
     size_t seg_produced;
@@ -836,7 +914,9 @@ gzip_inflate(struct gzip_inflate *st,
                 seg_len = in_len - in_pos;
                 seg_from_queue = 0;
             }
-            r = deflate_inflate(&st->inflate, seg, seg_len,
+            r = deflate_inflate(
+                (struct deflate_inflate *)&st->inflate,
+                seg, seg_len,
                 finish && (!seg_from_queue || in_pos >= in_len),
                 &seg_used, out + out_pos, out_cap - out_pos,
                 &seg_produced);
@@ -851,7 +931,8 @@ gzip_inflate(struct gzip_inflate *st,
             if (r == DEFLATE_STREAM_END) {
                 /* 先読み分をトレーラ読みへ回す */
                 st->queue_len = (int)deflate_inflate_leftover(
-                    &st->inflate, st->queue, sizeof(st->queue));
+                    (struct deflate_inflate *)&st->inflate,
+                    st->queue, sizeof(st->queue));
                 st->queue_pos = 0;
                 st->trailer_index = 0;
                 st->trailer_crc = 0;
@@ -1004,6 +1085,771 @@ gzip_inflate(struct gzip_inflate *st,
     }
     if (r < 0)
         st->error = r;
+    *used = in_pos;
+    *produced = out_pos;
+    return r;
+}
+
+/* ここから圧縮側 (段1)。固定 Huffman ブロック
+ * (RFC 1951 §3.2.6) と無圧縮ブロック (§3.2.4)
+ * だけを出す。動的 Huffman は段2。圧縮率は
+ * 追い込まず、正しさと相互運用を優先する。
+ * 調整点 (ブロックの大きさ、ハッシュ表の
+ * 大きさ、探索の深さ) は deflate.h の定数と
+ * 設定構造体に集めてある (自前判断)。 */
+
+#define DF_ACCUMULATE 0
+#define DF_EMIT 1
+#define DF_DONE 2
+
+#define GZD_HEADER 0
+#define GZD_NAME 1
+#define GZD_DATA 2
+#define GZD_TRAILER 3
+#define GZD_DONE 4
+
+/* 候補が無い印。座標は履歴側が負、ブロック内が
+ * 0 以上なので、範囲外の値を使う (自前判断)。 */
+#define DF_NO_CANDIDATE (-100000)
+
+/* 圧縮状態の実体。公開側 (deflate.h) は不透明な
+ * 領域だけを持ち、ここで実体へ読み替える。 */
+struct deflate_deflate_work_impl {
+    unsigned char input[DEFLATE_DEFLATE_BLOCK_SIZE];
+    unsigned char history[DEFLATE_WINDOW_SIZE];
+    uint32_t tokens[DEFLATE_DEFLATE_BLOCK_SIZE];
+    int32_t head[DEFLATE_DEFLATE_HASH_SIZE];
+    int32_t prev[DEFLATE_DEFLATE_BLOCK_SIZE];
+};
+
+/* 状態の小さい欄は配列に詰める。IwaC の構造体
+ * メンバ総数の上限 (合計 160) に、コマンドの
+ * 翻訳単位全体で当たらないための形 (実測)。
+ * 欄の意味は下の番号で引く。 */
+#define DF_V_MAX_CHAIN 0
+#define DF_V_PHASE 1
+#define DF_V_STARTED 2
+#define DF_V_ENDED 3
+#define DF_V_ERROR 4
+#define DF_V_BLOCK_LEN 5
+#define DF_V_HISTORY_LEN 6
+#define DF_V_TOKEN_COUNT 7
+#define DF_V_TOKEN_INDEX 8
+#define DF_V_BLOCK_FINAL 9
+#define DF_V_BLOCK_STORED 10
+#define DF_V_HEADER_DONE 11
+#define DF_V_END_DONE 12
+#define DF_V_STORED_POS 13
+#define DF_V_STORED_STAGE 14
+#define DF_V_BITCNT 15
+
+struct deflate_deflate_impl {
+    struct deflate_deflate_work_impl *work;
+    uint64_t bitbuf;
+    uint64_t total_in;
+    int32_t v[16];
+};
+
+#define GZD_V_PHASE 0
+#define GZD_V_ERROR 1
+#define GZD_V_CRC 2
+#define GZD_V_MTIME 3
+#define GZD_V_HEADER_INDEX 4
+#define GZD_V_NAME_INDEX 5
+#define GZD_V_TRAILER_INDEX 6
+
+struct gzip_deflate_impl {
+    struct deflate_deflate_impl deflate;
+    unsigned char *name;
+    uint64_t total_in;
+    int32_t v[7];
+};
+
+int
+deflate_deflate_init(struct deflate_deflate *arg,
+    struct deflate_deflate_work *work, int max_chain)
+{
+    struct deflate_deflate_impl *st;
+    st = (struct deflate_deflate_impl *)arg;
+    if (st == NULL || work == NULL ||
+        sizeof(*st) > sizeof(*arg) ||
+        sizeof(struct deflate_deflate_work_impl) >
+            sizeof(*work))
+        return DEFLATE_INVALID_ARGUMENT;
+    if (max_chain < 0 || max_chain > 4096)
+        return DEFLATE_INVALID_ARGUMENT;
+    zero_bytes((unsigned char *)st, sizeof(*st));
+    st->work =
+        (struct deflate_deflate_work_impl *)work;
+    st->v[DF_V_MAX_CHAIN] = DEFLATE_DEFLATE_MAX_CHAIN;
+    if (max_chain != 0)
+        st->v[DF_V_MAX_CHAIN] = max_chain;
+    st->v[DF_V_PHASE] = DF_ACCUMULATE;
+    return 0;
+}
+
+/* 事前辞書。区間単位の圧縮で、前の区間の末尾を
+ * 辞書として渡す使い方を想定する (自前判断)。
+ * 32KB を超える分は末尾だけが効く。伸長側にも
+ * 同じ辞書を渡す約束になる。 */
+int
+deflate_deflate_dictionary(struct deflate_deflate *arg,
+    unsigned char *dict, size_t len)
+{
+    struct deflate_deflate_impl *st;
+    size_t i;
+    st = (struct deflate_deflate_impl *)arg;
+    size_t start;
+    size_t keep;
+    if (st == NULL || st->work == NULL ||
+        (len > 0 && dict == NULL))
+        return DEFLATE_INVALID_ARGUMENT;
+    if (st->v[DF_V_STARTED])
+        return DEFLATE_INVALID_ARGUMENT;
+    start = 0;
+    keep = len;
+    if (len > DEFLATE_WINDOW_SIZE) {
+        start = len - DEFLATE_WINDOW_SIZE;
+        keep = DEFLATE_WINDOW_SIZE;
+    }
+    for (i = 0; i < keep; i++)
+        st->work->history[i] = dict[start + i];
+    st->v[DF_V_HISTORY_LEN] = (uint32_t)keep;
+    return 0;
+}
+
+/* 座標のバイトを読む。負の座標は履歴
+ * (-history_len から -1)、0 以上はブロック内。
+ * 重なる一致の比較でもこの読み方で正しい
+ * (RFC 1951 §3.2.3)。 */
+static int
+df_byte(struct deflate_deflate_impl *st, int32_t pos)
+{
+    if (pos < 0)
+        return st->work->history[st->v[DF_V_HISTORY_LEN] + pos];
+    return st->work->input[pos];
+}
+
+/* 3 バイト列のハッシュ (自前判断)。一致の最小
+ * 長さが 3 であること (RFC 1951 §3.2.5) から、
+ * 3 バイトを鍵にする。 */
+static int
+df_hash(struct deflate_deflate_impl *st, int32_t pos)
+{
+    uint32_t v;
+    v = (uint32_t)df_byte(st, pos);
+    v = (v << 5) ^ (uint32_t)df_byte(st, pos + 1);
+    v = (v << 5) ^ (uint32_t)df_byte(st, pos + 2);
+    return (int)(v & (DEFLATE_DEFLATE_HASH_SIZE - 1));
+}
+
+static void
+df_insert(struct deflate_deflate_impl *st, int32_t pos)
+{
+    int h;
+    h = df_hash(st, pos);
+    st->work->prev[pos] = st->work->head[h];
+    st->work->head[h] = pos;
+}
+
+/* 固定 Huffman の符号長 (RFC 1951 §3.2.6) と、
+ * 記号 1 個分のビット数。ブロック選択の費用
+ * 計算に使う。 */
+static int
+df_literal_bits(int sym)
+{
+    if (sym < 144)
+        return 8;
+    if (sym < 256)
+        return 9;
+    if (sym < 280)
+        return 7;
+    return 8;
+}
+
+/* 長さから長さ符号と追加ビット値を決める
+ * (RFC 1951 §3.2.5)。長さ 258 は符号 285 で、
+ * 追加ビットを持たない。 */
+static int
+df_length_symbol(int len, int *extra_value)
+{
+    int sym;
+    if (len == 258) {
+        *extra_value = 0;
+        return 285;
+    }
+    for (sym = 257; sym <= 284; sym++) {
+        if (len >= length_base(sym) &&
+            len < length_base(sym) +
+                (1 << length_extra(sym))) {
+            *extra_value = len - length_base(sym);
+            return sym;
+        }
+    }
+    *extra_value = 0;
+    return 285;
+}
+
+static int
+df_distance_symbol(int dist, int *extra_value)
+{
+    int sym;
+    for (sym = 0; sym <= 29; sym++) {
+        if (dist >= distance_base(sym) &&
+            dist < distance_base(sym) +
+                (1 << distance_extra(sym))) {
+            *extra_value = dist - distance_base(sym);
+            return sym;
+        }
+    }
+    *extra_value = 0;
+    return 29;
+}
+
+/* ブロックを記号列へ変え、固定 Huffman と
+ * 無圧縮のどちらで出すかをビット数の比較で
+ * 決める (自前判断)。一致探索は素朴な貪欲法で、
+ * ハッシュの鎖を max_chain 個まで辿る。遅延
+ * 評価は段2のチューニング対象として残す。 */
+static void
+df_tokenize(struct deflate_deflate_impl *st)
+{
+    int32_t i;
+    int32_t len;
+    int32_t cand;
+    int attempts;
+    int best_len;
+    int best_dist;
+    int match_len;
+    int max_len;
+    int dist;
+    int advance;
+    int32_t p;
+    uint64_t fixed_bits;
+    uint64_t stored_bits;
+    int extra_value;
+    int sym;
+
+    len = (int32_t)st->v[DF_V_BLOCK_LEN];
+    for (i = 0; i < DEFLATE_DEFLATE_HASH_SIZE; i++)
+        st->work->head[i] = DF_NO_CANDIDATE;
+    /* 履歴の位置を候補として登録する。履歴側の
+     * 鎖は辿らず、ハッシュごとの最新位置だけが
+     * 候補になる (自前判断)。 */
+    if (len >= 3) {
+        for (i = -(int32_t)st->v[DF_V_HISTORY_LEN]; i < 0; i++)
+            st->work->head[df_hash(st, i)] = i;
+    }
+    st->v[DF_V_TOKEN_COUNT] = 0;
+    fixed_bits = 3 + 7;
+    i = 0;
+    while (i < len) {
+        best_len = 0;
+        best_dist = 0;
+        if (len - i >= 3) {
+            cand = st->work->head[df_hash(st, i)];
+            attempts = st->v[DF_V_MAX_CHAIN];
+            max_len = len - i;
+            if (max_len > 258)
+                max_len = 258;
+            while (cand != DF_NO_CANDIDATE &&
+                   attempts > 0) {
+                attempts = attempts - 1;
+                dist = i - cand;
+                if (dist > DEFLATE_WINDOW_SIZE)
+                    break;
+                if (dist >= 1) {
+                    match_len = 0;
+                    while (match_len < max_len &&
+                           df_byte(st, cand + match_len) ==
+                               st->work->input[i + match_len])
+                        match_len = match_len + 1;
+                    if (match_len >= 3 &&
+                        match_len > best_len) {
+                        best_len = match_len;
+                        best_dist = dist;
+                        if (match_len >= max_len)
+                            break;
+                    }
+                }
+                if (cand < 0)
+                    break;
+                cand = st->work->prev[cand];
+            }
+        }
+        if (best_len >= 3) {
+            st->work->tokens[st->v[DF_V_TOKEN_COUNT]] =
+                0x80000000 |
+                ((uint32_t)best_dist << 9) |
+                (uint32_t)best_len;
+            sym = df_length_symbol(best_len, &extra_value);
+            fixed_bits += df_literal_bits(sym) +
+                length_extra(sym) + 5 +
+                distance_extra(
+                    df_distance_symbol(best_dist,
+                        &extra_value));
+            advance = best_len;
+        } else {
+            st->work->tokens[st->v[DF_V_TOKEN_COUNT]] =
+                st->work->input[i];
+            fixed_bits +=
+                df_literal_bits(st->work->input[i]);
+            advance = 1;
+        }
+        st->v[DF_V_TOKEN_COUNT] = st->v[DF_V_TOKEN_COUNT] + 1;
+        for (p = i; p < i + advance; p++) {
+            if (p + 2 < len)
+                df_insert(st, p);
+        }
+        i = i + advance;
+    }
+    /* 無圧縮は、ヘッダ 3 ビットの後にバイト境界
+     * まで詰め、LEN / NLEN の 4 バイトと本体
+     * (RFC 1951 §3.2.4)。現在のビット位置で
+     * 詰め物の長さが変わる。 */
+    stored_bits = 3;
+    stored_bits += (8 - ((st->v[DF_V_BITCNT] + 3) % 8)) % 8;
+    stored_bits += 32 + (uint64_t)len * 8;
+    st->v[DF_V_BLOCK_STORED] = fixed_bits >= stored_bits;
+    st->v[DF_V_TOKEN_INDEX] = 0;
+    st->v[DF_V_STORED_POS] = 0;
+    st->v[DF_V_STORED_STAGE] = 0;
+    st->v[DF_V_HEADER_DONE] = 0;
+    st->v[DF_V_END_DONE] = 0;
+}
+
+/* ビット列の書き手 (RFC 1951 §3.1.1)。通常の
+ * 要素は下位ビットから詰め、Huffman 符号は
+ * 上位ビットから書く。溜まったバイトは出力先
+ * へ移し、移し切れない分は bitbuf に残す。 */
+static void
+df_flush_bits(struct deflate_deflate_impl *st,
+    struct cursor *cur)
+{
+    unsigned char *out;
+    out = cur->out;
+    while (st->v[DF_V_BITCNT] >= 8 &&
+           cur->produced < cur->out_cap) {
+        out[cur->produced] =
+            (unsigned char)(st->bitbuf & 0xff);
+        cur->produced = cur->produced + 1;
+        st->bitbuf = st->bitbuf >> 8;
+        st->v[DF_V_BITCNT] -= 8;
+    }
+}
+
+static void
+df_put_bits(struct deflate_deflate_impl *st,
+    struct cursor *cur, uint32_t value, int n)
+{
+    if (n == 0)
+        return;
+    st->bitbuf = st->bitbuf |
+        ((uint64_t)value << st->v[DF_V_BITCNT]);
+    st->v[DF_V_BITCNT] += n;
+    df_flush_bits(st, cur);
+}
+
+static void
+df_put_code(struct deflate_deflate_impl *st,
+    struct cursor *cur, int code, int n)
+{
+    uint32_t reversed;
+    int i;
+    reversed = 0;
+    for (i = 0; i < n; i++) {
+        reversed = (reversed << 1) |
+            (uint32_t)((code >> i) & 1);
+    }
+    df_put_bits(st, cur, reversed, n);
+}
+
+/* 固定 Huffman の正準符号 (RFC 1951 §3.2.2・
+ * §3.2.6)。符号長の並びから決まる値を式で
+ * 表す。境界記号はテスト D1-07 で確かめる。 */
+static int
+df_fixed_code(int sym)
+{
+    if (sym < 144)
+        return 0x30 + sym;
+    if (sym < 256)
+        return 0x190 + (sym - 144);
+    if (sym < 280)
+        return sym - 256;
+    return 0xc0 + (sym - 280);
+}
+
+static void
+df_put_symbol(struct deflate_deflate_impl *st,
+    struct cursor *cur, int sym)
+{
+    df_put_code(st, cur, df_fixed_code(sym),
+        df_literal_bits(sym));
+}
+
+/* ブロックを出し切ったら履歴を更新する。次
+ * ブロックの後方参照は、直前 32KB まで届く
+ * (RFC 1951 §2)。 */
+static void
+df_block_finished(struct deflate_deflate_impl *st)
+{
+    uint32_t keep;
+    uint32_t from_history;
+    uint32_t i;
+    keep = st->v[DF_V_HISTORY_LEN] + st->v[DF_V_BLOCK_LEN];
+    if (keep > DEFLATE_WINDOW_SIZE)
+        keep = DEFLATE_WINDOW_SIZE;
+    from_history = 0;
+    if (keep > st->v[DF_V_BLOCK_LEN])
+        from_history = keep - st->v[DF_V_BLOCK_LEN];
+    for (i = 0; i < from_history; i++) {
+        st->work->history[i] = st->work->history[
+            st->v[DF_V_HISTORY_LEN] - from_history + i];
+    }
+    for (i = 0; i < keep - from_history; i++) {
+        st->work->history[from_history + i] =
+            st->work->input[
+                st->v[DF_V_BLOCK_LEN] - (keep - from_history) + i];
+    }
+    st->v[DF_V_HISTORY_LEN] = keep;
+    st->v[DF_V_BLOCK_LEN] = 0;
+}
+
+/* ブロック 1 個分を出力へ移す。出し切ったら 1、
+ * 出力先が満杯で残ったら 0。途中の状態は
+ * 状態構造体に残り、次回続きから出す。 */
+static int
+df_emit_block(struct deflate_deflate_impl *st,
+    struct cursor *cur)
+{
+    uint32_t token;
+    int len;
+    int dist;
+    int sym;
+    int extra_value;
+    int pad;
+    unsigned char *out;
+
+    out = cur->out;
+    df_flush_bits(st, cur);
+    if (st->v[DF_V_BITCNT] >= 8)
+        return 0;
+    if (!st->v[DF_V_HEADER_DONE]) {
+        /* RFC 1951 §3.2.3: BFINAL と BTYPE */
+        df_put_bits(st, cur, st->v[DF_V_BLOCK_FINAL], 1);
+        df_put_bits(st, cur, st->v[DF_V_BLOCK_STORED] ? 0 : 1, 2);
+        st->v[DF_V_HEADER_DONE] = 1;
+        if (st->v[DF_V_BLOCK_STORED]) {
+            /* §3.2.4: バイト境界まで詰めてから
+             * LEN と NLEN (下位バイトから) */
+            pad = (8 - (st->v[DF_V_BITCNT] % 8)) % 8;
+            df_put_bits(st, cur, 0, pad);
+            df_put_bits(st, cur, st->v[DF_V_BLOCK_LEN], 16);
+            df_put_bits(st, cur,
+                (~st->v[DF_V_BLOCK_LEN]) & 0xffff, 16);
+            st->v[DF_V_STORED_STAGE] = 1;
+        }
+        df_flush_bits(st, cur);
+        if (st->v[DF_V_BITCNT] >= 8)
+            return 0;
+    }
+    if (st->v[DF_V_BLOCK_STORED]) {
+        while (st->v[DF_V_STORED_POS] < st->v[DF_V_BLOCK_LEN] &&
+               cur->produced < cur->out_cap) {
+            out[cur->produced] =
+                st->work->input[st->v[DF_V_STORED_POS]];
+            cur->produced = cur->produced + 1;
+            st->v[DF_V_STORED_POS] = st->v[DF_V_STORED_POS] + 1;
+        }
+        if (st->v[DF_V_STORED_POS] < st->v[DF_V_BLOCK_LEN])
+            return 0;
+        return 1;
+    }
+    while (st->v[DF_V_TOKEN_INDEX] < st->v[DF_V_TOKEN_COUNT]) {
+        df_flush_bits(st, cur);
+        if (st->v[DF_V_BITCNT] >= 8)
+            return 0;
+        token = st->work->tokens[st->v[DF_V_TOKEN_INDEX]];
+        st->v[DF_V_TOKEN_INDEX] = st->v[DF_V_TOKEN_INDEX] + 1;
+        if ((token & 0x80000000) == 0) {
+            df_put_symbol(st, cur, (int)(token & 0xff));
+        } else {
+            len = (int)(token & 0x1ff);
+            dist = (int)((token >> 9) & 0xffff);
+            sym = df_length_symbol(len, &extra_value);
+            df_put_symbol(st, cur, sym);
+            df_put_bits(st, cur, (uint32_t)extra_value,
+                length_extra(sym));
+            sym = df_distance_symbol(dist, &extra_value);
+            /* 距離符号は 5 ビット (RFC 1951 §3.2.6) */
+            df_put_code(st, cur, sym, 5);
+            df_put_bits(st, cur, (uint32_t)extra_value,
+                distance_extra(sym));
+        }
+    }
+    if (!st->v[DF_V_END_DONE]) {
+        df_flush_bits(st, cur);
+        if (st->v[DF_V_BITCNT] >= 8)
+            return 0;
+        /* 終端符号 256 (RFC 1951 §3.2.3) */
+        df_put_symbol(st, cur, 256);
+        st->v[DF_V_END_DONE] = 1;
+        if (st->v[DF_V_BLOCK_FINAL]) {
+            pad = (8 - (st->v[DF_V_BITCNT] % 8)) % 8;
+            df_put_bits(st, cur, 0, pad);
+        }
+    }
+    df_flush_bits(st, cur);
+    if (st->v[DF_V_BLOCK_FINAL] && st->v[DF_V_BITCNT] > 0)
+        return 0;
+    return 1;
+}
+
+int
+deflate_deflate(struct deflate_deflate *arg,
+    unsigned char *in, size_t in_len, int finish,
+    size_t *used, unsigned char *out, size_t out_cap,
+    size_t *produced)
+{
+    struct deflate_deflate_impl *st;
+    struct cursor cur;
+    st = (struct deflate_deflate_impl *)arg;
+    size_t take;
+    int r;
+
+    if (used != NULL)
+        *used = 0;
+    if (produced != NULL)
+        *produced = 0;
+    if (st == NULL || used == NULL || produced == NULL ||
+        st->work == NULL ||
+        (in_len > 0 && in == NULL) ||
+        (out_cap > 0 && out == NULL))
+        return DEFLATE_INVALID_ARGUMENT;
+    if (st->v[DF_V_ERROR] != 0)
+        return st->v[DF_V_ERROR];
+    if (st->v[DF_V_ENDED])
+        return DEFLATE_STREAM_END;
+    st->v[DF_V_STARTED] = 1;
+    cur.in = in;
+    cur.in_len = in_len;
+    cur.in_pos = 0;
+    cur.finish = finish;
+    cur.out = out;
+    cur.out_cap = out_cap;
+    cur.produced = 0;
+    r = DEFLATE_NEED_INPUT;
+
+    while (1) {
+        if (st->v[DF_V_PHASE] == DF_ACCUMULATE) {
+            take = DEFLATE_DEFLATE_BLOCK_SIZE -
+                st->v[DF_V_BLOCK_LEN];
+            if (take > cur.in_len - cur.in_pos)
+                take = cur.in_len - cur.in_pos;
+            while (take > 0) {
+                st->work->input[st->v[DF_V_BLOCK_LEN]] =
+                    cur.in[cur.in_pos];
+                st->v[DF_V_BLOCK_LEN] = st->v[DF_V_BLOCK_LEN] + 1;
+                cur.in_pos = cur.in_pos + 1;
+                st->total_in = st->total_in + 1;
+                take = take - 1;
+            }
+            if (st->v[DF_V_BLOCK_LEN] <
+                    DEFLATE_DEFLATE_BLOCK_SIZE &&
+                !(finish && cur.in_pos >= cur.in_len)) {
+                r = DEFLATE_NEED_INPUT;
+                break;
+            }
+            /* 最後のブロックかどうかは、finish の
+             * 宣言と残り入力で決まる (自前判断) */
+            st->v[DF_V_BLOCK_FINAL] =
+                finish && cur.in_pos >= cur.in_len;
+            df_tokenize(st);
+            st->v[DF_V_PHASE] = DF_EMIT;
+        } else if (st->v[DF_V_PHASE] == DF_EMIT) {
+            if (!df_emit_block(st, &cur)) {
+                r = DEFLATE_OUTPUT_FULL;
+                break;
+            }
+            df_block_finished(st);
+            if (st->v[DF_V_BLOCK_FINAL]) {
+                st->v[DF_V_PHASE] = DF_DONE;
+                st->v[DF_V_ENDED] = 1;
+                r = DEFLATE_STREAM_END;
+                break;
+            }
+            st->v[DF_V_PHASE] = DF_ACCUMULATE;
+            if (cur.in_pos >= cur.in_len && !finish) {
+                r = DEFLATE_NEED_INPUT;
+                break;
+            }
+        } else {
+            r = DEFLATE_STREAM_END;
+            break;
+        }
+    }
+    *used = cur.in_pos;
+    *produced = cur.produced;
+    return r;
+}
+
+/* ここから gzip 包みの書き出し (RFC 1952)。
+ * ヘッダは固定 10 バイトと、任意の元ファイル名
+ * (FNAME) だけを書く。FEXTRA / FCOMMENT /
+ * FHCRC は書かない (自前判断)。 */
+
+int
+gzip_deflate_init(struct gzip_deflate *arg,
+    struct deflate_deflate_work *work,
+    uint32_t mtime, unsigned char *name,
+    int max_chain)
+{
+    struct gzip_deflate_impl *st;
+    st = (struct gzip_deflate_impl *)arg;
+    if (st == NULL || work == NULL ||
+        sizeof(*st) > sizeof(*arg))
+        return DEFLATE_INVALID_ARGUMENT;
+    zero_bytes((unsigned char *)st, sizeof(*st));
+    st->v[GZD_V_MTIME] = mtime;
+    st->name = name;
+    st->v[GZD_V_PHASE] = GZD_HEADER;
+    return deflate_deflate_init(
+        (struct deflate_deflate *)&st->deflate, work,
+        max_chain);
+}
+
+int
+gzip_deflate(struct gzip_deflate *arg,
+    unsigned char *in, size_t in_len, int finish,
+    size_t *used, unsigned char *out, size_t out_cap,
+    size_t *produced)
+{
+    struct gzip_deflate_impl *st;
+    size_t in_pos;
+    st = (struct gzip_deflate_impl *)arg;
+    size_t out_pos;
+    size_t seg_used;
+    size_t seg_produced;
+    int r;
+    int b;
+    unsigned char header[10];
+
+    if (used != NULL)
+        *used = 0;
+    if (produced != NULL)
+        *produced = 0;
+    if (st == NULL || used == NULL || produced == NULL ||
+        st->deflate.work == NULL ||
+        (in_len > 0 && in == NULL) ||
+        (out_cap > 0 && out == NULL))
+        return DEFLATE_INVALID_ARGUMENT;
+    if (st->v[GZD_V_ERROR] != 0)
+        return st->v[GZD_V_ERROR];
+    if (st->v[GZD_V_PHASE] == GZD_DONE)
+        return DEFLATE_STREAM_END;
+    in_pos = 0;
+    out_pos = 0;
+    r = DEFLATE_NEED_INPUT;
+
+    while (1) {
+        if (st->v[GZD_V_PHASE] == GZD_HEADER) {
+            /* 固定ヘッダ (RFC 1952 §2.3.1)。
+             * 多バイト整数は下位バイトから
+             * (§2.1)。XFL は 0、OS は 255
+             * (不明) とする自前判断。 */
+            header[0] = 0x1f;
+            header[1] = 0x8b;
+            header[2] = 8;
+            header[3] = (st->name != NULL &&
+                st->name[0] != 0) ? 8 : 0;
+            header[4] = st->v[GZD_V_MTIME] & 0xff;
+            header[5] = (st->v[GZD_V_MTIME] >> 8) & 0xff;
+            header[6] = (st->v[GZD_V_MTIME] >> 16) & 0xff;
+            header[7] = (st->v[GZD_V_MTIME] >> 24) & 0xff;
+            header[8] = 0;
+            header[9] = 255;
+            while (st->v[GZD_V_HEADER_INDEX] < 10 &&
+                   out_pos < out_cap) {
+                out[out_pos] = header[st->v[GZD_V_HEADER_INDEX]];
+                out_pos = out_pos + 1;
+                st->v[GZD_V_HEADER_INDEX] = st->v[GZD_V_HEADER_INDEX] + 1;
+            }
+            if (st->v[GZD_V_HEADER_INDEX] < 10) {
+                r = DEFLATE_OUTPUT_FULL;
+                break;
+            }
+            st->v[GZD_V_PHASE] = (st->name != NULL &&
+                st->name[0] != 0) ? GZD_NAME : GZD_DATA;
+            continue;
+        }
+        if (st->v[GZD_V_PHASE] == GZD_NAME) {
+            /* FNAME は NUL 終端 (RFC 1952 §2.3.1) */
+            while (out_pos < out_cap) {
+                b = st->name[st->v[GZD_V_NAME_INDEX]];
+                out[out_pos] = (unsigned char)b;
+                out_pos = out_pos + 1;
+                st->v[GZD_V_NAME_INDEX] = st->v[GZD_V_NAME_INDEX] + 1;
+                if (b == 0) {
+                    st->v[GZD_V_PHASE] = GZD_DATA;
+                    break;
+                }
+            }
+            if (st->v[GZD_V_PHASE] == GZD_NAME) {
+                r = DEFLATE_OUTPUT_FULL;
+                break;
+            }
+            continue;
+        }
+        if (st->v[GZD_V_PHASE] == GZD_DATA) {
+            r = deflate_deflate(
+                (struct deflate_deflate *)&st->deflate,
+                in + in_pos, in_len - in_pos, finish,
+                &seg_used, out + out_pos,
+                out_cap - out_pos, &seg_produced);
+            if (seg_used > 0) {
+                st->v[GZD_V_CRC] = deflate_crc32(st->v[GZD_V_CRC],
+                    in + in_pos, seg_used);
+                st->total_in += seg_used;
+                in_pos += seg_used;
+            }
+            out_pos += seg_produced;
+            if (r == DEFLATE_STREAM_END) {
+                st->v[GZD_V_PHASE] = GZD_TRAILER;
+                st->v[GZD_V_TRAILER_INDEX] = 0;
+                continue;
+            }
+            break;
+        }
+        if (st->v[GZD_V_PHASE] == GZD_TRAILER) {
+            /* トレーラは CRC32 と ISIZE、下位
+             * バイトから (RFC 1952 §2.3.1)。
+             * ISIZE は元サイズの下位 32 ビット。 */
+            while (st->v[GZD_V_TRAILER_INDEX] < 8 &&
+                   out_pos < out_cap) {
+                if (st->v[GZD_V_TRAILER_INDEX] < 4)
+                    b = (st->v[GZD_V_CRC] >>
+                        (8 * st->v[GZD_V_TRAILER_INDEX])) & 0xff;
+                else
+                    b = ((uint32_t)st->total_in >>
+                        (8 * (st->v[GZD_V_TRAILER_INDEX] - 4))) &
+                        0xff;
+                out[out_pos] = (unsigned char)b;
+                out_pos = out_pos + 1;
+                st->v[GZD_V_TRAILER_INDEX] = st->v[GZD_V_TRAILER_INDEX] + 1;
+            }
+            if (st->v[GZD_V_TRAILER_INDEX] < 8) {
+                r = DEFLATE_OUTPUT_FULL;
+                break;
+            }
+            st->v[GZD_V_PHASE] = GZD_DONE;
+            r = DEFLATE_STREAM_END;
+            break;
+        }
+        r = DEFLATE_STREAM_END;
+        break;
+    }
+    if (r < 0)
+        st->v[GZD_V_ERROR] = r;
     *used = in_pos;
     *produced = out_pos;
     return r;

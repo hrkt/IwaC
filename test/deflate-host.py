@@ -3,9 +3,11 @@
 
 主成果物である核 (libc/deflate.c) をホストの C
 コンパイラで組み、ホスト gzip が作った入力を
-伸長して一致を見る (D0-33 / D0-34)。ホスト
-gzip はブラックボックスの相手としてだけ使う。
-逆向き (自作圧縮) は段1なので対象外。
+伸長して一致を見る (D0-33 / D0-34)。段1では
+逆向きも見る: 自作圧縮したものをホスト gzip
+と python gzip で伸長して一致を見る
+(D1-15)。ホスト gzip はブラックボックスの
+相手としてだけ使う。
 
 使い方: python3 test/deflate-host.py
 """
@@ -51,6 +53,45 @@ int main(int argc, char **argv) {
 }
 """
 
+COMPRESS_HARNESS = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "deflate.h"
+static struct deflate_deflate_work work;
+static struct gzip_deflate st;
+int main(int argc, char **argv) {
+    static unsigned char in[65536];
+    static unsigned char out[65536];
+    size_t in_chunk = argc > 1 ? (size_t)atoi(argv[1]) : sizeof(in);
+    size_t out_chunk = argc > 2 ? (size_t)atoi(argv[2]) : sizeof(out);
+    if (in_chunk == 0 || in_chunk > sizeof(in)) in_chunk = sizeof(in);
+    if (out_chunk == 0 || out_chunk > sizeof(out)) out_chunk = sizeof(out);
+    gzip_deflate_init(&st, &work,
+        argc > 4 ? (uint32_t)atol(argv[4]) : 0,
+        argc > 3 && argv[3][0] ?
+            (unsigned char *)argv[3] : NULL,
+        argc > 5 ? atoi(argv[5]) : 0);
+    for (;;) {
+        size_t n = fread(in, 1, in_chunk, stdin);
+        int finish = feof(stdin) != 0;
+        size_t pos = 0;
+        if (n == 0 && !finish) return 3;
+        for (;;) {
+            size_t used, produced;
+            int r = gzip_deflate(&st, in + pos, n - pos, finish,
+                                 &used, out, out_chunk, &produced);
+            if (produced > 0) fwrite(out, 1, produced, stdout);
+            pos += used;
+            if (r == DEFLATE_STREAM_END) return 0;
+            if (r < 0) return 1;
+            if (r == DEFLATE_NEED_INPUT) break;
+        }
+        if (finish) return 2;
+    }
+}
+"""
+
 
 def build(tmp):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -78,12 +119,29 @@ def build(tmp):
          os.path.join(root, "test", "deflate-test.c"),
          os.path.join(root, "libc", "deflate.c")],
         check=True)
-    return exe, test_exe
+    comp_src = os.path.join(tmp, "compress-harness.c")
+    with open(comp_src, "w") as f:
+        f.write(COMPRESS_HARNESS)
+    comp_exe = os.path.join(tmp, "compress-harness")
+    subprocess.run(
+        [cc, "-std=c11", "-Wall", "-Wextra", "-O2",
+         "-I", inc, "-o", comp_exe, comp_src,
+         os.path.join(root, "libc", "deflate.c")],
+        check=True)
+    return exe, test_exe, comp_exe
 
 
 def run(exe, data, in_chunk=0, out_chunk=0):
     return subprocess.run(
         [exe, str(in_chunk), str(out_chunk)],
+        input=data, capture_output=True)
+
+
+def run_comp(exe, data, in_chunk=0, out_chunk=0,
+             name="", mtime=0, max_chain=0):
+    return subprocess.run(
+        [exe, str(in_chunk), str(out_chunk), name,
+         str(mtime), str(max_chain)],
         input=data, capture_output=True)
 
 
@@ -114,7 +172,7 @@ def main():
             print("FAIL", label)
 
     with tempfile.TemporaryDirectory() as tmp:
-        exe, test_exe = build(tmp)
+        exe, test_exe, comp_exe = build(tmp)
         p = subprocess.run([test_exe], capture_output=True)
         expect(p.returncode == 0 and b"ALL OK" in p.stdout,
                "core unit test on host")
@@ -175,6 +233,57 @@ def main():
                "D0-26 truncated")
         expect(run(exe, b"not gzip").returncode != 0,
                "D0-29 magic")
+
+
+        # D1-15: 自作圧縮をホスト gzip と python
+        # gzip で伸長して一致を見る。D1-01 / D1-02 /
+        # D1-10 / D1-12 の入力もここに含まれる。
+        for name, data in cases:
+            p = run_comp(comp_exe, data)
+            ok = p.returncode == 0
+            if ok:
+                try:
+                    ok = gzip.decompress(p.stdout) == data
+                except Exception:
+                    ok = False
+            expect(ok, f"D1-15 python gzip {name}")
+            q = subprocess.run(["gzip", "-dc"],
+                               input=p.stdout,
+                               capture_output=True)
+            expect(q.returncode == 0 and q.stdout == data,
+                   f"D1-15 gzip command {name}")
+            # 段0の伸長でも往復する
+            q = run(exe, p.stdout)
+            expect(q.returncode == 0 and q.stdout == data,
+                   f"D1-15 own inflate {name}")
+
+        # D1-14: 名前と時刻入りをホストで読める
+        data = b"named and timed\n" * 10
+        p = run_comp(comp_exe, data, name="name.txt",
+                     mtime=12345)
+        expect(p.returncode == 0 and
+               gzip.decompress(p.stdout) == data and
+               p.stdout[3] == 8 and
+               p.stdout[10:19] == b"name.txt\x00",
+               "D1-14 fname and mtime")
+
+        # D1-16 / D1-18: 小さい入出力単位でも
+        # 同じ出力で、決定的である
+        data = cases[7][1]
+        one = run_comp(comp_exe, data).stdout
+        expect(run_comp(comp_exe, data, 1, 1).stdout == one,
+               "D1-16 byte by byte")
+        expect(run_comp(comp_exe, data, 7, 13).stdout == one,
+               "D1-16 small chunks")
+        expect(run_comp(comp_exe, data).stdout == one,
+               "D1-18 deterministic")
+
+        # D1-20: 探索の深さを変えてもホストで読める
+        for chain in (1, 4, 256):
+            p = run_comp(comp_exe, data, max_chain=chain)
+            expect(p.returncode == 0 and
+                   gzip.decompress(p.stdout) == data,
+                   f"D1-20 max_chain {chain}")
 
     if fails:
         print(f"{fails} FAILS of {checks} checks")

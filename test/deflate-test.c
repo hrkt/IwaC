@@ -7,7 +7,8 @@
  * test/deflate-host.py が受け持つ。
  *
  * ケース ID と根拠の節は doc/compression-design.md
- * の D0-01 から D0-36 に対応する。
+ * の D0-01 から D0-36 と D1-01 から D1-20 に
+ * 対応する。
  */
 #include <stdio.h>
 #include <string.h>
@@ -17,8 +18,15 @@ static int fails;
 static int checks;
 static unsigned char window_buf[DEFLATE_WINDOW_SIZE];
 static unsigned char in_buf[70000];
-static unsigned char out_buf[70000];
+static unsigned char out_buf[140000];
 static unsigned char expect_buf[70000];
+static unsigned char comp_buf[140000];
+static unsigned char comp2_buf[140000];
+static struct deflate_deflate_work deflate_work;
+static unsigned char *test_name;
+static uint32_t test_mtime;
+static unsigned char raw_buf[70000];
+static unsigned char plain_buf[70000];
 
 static void
 check(int cond, char *id)
@@ -241,7 +249,7 @@ run_raw(long in_len, long *out_len, long in_chunk,
         if (in_chunk > 0 && offer > (size_t)in_chunk)
             offer = in_chunk;
         finish = in_pos + (long)offer >= in_len;
-        cap = 70000 - produced_total;
+        cap = 140000 - produced_total;
         if (out_chunk > 0 && cap > (size_t)out_chunk)
             cap = out_chunk;
         r = deflate_inflate(&st, in_buf + in_pos, offer,
@@ -284,7 +292,7 @@ run_gzip(long in_len, long *out_len, long in_chunk,
         if (in_chunk > 0 && offer > (size_t)in_chunk)
             offer = in_chunk;
         finish = in_pos + (long)offer >= in_len;
-        cap = 70000 - produced_total;
+        cap = 140000 - produced_total;
         if (out_chunk > 0 && cap > (size_t)out_chunk)
             cap = out_chunk;
         r = gzip_inflate(&st, in_buf + in_pos, offer,
@@ -302,6 +310,105 @@ run_gzip(long in_len, long *out_len, long in_chunk,
     }
     *out_len = produced_total;
     return r;
+}
+
+static int out_equals(long out_len, long expect_len);
+
+/* 圧縮側の核を chunk 単位で回す。plain_buf の
+ * plain_len バイトを dst へ圧縮する。gzip が真
+ * なら gzip 包み、偽なら raw DEFLATE。 */
+static int
+run_deflate(long plain_len, unsigned char *dst,
+    long *comp_len, long in_chunk, long out_chunk,
+    int gzip, int max_chain)
+{
+    static struct deflate_deflate dst_st;
+    static struct gzip_deflate gz_st;
+    long in_pos;
+    long produced_total;
+    size_t used;
+    size_t produced;
+    size_t offer;
+    size_t cap;
+    int finish;
+    int r;
+    long guard;
+
+    if (gzip)
+        gzip_deflate_init(&gz_st, &deflate_work,
+            test_mtime, test_name, max_chain);
+    else
+        deflate_deflate_init(&dst_st, &deflate_work,
+            max_chain);
+    in_pos = 0;
+    produced_total = 0;
+    r = DEFLATE_NEED_INPUT;
+    guard = 0;
+    while (r != DEFLATE_STREAM_END) {
+        guard = guard + 1;
+        if (guard > 1000000)
+            break;
+        offer = plain_len - in_pos;
+        if (in_chunk > 0 && offer > (size_t)in_chunk)
+            offer = in_chunk;
+        finish = in_pos + (long)offer >= plain_len;
+        cap = 140000 - produced_total;
+        if (out_chunk > 0 && cap > (size_t)out_chunk)
+            cap = out_chunk;
+        if (gzip)
+            r = gzip_deflate(&gz_st, plain_buf + in_pos,
+                offer, finish, &used,
+                dst + produced_total, cap, &produced);
+        else
+            r = deflate_deflate(&dst_st,
+                plain_buf + in_pos, offer, finish, &used,
+                dst + produced_total, cap, &produced);
+        in_pos += used;
+        produced_total += produced;
+        if (r < 0)
+            break;
+        if (r == DEFLATE_NEED_INPUT && finish)
+            break;
+    }
+    *comp_len = produced_total;
+    return r;
+}
+
+/* plain_buf を圧縮し、段0の伸長で戻して一致を
+ * 見る。expect_buf には plain と同じ内容を
+ * 入れておくこと。 */
+static int
+roundtrip(long plain_len, int gzip)
+{
+    long comp_len;
+    long out_len;
+    long i;
+    int r;
+    r = run_deflate(plain_len, comp_buf, &comp_len,
+        0, 0, gzip, 0);
+    if (r != DEFLATE_STREAM_END || comp_len > 70000)
+        return 0;
+    for (i = 0; i < comp_len; i++)
+        in_buf[i] = comp_buf[i];
+    if (gzip)
+        r = run_gzip(comp_len, &out_len, 0, 0);
+    else
+        r = run_raw(comp_len, &out_len, 0, 0);
+    return r == DEFLATE_STREAM_END &&
+        out_equals(out_len, plain_len);
+}
+
+static void
+fill_random(long len, uint32_t seed)
+{
+    long i;
+    uint32_t x;
+    x = seed;
+    for (i = 0; i < len; i++) {
+        x = x * 1664525 + 1013904223;
+        plain_buf[i] = (unsigned char)(x >> 24);
+        expect_buf[i] = plain_buf[i];
+    }
 }
 
 static int
@@ -532,9 +639,6 @@ zero_lengths(int *lengths, int n)
     for (i = 0; i < n; i++)
         lengths[i] = 0;
 }
-
-static unsigned char raw_buf[70000];
-static unsigned char plain_buf[70000];
 
 static void
 test_basic(void)
@@ -1100,6 +1204,389 @@ test_gzip(void)
     }
 }
 
+static void
+test_deflate(void)
+{
+    long comp_len;
+    long i;
+    int r;
+
+    /* D1-01: 空入力 (RFC 1951 §3.2.3、
+     * RFC 1952 §2.3) */
+    check(roundtrip(0, 1), "D1-01 empty gzip");
+    r = run_deflate(0, comp_buf, &comp_len, 0, 0,
+        1, 0);
+    check(r == DEFLATE_STREAM_END && comp_len == 20,
+        "D1-01 size");
+
+    /* D1-02: 1 バイトと全バイト値
+     * (RFC 1951 §3.2.5・§3.2.6) */
+    plain_buf[0] = 'A';
+    expect_buf[0] = 'A';
+    check(roundtrip(1, 1), "D1-02 one");
+    for (i = 0; i < 256; i++) {
+        plain_buf[i] = (unsigned char)i;
+        expect_buf[i] = (unsigned char)i;
+    }
+    check(roundtrip(256, 1), "D1-02 all bytes");
+
+    /* D1-03 / D1-06: 長い繰り返しと重なる一致。
+     * 距離 1、長さ 258 ごとに区切られる
+     * (RFC 1951 §3.2.3・§3.2.5)。 */
+    for (i = 0; i < 70000; i++) {
+        plain_buf[i] = 'A';
+        expect_buf[i] = 'A';
+    }
+    check(roundtrip(70000, 1), "D1-03 repeat");
+    r = run_deflate(70000, comp_buf, &comp_len,
+        0, 0, 1, 0);
+    check(r == DEFLATE_STREAM_END && comp_len < 1000,
+        "D1-03 small");
+    for (i = 0; i < 30000; i++) {
+        plain_buf[i] = (unsigned char)('a' + i % 3);
+        expect_buf[i] = plain_buf[i];
+    }
+    check(roundtrip(30000, 0), "D1-06 overlap");
+
+    /* D1-04: 一致長 3 は後方参照、2 は literal
+     * (RFC 1951 §3.2.5)。ビット数で確かめる:
+     * abcabc は 3+8*3+7+5+7=46 ビットで 6 バイト、
+     * abcab は literal 5 個で 50 ビット、7 バイト。 */
+    memcpy(plain_buf, "abcabc", 6);
+    memcpy(expect_buf, "abcabc", 6);
+    r = run_deflate(6, comp_buf, &comp_len, 0, 0,
+        0, 0);
+    check(r == DEFLATE_STREAM_END && comp_len == 6,
+        "D1-04 length 3 match");
+    check(roundtrip(6, 0), "D1-04 roundtrip");
+    memcpy(plain_buf, "abcab", 5);
+    memcpy(expect_buf, "abcab", 5);
+    r = run_deflate(5, comp_buf, &comp_len, 0, 0,
+        0, 0);
+    check(r == DEFLATE_STREAM_END && comp_len == 7,
+        "D1-04 length 2 literal");
+
+    /* D1-07: 固定 Huffman 境界記号。literal
+     * 143 / 144 / 255 と、長さ符号 279 / 280 /
+     * 285 に当たる一致長 (RFC 1951 §3.2.6)。 */
+    plain_buf[0] = 143;
+    plain_buf[1] = 144;
+    plain_buf[2] = 255;
+    expect_buf[0] = 143;
+    expect_buf[1] = 144;
+    expect_buf[2] = 255;
+    check(roundtrip(3, 0), "D1-07 literals");
+    for (i = 0; i < 259; i++) {
+        plain_buf[i] = 'B';
+        expect_buf[i] = 'B';
+    }
+    check(roundtrip(100, 0), "D1-07 length sym 279");
+    check(roundtrip(116, 0), "D1-07 length sym 280");
+    check(roundtrip(259, 0), "D1-07 length sym 285");
+}
+
+static void
+test_deflate2(void)
+{
+    long comp_len;
+    long i;
+    long j;
+    int r;
+    int lengths[13];
+    int dists[10];
+    static unsigned char dict_buf[40000];
+    static struct deflate_deflate dst_st;
+    static struct deflate_inflate inf_st;
+    size_t used;
+    size_t produced;
+
+    /* D1-08: 長さと距離の境界を往復で確かめる
+     * (RFC 1951 §3.2.5) */
+    lengths[0] = 3; lengths[1] = 10; lengths[2] = 11;
+    lengths[3] = 18; lengths[4] = 19; lengths[5] = 34;
+    lengths[6] = 35; lengths[7] = 66; lengths[8] = 67;
+    lengths[9] = 130; lengths[10] = 131;
+    lengths[11] = 257; lengths[12] = 258;
+    for (i = 0; i < 13; i++) {
+        for (j = 0; j < lengths[i] + 1; j++) {
+            plain_buf[j] = 'C';
+            expect_buf[j] = 'C';
+        }
+        check(roundtrip(lengths[i] + 1, 0), "D1-08 length");
+    }
+    dists[0] = 1; dists[1] = 2; dists[2] = 3;
+    dists[3] = 4; dists[4] = 5; dists[5] = 8;
+    dists[6] = 9; dists[7] = 16; dists[8] = 17;
+    dists[9] = 1000;
+    for (i = 0; i < 10; i++) {
+        fill_random(dists[i] + 20, 12345 + (uint32_t)i);
+        for (j = 0; j < 20; j++) {
+            plain_buf[dists[i] + j] = plain_buf[j];
+            expect_buf[dists[i] + j] = plain_buf[j];
+        }
+        check(roundtrip(dists[i] + 20, 0),
+            "D1-08 distance");
+    }
+
+    /* D1-05: 距離 32768 の一致は使い、32769
+     * 離れた一致は参照しない (RFC 1951 §2・
+     * §3.2.5)。辞書を与えた区間圧縮で確かめる。 */
+    {
+        uint32_t x;
+        x = 31337;
+        for (i = 0; i < 32768; i++) {
+            x = x * 1664525 + 1013904223;
+            dict_buf[i] = (unsigned char)(x >> 24);
+        }
+    }
+    for (i = 0; i < 100; i++) {
+        plain_buf[i] = dict_buf[i];
+        expect_buf[i] = dict_buf[i];
+    }
+    deflate_deflate_init(&dst_st, &deflate_work, 0);
+    deflate_deflate_dictionary(&dst_st, dict_buf, 32768);
+    r = deflate_deflate(&dst_st, plain_buf, 100, 1,
+        &used, comp_buf, 140000, &produced);
+    comp_len = produced;
+    check(r == DEFLATE_STREAM_END && comp_len < 30,
+        "D1-05 distance 32768 used");
+    deflate_inflate_init(&inf_st, window_buf);
+    deflate_inflate_dictionary(&inf_st, dict_buf, 32768);
+    r = deflate_inflate(&inf_st, comp_buf, comp_len, 1,
+        &used, out_buf, 70000, &produced);
+    check(r == DEFLATE_STREAM_END &&
+        out_equals(produced, 100), "D1-05 roundtrip");
+    /* 先頭にだけ現れる並びを 32769 離す */
+    dict_buf[0] = 'q';
+    dict_buf[1] = 'w';
+    dict_buf[2] = 'e';
+    for (i = 3; i < 32769; i++)
+        dict_buf[i] = (unsigned char)(i % 251);
+    memcpy(plain_buf, "qweqweqweqwe", 12);
+    memcpy(expect_buf, "qweqweqweqwe", 12);
+    deflate_deflate_init(&dst_st, &deflate_work, 0);
+    deflate_deflate_dictionary(&dst_st, dict_buf, 32769);
+    r = deflate_deflate(&dst_st, plain_buf, 12, 1,
+        &used, comp_buf, 140000, &produced);
+    comp_len = produced;
+    deflate_inflate_init(&inf_st, window_buf);
+    deflate_inflate_dictionary(&inf_st, dict_buf, 32769);
+    r = deflate_inflate(&inf_st, comp_buf, comp_len, 1,
+        &used, out_buf, 70000, &produced);
+    check(r == DEFLATE_STREAM_END &&
+        out_equals(produced, 12), "D1-05 distance 32769");
+
+    /* D1-09: ブロックの区切りをまたぐ入力
+     * (RFC 1951 §3.2.3) */
+    for (i = 0; i < 40000; i++) {
+        plain_buf[i] = (unsigned char)
+            ('a' + (i * 7) % 26);
+        expect_buf[i] = plain_buf[i];
+    }
+    check(roundtrip(16384, 1), "D1-09 one block");
+    check(roundtrip(16385, 1), "D1-09 two blocks");
+    check(roundtrip(40000, 1), "D1-09 many blocks");
+
+    /* D1-10 / D1-11: 縮まない入力は無圧縮
+     * ブロックへ逃げる (RFC 1951 §3.2.4、
+     * 自前判断)。膨らみはブロックごとの
+     * ヘッダ分だけに抑えられる。 */
+    fill_random(60000, 999);
+    r = run_deflate(60000, comp_buf, &comp_len,
+        0, 0, 0, 0);
+    check(r == DEFLATE_STREAM_END &&
+        comp_len <= 60000 + 64, "D1-10 stored size");
+    check((comp_buf[0] & 6) == 0, "D1-10 stored block");
+    check(roundtrip(60000, 0), "D1-10 roundtrip");
+    fill_random(65535, 4242);
+    check(roundtrip(65535, 0), "D1-11 65535");
+    fill_random(65536, 4243);
+    check(roundtrip(65536, 0), "D1-11 65536");
+
+    /* D1-12: 縮む部分と縮まない部分の混在 */
+    for (i = 0; i < 20000; i++) {
+        plain_buf[i] = (unsigned char)('a' + i % 5);
+        expect_buf[i] = plain_buf[i];
+    }
+    {
+        uint32_t x;
+        x = 777;
+        for (i = 20000; i < 40000; i++) {
+            x = x * 1664525 + 1013904223;
+            plain_buf[i] = (unsigned char)(x >> 24);
+            expect_buf[i] = plain_buf[i];
+        }
+    }
+    for (i = 40000; i < 60000; i++) {
+        plain_buf[i] = (unsigned char)('a' + i % 5);
+        expect_buf[i] = plain_buf[i];
+    }
+    check(roundtrip(60000, 1), "D1-12 mixed");
+}
+
+static void
+test_deflate3(void)
+{
+    long comp_len;
+    long comp2_len;
+    long out_len;
+    long i;
+    int r;
+    int same;
+    static struct deflate_deflate dst_st;
+    static struct deflate_inflate inf_st;
+    size_t used;
+    size_t produced;
+    long seg1_len;
+    long seg2_len;
+
+    /* D1-13: gzip ヘッダとトレーラの欄
+     * (RFC 1952 §2.1・§2.3.1・§2.3.1.2) */
+    memcpy(plain_buf, "hello\n", 6);
+    memcpy(expect_buf, "hello\n", 6);
+    test_mtime = 0x01020304;
+    r = run_deflate(6, comp_buf, &comp_len, 0, 0,
+        1, 0);
+    test_mtime = 0;
+    check(r == DEFLATE_STREAM_END, "D1-13 compress");
+    check(comp_buf[0] == 0x1f && comp_buf[1] == 0x8b &&
+        comp_buf[2] == 8 && comp_buf[3] == 0,
+        "D1-13 header");
+    check(comp_buf[4] == 0x04 && comp_buf[5] == 0x03 &&
+        comp_buf[6] == 0x02 && comp_buf[7] == 0x01,
+        "D1-13 mtime little endian");
+    check((comp_buf[3] & 0xe0) == 0,
+        "D1-13 reserved bits");
+    i = comp_len - 8;
+    check(comp_buf[i + 4] == 6 && comp_buf[i + 5] == 0 &&
+        comp_buf[i + 6] == 0 && comp_buf[i + 7] == 0,
+        "D1-13 isize");
+    check(((uint32_t)comp_buf[i] |
+        ((uint32_t)comp_buf[i + 1] << 8) |
+        ((uint32_t)comp_buf[i + 2] << 16) |
+        ((uint32_t)comp_buf[i + 3] << 24)) ==
+        deflate_crc32(0, plain_buf, 6), "D1-13 crc");
+
+    /* D1-14: 元ファイル名と時刻あり・なし
+     * (RFC 1952 §2.3.1、自前判断) */
+    test_name = (unsigned char *)"name.txt";
+    test_mtime = 12345;
+    r = run_deflate(6, comp_buf, &comp_len, 0, 0,
+        1, 0);
+    test_name = NULL;
+    test_mtime = 0;
+    check(r == DEFLATE_STREAM_END &&
+        comp_buf[3] == 8 &&
+        memcmp(comp_buf + 10, "name.txt", 9) == 0,
+        "D1-14 fname");
+    for (i = 0; i < comp_len; i++)
+        in_buf[i] = comp_buf[i];
+    r = run_gzip(comp_len, &out_len, 0, 0);
+    check(r == DEFLATE_STREAM_END &&
+        out_equals(out_len, 6), "D1-14 named roundtrip");
+    check(roundtrip(6, 1), "D1-14 unnamed roundtrip");
+
+    /* D1-15: 代表データの往復 (相互運用の
+     * ホスト側は deflate-host.py) */
+    for (i = 0; i < 50000; i++) {
+        plain_buf[i] = (unsigned char)
+            ('a' + (i * 11 + i / 97) % 26);
+        expect_buf[i] = plain_buf[i];
+    }
+    check(roundtrip(50000, 1), "D1-15 text");
+
+    /* D1-16: 小さい入出力単位でも同じ出力
+     * (ストリーミング API の自前判断) */
+    r = run_deflate(50000, comp_buf, &comp_len,
+        0, 0, 1, 0);
+    check(r == DEFLATE_STREAM_END, "D1-16 one shot");
+    r = run_deflate(50000, comp2_buf, &comp2_len,
+        1, 1, 1, 0);
+    same = r == DEFLATE_STREAM_END &&
+        comp_len == comp2_len;
+    if (same) {
+        for (i = 0; i < comp_len; i++) {
+            if (comp_buf[i] != comp2_buf[i])
+                same = 0;
+        }
+    }
+    check(same, "D1-16 byte by byte");
+    r = run_deflate(50000, comp2_buf, &comp2_len,
+        7, 13, 1, 0);
+    same = r == DEFLATE_STREAM_END &&
+        comp_len == comp2_len;
+    if (same) {
+        for (i = 0; i < comp_len; i++) {
+            if (comp_buf[i] != comp2_buf[i])
+                same = 0;
+        }
+    }
+    check(same, "D1-16 small chunks");
+
+    /* D1-17: 作業領域は入力の大きさによらず
+     * 一定 (受け入れ条件) */
+    check(sizeof(deflate_work) < 262144,
+        "D1-17 work size");
+
+    /* D1-18: 同じ入力と設定では同じ出力
+     * (再現性のための自前判断) */
+    r = run_deflate(50000, comp2_buf, &comp2_len,
+        0, 0, 1, 0);
+    same = r == DEFLATE_STREAM_END &&
+        comp_len == comp2_len;
+    if (same) {
+        for (i = 0; i < comp_len; i++) {
+            if (comp_buf[i] != comp2_buf[i])
+                same = 0;
+        }
+    }
+    check(same, "D1-18 deterministic");
+
+    /* D1-19: 区間単位の圧縮。前の区間の末尾を
+     * 辞書にして独立したストリームを出し、
+     * 区間ごとに伸長できる (自前判断、kfs
+     * 区間圧縮の布石)。 */
+    deflate_deflate_init(&dst_st, &deflate_work, 0);
+    r = deflate_deflate(&dst_st, plain_buf, 25000, 1,
+        &used, comp_buf, 140000, &produced);
+    seg1_len = produced;
+    check(r == DEFLATE_STREAM_END, "D1-19 segment 1");
+    deflate_deflate_init(&dst_st, &deflate_work, 0);
+    deflate_deflate_dictionary(&dst_st, plain_buf,
+        25000);
+    r = deflate_deflate(&dst_st, plain_buf + 25000,
+        25000, 1, &used, comp_buf + seg1_len,
+        140000 - seg1_len, &produced);
+    seg2_len = produced;
+    check(r == DEFLATE_STREAM_END, "D1-19 segment 2");
+    deflate_inflate_init(&inf_st, window_buf);
+    r = deflate_inflate(&inf_st, comp_buf, seg1_len, 1,
+        &used, out_buf, 70000, &produced);
+    check(r == DEFLATE_STREAM_END && produced == 25000,
+        "D1-19 inflate 1");
+    deflate_inflate_init(&inf_st, window_buf);
+    deflate_inflate_dictionary(&inf_st, plain_buf, 25000);
+    r = deflate_inflate(&inf_st, comp_buf + seg1_len,
+        seg2_len, 1, &used, out_buf + 25000,
+        45000, &produced);
+    check(r == DEFLATE_STREAM_END &&
+        out_equals(50000, 50000), "D1-19 inflate 2");
+
+    /* D1-20: 探索の深さを変えても正しく往復
+     * する (調整点の自前判断) */
+    r = run_deflate(50000, comp2_buf, &comp2_len,
+        0, 0, 1, 1);
+    check(r == DEFLATE_STREAM_END, "D1-20 chain 1");
+    for (i = 0; i < comp2_len; i++)
+        in_buf[i] = comp2_buf[i];
+    r = run_gzip(comp2_len, &out_len, 0, 0);
+    check(r == DEFLATE_STREAM_END &&
+        out_equals(out_len, 50000), "D1-20 chain 1 rt");
+    r = run_deflate(50000, comp2_buf, &comp2_len,
+        0, 0, 1, 256);
+    check(r == DEFLATE_STREAM_END, "D1-20 chain 256");
+}
+
 int
 main(void)
 {
@@ -1108,6 +1595,9 @@ main(void)
     test_basic();
     test_dynamic();
     test_gzip();
+    test_deflate();
+    test_deflate2();
+    test_deflate3();
     if (fails == 0)
         printf("ALL OK %d checks\n", checks);
     else

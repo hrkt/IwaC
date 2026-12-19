@@ -7916,13 +7916,13 @@ echo "ok: libc: malloc 一族"
 [ "$(head -c 4 "$TMP/libc_malloc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "libc: malloc 入りの出力が ELF ではない"
 echo "ok: libc: malloc 入りの KosabaOS 向け ELF"
 
-# --- 圧縮・伸長 段0: DEFLATE / gzip 伸長の核 ---
+# --- 圧縮・伸長 段0・段1: DEFLATE / gzip の核 ---
 # 主成果物は核 (libc/deflate.c)。核単体テストを
 # QEMU で回し、ホスト gzip との相互運用は
-# test/deflate-host.py で見る。gunzip / zcat は
+# test/deflate-host.py で見る。gzip / gunzip / zcat は
 # 核の副産物として薄く、ELF が組めることだけ
 # ここで確かめる (実挙動は KosabaOS 側)。
-echo "== deflate: 伸長の核 =="
+echo "== deflate: 伸長・圧縮の核 =="
 cat > "$TMP/deflate_memio.c" <<'EOF'
 /* 核テスト用の受け口: write(1/2) は UART へ。
  * 終了は [exit N] を出して止まる形にし、
@@ -7965,8 +7965,8 @@ grep -q 'ALL OK' "$TMP/deflate_test.log" || fail "deflate: 核テストが失敗
 echo "ok: deflate: 核単体テスト ($(grep -a 'ALL OK' "$TMP/deflate_test.log" | head -1))"
 python3 test/deflate-host.py > "$TMP/deflate_host.log" 2>&1 || fail "deflate: ホスト gzip 相互運用が失敗 ($(cat "$TMP/deflate_host.log"))"
 echo "ok: deflate: ホスト gzip 相互運用 ($(tail -1 "$TMP/deflate_host.log"))"
-"$IWAC" -I libc userland/own/gunzip/gunzip.c libc/deflate.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/file.c libc/kosaba_io.c > "$TMP/gunzip.elf" || fail "deflate: gunzip が訳せない"
+"$IWAC" --caps big -I libc userland/own/gunzip/gunzip.c libc/deflate.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/file.c libc/kosaba_io.c > "$TMP/gunzip.elf" || fail "deflate: gunzip が訳せない"
 [ "$(head -c 4 "$TMP/gunzip.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "deflate: gunzip の出力が ELF ではない"
-echo "ok: deflate: gunzip / zcat の KosabaOS 向け ELF"
+echo "ok: deflate: gzip / gunzip / zcat の KosabaOS 向け ELF"
 
 echo "PASS"
