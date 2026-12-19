@@ -6,6 +6,32 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.8.0 (2026-12-19)
+
+圧縮・伸長の段0 (伸長のみ):
+
+- 主成果物は核そのもの。libc/deflate.h /
+  libc/deflate.c に DEFLATE 伸長 (RFC 1951) と
+  gzip 包み (RFC 1952) と CRC32 を置いた。
+  libc 相当の道具として OS 層 (カーネル・kfs)
+  でも使える形を設計条件にし、FILE・malloc・
+  errno・グローバル状態に依存せず、核の
+  ソース単体で完結する。状態・辞書窓・作業
+  領域は呼び出し側供給、入出力バッファは
+  呼び手所有、エラーは戻り値の列挙。
+  区間単位の伸長と事前辞書にも対応
+- gunzip / zcat は核の最初の利用者であり
+  副産物として userland/own/gunzip へ薄く
+  置いた。オプションは -c -d -f -k -t のみ。
+  厚い機能は BSD 系移植で試す対象とし、
+  自作コマンドは太らせない
+- 設計・実装はクリーンルーム (doc/clean-room.md)。
+  参照仕様と節、そこから導いたテストケースは
+  doc/compression-design.md、核単体テストは
+  test/deflate-test.c、ホスト gzip との
+  相互運用は test/deflate-host.py
+- zlib 形式の包みと圧縮は段1以降へ見送り
+
 ## 0.7.0 (2026-12-19)
 
 ファイル操作 (cp / mv / rm / mkdir / rmdir

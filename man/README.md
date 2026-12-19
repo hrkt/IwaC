@@ -47,6 +47,9 @@ libc の関数の仕様を、使う側から見た形で書く場所。
 - [mkdir.md](mkdir.md) — mkdir コマンド
 - [rmdir.md](rmdir.md) — rmdir コマンド
 - [fileops.md](fileops.md) — ファイル操作 (unlink / mkdir / rename 等)
+- [deflate.md](deflate.md) — DEFLATE / gzip 伸長の核
+- [gunzip.md](gunzip.md) — gunzip コマンド (自前実装)
+- [zcat.md](zcat.md) — zcat コマンド (自前実装)
 
 残り: malloc 一族、stat、getopt、err/warn、
 fmt_scaled、string、ctype、open/read/write。
