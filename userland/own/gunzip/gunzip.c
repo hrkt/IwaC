@@ -58,8 +58,13 @@ expand(FILE *in, FILE *out, char *name)
 {
     struct gzip_inflate *st;
     unsigned char *window;
-    unsigned char ibuf[1024];
-    unsigned char obuf[1024];
+    /* バッファは static に置く。大きなローカル
+     * 配列を2つ並べるとフレームが大きくなり、
+     * KosabaOS 上でスタック上端を踏んだため
+     * (実測)。単一スレッドのコマンドなので
+     * static でよい。 */
+    static unsigned char ibuf[1024];
+    static unsigned char obuf[1024];
     size_t n;
     size_t pos;
     size_t used;
