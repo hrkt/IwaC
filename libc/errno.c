@@ -42,6 +42,8 @@ char *strerror(int errnum) {
         return "File name too long";
     if (errnum == EOPNOTSUPP)
         return "Operation not supported";
+    if (errnum == EILSEQ)
+        return "Invalid or incomplete multibyte or wide character";
     if (errnum == ENOSYS)
         return "Function not implemented";
     return "Unknown error";

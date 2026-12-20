@@ -159,25 +159,6 @@ void __assert_fail(void) {
     exit(1);
 }
 
-/* バイト単位の文字変換 (wchar.h 参照) */
-int mbtowc(int *pwc, char *s, size_t n) {
-    if (s == 0)
-        return 0;
-    if (n == 0)
-        return -1;
-    if (pwc)
-        *pwc = (unsigned char)*s;
-    if (*s == 0)
-        return 0;
-    return 1;
-}
-
-int mblen(char *s, size_t n) {
-    if (s == 0)
-        return 0;
-    if (n == 0)
-        return -1;
-    if (*s == 0)
-        return 0;
-    return 1;
-}
+/* mbtowc / mblen / wctomb はロケールに従うため
+ * libc/locale.c にある (設計は
+ * doc/locale-design.md) */

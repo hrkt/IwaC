@@ -11,6 +11,11 @@
  *   - 連鎖代入、(void) キャスト、コンマ区切りの
  *     宣言、条件の中の代入は v75 で読めるように
  *     なったので、元の形に戻した
+ *   - -m は今の OpenBSD 版に合わせて文字数を
+ *     数える (libc のロケール、doc/locale-design.md)。
+ *     元の版は -c と -m が同じバイト数だった。
+ *     差分は dochar の区別と -m 専用の読み取り
+ *     経路だけで、他は元の形のまま
  *
  * ビルド例 (KosabaOS 用 ELF):
  *   iwac -I libc userland/ports/wc/wc.c libc/stdio.c libc/fmt_float.c libc/string.c
@@ -63,6 +68,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <util.h>
+#include <wchar.h>
+#include <wctype.h>
 
 int64_t tlinect, twordct, tcharct;
 
@@ -92,8 +99,10 @@ int main(int argc, char *argv[])
 			doword = 1;
 			break;
 		case 'c':
-		case 'm':
 			dochar = 1;
+			break;
+		case 'm':
+			dochar = 2;
 			break;
 		case '?':
 		default:
@@ -151,7 +160,62 @@ void cnt(char *file)
 		fd = STDIN_FILENO;
 	}
 
-	if (!doword) {
+	if (dochar == 2) {
+		/*
+		 * -m: count characters, not bytes, and
+		 * use iswspace for word boundaries (as
+		 * in current OpenBSD wc).  Invalid bytes
+		 * count as one character each so that
+		 * nothing is dropped.
+		 */
+		static u_char wbuf[MAXBSIZE + 4];
+		mbstate_t ps;
+		int carrylen = 0;
+
+		memset(&ps, 0, sizeof(ps));
+		gotsp = 1;
+		while ((len = read(fd, buf, MAXBSIZE)) > 0) {
+			int total = carrylen + len;
+			int i = 0;
+			memcpy(wbuf, wbuf + MAXBSIZE + 4 - carrylen,
+			    carrylen);
+			memcpy(wbuf + carrylen, buf, len);
+			while (i < total) {
+				wchar_t wc;
+				size_t r = mbrtowc(&wc,
+				    (char *)wbuf + i, total - i, &ps);
+				if (r == (size_t)-2)
+					break;
+				if (r == (size_t)-1) {
+					wc = wbuf[i];
+					r = 1;
+				} else if (r == 0) {
+					r = 1;
+				}
+				++charct;
+				if (wc == '\n')
+					++linect;
+				if (iswspace(wc)) {
+					gotsp = 1;
+				} else if (gotsp) {
+					gotsp = 0;
+					++wordct;
+				}
+				i += (int)r;
+			}
+			carrylen = total - i;
+			memcpy(wbuf + MAXBSIZE + 4 - carrylen,
+			    wbuf + i, carrylen);
+			memset(&ps, 0, sizeof(ps));
+		}
+		if (len == -1) {
+			warn("%s", file);
+			rval = 1;
+		}
+		/* incomplete sequence at EOF counts
+		 * as one character per byte */
+		charct += carrylen;
+	} else if (!doword) {
 		/*
 		 * Line counting is split out because it's a lot
 		 * faster to get lines than to get words, since

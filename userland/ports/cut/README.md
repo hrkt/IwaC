@@ -11,7 +11,7 @@ OpenBSD の cut を元の形のまま持ってきたもの。
   userland/ports/cut/cut.c \
   libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
   libc/ctype.c libc/errno.c libc/err.c \
-  libc/getopt.c libc/locale.c libc/stat.c \
+  libc/getopt.c libc/locale.c libc/wchar.c libc/stat.c \
   libc/malloc.c libc/getline.c \
   libc/kosaba_io.c > cut.elf
 ```
