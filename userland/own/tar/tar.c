@@ -1201,7 +1201,11 @@ begin_extract(struct tar_member *member,
 static int
 read_archive(void)
 {
-    struct tar_stream is;
+    /* is は buf[8192] を含むため static に置く。
+     * 局所に置くと KosabaOS 上でスタックトップを
+     * 踏んで fault した (実測。gunzip の前例と同じ)。
+     * 単一スレッドで再入しないため static でよい。 */
+    static struct tar_stream is;
     tar_reader *reader;
     unsigned char *name_buf;
     unsigned char *link_buf;
