@@ -1,4 +1,8 @@
 #include "iwac.h"
+static int alloc_parse_tables2(void);
+static int parse_rel_expr(void);
+static int parse_unary_expr(void);
+static int parse_body(void);
 
 /* ================================================================
  * 第1層 parse: ソース文字列 → AST
@@ -212,7 +216,7 @@ int *node_rhs;
 int *node_next; /* 文の並び用: 次の文ノード (-1 で終わり)。
                             * 式のノードでは使わない */
 int *node_etype; /* 式の型タグ (生成時に付ける、v35) */
-char *node_qual_bits; /* 宣言の初期化で作られた
+static char *node_qual_bits; /* 宣言の初期化で作られた
                                * 代入ノードの印 (v64)。ノード
                                * 番号でビットを立て、const 検査の
                                * 対象外を示す。ビット列にして
@@ -256,7 +260,7 @@ int *var_owner;
  * doc/scope.md)。0 = 関数本体 (引数と同じ)、
  * ブロックごとに +1。ブロックを出たものは
  * -2 (見えない)。グローバルは 0 */
-int *var_scope;
+static int *var_scope;
 int parse_scope_depth;  /* 解析中の深さ */
 /* 変数が定義された入力ファイルの番号 (v58、
  * func_file と同じ印コメントの数え方)。
@@ -323,7 +327,7 @@ char tdef_qual[64];    /* typedef に付けられた修飾子
 int ntdef;
 
 /* 名前の一致だけを見る小物 */
-int var_name_eq(int i, char *name, int len) {
+static int var_name_eq(int i, char *name, int len) {
     if (var_name_len[i] != len)
         return 0;
     int j = 0;
@@ -372,7 +376,7 @@ int find_var(char *name, int len) {
 }
 
 /* typedef の名前の一致だけを見る小物 */
-int tdef_name_eq(int i, char *name, int len) {
+static int tdef_name_eq(int i, char *name, int len) {
     if (tdef_name_len[i] != len)
         return 0;
     int j = 0;
@@ -480,13 +484,13 @@ int define_var_full(char *name, int len, int bsize,
     return i;
 }
 
-int define_var_typed(char *name, int len, int bsize,
+static int define_var_typed(char *name, int len, int bsize,
                             int plevel, int is_decl, int etype) {
     return define_var_full(name, len, bsize, plevel, is_decl,
                            etype, -1, 1);
 }
 
-int define_var(char *name, int len) {
+static int define_var(char *name, int len) {
     return define_var_typed(name, len, 8, 0, 0, 8);
 }
 
@@ -691,7 +695,7 @@ int sig_intern(int ret_et, int ret_pl, int ret_st,
  * 配列は最大128個、グローバルの合計 4MB まで
  * (v25 で実測に合わせて拡大) */
 char *arr_names;
-int *arr_name_len;
+static int *arr_name_len;
 int *arr_size;
 int *arr_cols;
 int *arr_esize;
@@ -703,8 +707,8 @@ char *arr_fsig;    /* 要素が関数ポインタなら
 char *arr_qual;    /* 修飾子ビット (v64、var_qual と
                              * 同じ符号化) */
 int *arr_owner;
-char *arr_file;  /* 定義した入力ファイル (static の見分け) */
-int *arr_scope;  /* var_scope と同じ作法 (v73) */
+static char *arr_file;  /* 定義した入力ファイル (static の見分け) */
+static int *arr_scope;  /* var_scope と同じ作法 (v73) */
 int *arr_off;
 int *arr_foff;
 unsigned int *arr_addr;
@@ -743,7 +747,7 @@ int fref_at(int pool_idx) {
 int *func_arr_bytes;
 
 /* 名前の一致だけを見る小物 (変数の var_name_eq と同じ) */
-int arr_name_eq(int i, char *name, int len) {
+static int arr_name_eq(int i, char *name, int len) {
     if (arr_name_len[i] != len)
         return 0;
     int j = 0;
@@ -809,7 +813,10 @@ static void scope_exit(void) {
  * 大きさは末尾パディング込み (C 互換レイアウト)。
  * メンバ表: 全タグのメンバを並べた1枚の表で、各メンバは
  * 名前・オフセット・型タグ・ポインタ段数・構造体番号
- * (-1 = 構造体でない)・配列の個数 (0 = 配列でない) を持つ */
+ * (-1 = 構造体でない)・配列の個数 (0 = 配列でない) を持つ。
+ * メンバ合計の上限は当初160だったが、locale (lconv) と
+ * deflate の構造体が同居する gunzip の TU で173個に
+ * 達したため224へ引き上げた (2026-12-21) */
 char stag_names[32][32];
 int stag_name_len[32];
 int stag_size[32];
@@ -819,18 +826,18 @@ int stag_mcount[32];
 int stag_complete[32];  /* 定義が閉じたか (定義中は 0) */
 char stag_union[32];    /* union のタグなら 1 (v47) */
 int nstag;
-char smem_names[160][32];
-int smem_name_len[160];
-int smem_off[160];
-int smem_etype[160];
-int smem_plevel[160];
-char smem_struct[160];  /* 構造体番号 + 1 (0 = なし) */
-int smem_count[160];
-char smem_fsig[160];   /* メンバが関数ポインタなら
+char smem_names[224][32];
+int smem_name_len[224];
+int smem_off[224];
+int smem_etype[224];
+int smem_plevel[224];
+char smem_struct[224];  /* 構造体番号 + 1 (0 = なし) */
+int smem_count[224];
+char smem_fsig[224];   /* メンバが関数ポインタなら
                              * 署名番号 + 1 (v44、0 = なし) */
-int smem_bitoff[160];  /* ビットフィールドのユニット
+int smem_bitoff[224];  /* ビットフィールドのユニット
                              * 内のビット位置 (v67) */
-int smem_bitw[160];    /* ビットフィールドの幅
+int smem_bitw[224];    /* ビットフィールドの幅
                              * (0 = 通常のメンバ、v67) */
 int nsmem;
 
@@ -866,7 +873,7 @@ int find_struct_tag(char *name, int len) {
 
 /* タグ tg のメンバから名前を探す。あればメンバ番号、
  * 無ければ -1 */
-int find_member(int tg, char *name, int len) {
+static int find_member(int tg, char *name, int len) {
     for (int i = stag_mfirst[tg]; i < stag_mfirst[tg] + stag_mcount[tg]; i++) {
         if (smem_name_len[i] != len)
             continue;
@@ -1294,7 +1301,7 @@ int hex_value(char c) {
  * 番号を持ち、生成がここからビットを取り出す。
  * 1つの翻訳単位で cap_fpbits 個まで (v65) */
 long *fp_bits;
-int fp_nbits;
+static int fp_nbits;
 
 /* 多倍長の作業場 (32ビットずつ 128 語、リトルエンディアン) */
 long fp_bn_a[128];
@@ -1388,7 +1395,7 @@ int alloc_parse_tables(void) {
 
 /* alloc_parse_tables の続き (配列・文字列・浮動小数点・
  * enum の表) */
-int alloc_parse_tables2(void) {
+static int alloc_parse_tables2(void) {
     arr_names = xalloc((long)cap_arrs * 32);
     arr_name_len = (int *)xalloc((long)cap_arrs * 4);
     arr_size = (int *)xalloc((long)cap_arrs * 4);
@@ -1466,7 +1473,7 @@ int fp_folded;
  * 32ビットまで許す。値そのものが大きい数の扱いは第2層で
  * 行う (addi では入らないので住所の材料と同じ作り方で
  * レジスタに作る) */
-int parse_number_node(void) {
+static int parse_number_node(void) {
     /* 浮動小数点リテラル (v46): 数字の並びに "." か
      * 指数部 (e / E) が続けば double のリテラル。
      * "." から始まる形は材料の段に来ない (数字から
@@ -1664,7 +1671,7 @@ int ident_is(char *word);  /* syscall3 の判定で先に使う (v27) */
  * 一般化): '(' は消費済み、')' までを読む。引数の数が
  * nparams と合わなければエラー。引数の並びの先頭を
  * *head_out に入れる (引数なしなら -1) */
-int parse_call_list_n(int nparams, int variadic,
+static int parse_call_list_n(int nparams, int variadic,
                              int *head_out) {
     int head = -1;
     int tail = -1;
@@ -1713,7 +1720,7 @@ int parse_call_list_n(int nparams, int variadic,
 
 /* 直接呼び出しの引数 (v22〜): 相手の関数の名簿で
  * 数の検査をして、呼ばれた印を付ける */
-int parse_call_list(int f, int *head_out) {
+static int parse_call_list(int f, int *head_out) {
     if (!parse_call_list_n(func_nparams[f],
                            sig_variadic[func_sig[f]], head_out))
         return 0;
@@ -1732,7 +1739,7 @@ int parse_call_list(int f, int *head_out) {
  * エスケープは文字列のもの (\n \t \r \\ \") に \' と \0 を
  * 加えた6つ。空 ('')、2文字以上、閉じ忘れはエラー。
  * 成功したらノード番号、失敗したら -1 を返す */
-int parse_char_node(void) {
+static int parse_char_node(void) {
     cur++;  /* 開きの ' を飛ばす */
     int value;
     if (*cur == '\\') {
@@ -2101,7 +2108,7 @@ int parse_primary_node(void) {
  * i++ がここで読まれる */
 /* 要素を表すノードか (添字読みの3種)。++ / -- と
  * 単項 & の相手の判定に使う (v25) */
-int is_elem_node(int node) {
+static int is_elem_node(int node) {
     int k = node_kind[node];
     return k == NODE_INDEX || k == NODE_INDEX2 || k == NODE_PINDEX ||
            k == NODE_MEMBER || k == NODE_MELEM;
@@ -2109,7 +2116,7 @@ int is_elem_node(int node) {
 
 /* メンバを表すノードが「数値として増減できる」か (v37):
  * 構造体の値や配列のメンバは相手にできない */
-int member_is_scalar(int node) {
+static int member_is_scalar(int node) {
     int mi = node_val[node];
     if (smem_count[mi] > 0 && node_kind[node] == NODE_MEMBER)
         return 0;
@@ -2118,62 +2125,7 @@ int member_is_scalar(int node) {
     return 1;
 }
 
-/* 式の値が浮動小数点 (double) になり得るか (v46)。
- * 生成の型付け (type_node) と同じ規則で、葉と構造だけ
- * から見積もる。キャストの判定に使う: 従来の型への
- * キャストは読み捨てが約束だが、相手が double だと
- * 値の置き場 (ft0) が違うので、捨てると意味が壊れる。
- * 見積もりが付く相手は変換ノードにする */
-int node_maybe_fp(int node) {
-    int k = node_kind[node];
-    if (k == NODE_NUMFP)
-        return 1;
-    if (k == NODE_VAR)
-        return var_plevel[node_val[node]] == 0 &&
-               (var_etype[node_val[node]] & 64) != 0;
-    if (k == NODE_INDEX || k == NODE_INDEX2)
-        return arr_plevel[node_val[node]] == 0 &&
-               (arr_etype[node_val[node]] & 64) != 0;
-    if (k == NODE_PINDEX)
-        return var_plevel[node_val[node]] == 1 &&
-               (var_etype[node_val[node]] & 64) != 0;
-    if (k == NODE_MEMBER || k == NODE_MELEM)
-        return smem_plevel[node_val[node]] == 0 &&
-               (smem_etype[node_val[node]] & 64) != 0;
-    if (k == NODE_DEREF) {
-        int o = node_lhs[node];
-        if (node_kind[o] == NODE_VAR)
-            return var_plevel[node_val[o]] == 1 &&
-                   (var_etype[node_val[o]] & 64) != 0;
-        if (node_kind[o] == NODE_MEMBER ||
-            node_kind[o] == NODE_MELEM)
-            return smem_plevel[node_val[o]] == 1 &&
-                   (smem_etype[node_val[o]] & 64) != 0;
-        return 0;
-    }
-    if (k == NODE_CALL)
-        return (func_ret_etype[node_val[node]] & 64) != 0;
-    if (k == NODE_ICALL)
-        return (sig_ret_etype[node_val[node]] & 64) != 0;
-    if (k == NODE_CAST)
-        return (node_val[node] & 64) != 0;
-    if (k == NODE_NEG || k == NODE_BITNOT ||
-        k == NODE_EPRE || k == NODE_EPOST)
-        return node_maybe_fp(node_lhs[node]);
-    if (k == NODE_ADD || k == NODE_SUB || k == NODE_MUL ||
-        k == NODE_DIV || k == NODE_MOD || k == NODE_AND ||
-        k == NODE_OR || k == NODE_XOR)
-        return node_maybe_fp(node_lhs[node]) ||
-               node_maybe_fp(node_rhs[node]);
-    if (k == NODE_SHL || k == NODE_SHR)
-        return node_maybe_fp(node_lhs[node]);
-    if (k == NODE_COND)
-        return node_maybe_fp(node_val[node]) ||
-               node_maybe_fp(node_rhs[node]);
-    return 0;
-}
-
-int parse_postfix_expr(void) {
+static int parse_postfix_expr(void) {
     int node = parse_primary_node();
     if (node < 0)
         return -1;
@@ -2424,7 +2376,7 @@ int parse_postfix_expr(void) {
  *   !x          論理 NOT (0 なら 1、それ以外は 0)
  *   *x          ポインタ読み (材料の段から引っ越してきた。
  *               *p++ を「*(p++)」と読むため)。** はまだ扱わない */
-int parse_unary_expr(void) {
+static int parse_unary_expr(void) {
     skip_spaces();
     if (*cur == '(') {
         /* キャスト (型) 式 (v25): '(' の直後が型なら
@@ -2580,7 +2532,7 @@ int parse_unary_expr(void) {
  * 演算子の * は、単項の頭に来る * (ポインタ読み) とは
  * 場所で見分ける: 材料を読んだ直後の * は掛け算。
  * % は剰余 (v19 で追加) */
-int parse_term_expr(void) {
+static int parse_term_expr(void) {
     int lhs = parse_unary_expr();
     if (lhs < 0)
         return -1;
@@ -2607,7 +2559,7 @@ int parse_term_expr(void) {
 }
 
 /* 足し引きの段 (add) を読む。相手は term の段 */
-int parse_add_expr(void) {
+static int parse_add_expr(void) {
     int lhs = parse_term_expr();
     if (lhs < 0)
         return -1;
@@ -2633,7 +2585,7 @@ int parse_add_expr(void) {
 
 /* 比較の段 (eq) を読む。相手は rel の段 (v11 から)。
  * 結果は「成り立てば 1、だめなら 0」の数になる */
-int parse_eq_expr(void) {
+static int parse_eq_expr(void) {
     int lhs = parse_rel_expr();
     if (lhs < 0)
         return -1;
@@ -2660,7 +2612,7 @@ int parse_eq_expr(void) {
 /* シフトの段 (v19): << >> を読む。足し算よりゆるく、
  * 関係演算子より固い (C の順)。>> は符号付きの算術
  * シフトとして生成する */
-int parse_shift_expr(void) {
+static int parse_shift_expr(void) {
     int lhs = parse_add_expr();
     if (lhs < 0)
         return -1;
@@ -2690,7 +2642,7 @@ int parse_shift_expr(void) {
  * ==(<(a, b), c) という木になる (C と同じ読み)。
  * <= と >= は2文字で読む (< の次が = でも、代入や
  * == と取り違えないよう、ここでまとめて処理する) */
-int parse_rel_expr(void) {
+static int parse_rel_expr(void) {
     int lhs = parse_shift_expr();
     if (lhs < 0)
         return -1;
@@ -2727,7 +2679,7 @@ int parse_rel_expr(void) {
  * 例: "*p & 32 == 0" は &(*p, ==(32, 0)) という木になる
  * (C と同じ読み)。&& は上の段 (論理 AND) の担当なので、
  * ここでは手をつけずに返す */
-int parse_bitand_expr(void) {
+static int parse_bitand_expr(void) {
     int lhs = parse_eq_expr();
     if (lhs < 0)
         return -1;
@@ -2747,7 +2699,7 @@ int parse_bitand_expr(void) {
 }
 
 /* ビット XOR の段 (v19): & よりゆるく、| より固い */
-int parse_bitxor_expr(void) {
+static int parse_bitxor_expr(void) {
     int lhs = parse_bitand_expr();
     if (lhs < 0)
         return -1;
@@ -2768,7 +2720,7 @@ int parse_bitxor_expr(void) {
 
 /* ビット OR の段 (v19): ^ よりゆるく、&& より固い。
  * || は上の段 (論理 OR) の担当なので、手をつけない */
-int parse_bitor_expr(void) {
+static int parse_bitor_expr(void) {
     int lhs = parse_bitxor_expr();
     if (lhs < 0)
         return -1;
@@ -2789,7 +2741,7 @@ int parse_bitor_expr(void) {
 
 /* 論理 AND の段 (v19): && は短絡評価 (左が 0 なら右を
  * 評価しない) で、結果は 1 か 0 */
-int parse_land_expr(void) {
+static int parse_land_expr(void) {
     int lhs = parse_bitor_expr();
     if (lhs < 0)
         return -1;
@@ -2812,7 +2764,7 @@ int parse_land_expr(void) {
  * 三項演算子を載せた parse_expr (v25)。
  * 例: "*s != 0" は !=(*s, 0)、"a || b && c" は
  * ||(a, &&(b, c)) という木になる (C と同じ読み) */
-int parse_lor_expr(void) {
+static int parse_lor_expr(void) {
     int lhs = parse_land_expr();
     if (lhs < 0)
         return -1;
@@ -2996,9 +2948,9 @@ void sl_reset(void);  /* static 対応表の初期化 (同上) */
 
 /* parse の状態 (v20): break / continue が許される深さと、
  * return が許される場所を parse の時点で確かめるために持つ */
-int parse_loop_depth;  /* while / for の本体の中なら 1 以上 */
-int parse_switch_depth; /* switch の本体の中なら 1 以上 (v43) */
-int parse_in_func;     /* 関数の本体の中なら 1 */
+static int parse_loop_depth;  /* while / for の本体の中なら 1 以上 */
+static int parse_switch_depth; /* switch の本体の中なら 1 以上 (v43) */
+static int parse_in_func;     /* 関数の本体の中なら 1 */
 
 /* 今の位置の先 (空白の後ろ) に '*' があるか (v25)。
  * キャストと (void) 判定の先読みに使う */
@@ -3030,7 +2982,7 @@ int is_type_word(void) {
 
 /* 幅つきの型の言葉なら、その型タグを返す (v35)。
  * 違えば 0 */
-int sized_type_etype(void) {
+static int sized_type_etype(void) {
     if (ident_is("int16"))  return 2 + 32;
     if (ident_is("uint16")) return 2 + 16 + 32;
     if (ident_is("int32"))  return 4 + 32;
@@ -3642,7 +3594,7 @@ static int parse_for_step_one(void) {
     return -2;
 }
 
-int parse_for_step(void) {
+static int parse_for_step(void) {
     int head = parse_for_step_one();
     if (head < 0)
         return head;
@@ -3667,7 +3619,7 @@ int parse_for_step(void) {
  * よい (C の本来の形)。失敗したら -2、空の本体なら -1、
  * それ以外は本体の先頭ノードを返す (parse_stmt_list と
  * 同じ約束)。v24 までは { } が必須だった */
-int parse_body(void) {
+static int parse_body(void) {
     skip_spaces();
     if (*cur == ';') {
         cur++;  /* 空の本体 while (...) ; (tail 移植) */

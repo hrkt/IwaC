@@ -1,4 +1,6 @@
 #include "iwac.h"
+static int gen_switch(int node);
+static int list_needs_stack(int head);
 
 /* ================================================================
  * 03-genstmt.c -- 文と関数全体のコード生成 (v49 で分割)
@@ -25,16 +27,16 @@
  * 繋いでおく。リストは patch_next[] で命令同士を繋ぐ
  * (命令番号がそのままリストの要素になる)。
  * ループの入れ子には、深さごとの先頭で対応する */
-int loop_depth;
-int loop_break_head[32];
-int loop_cont_head[32];
-int sw_depth;            /* switch の入れ子の深さ (v43) */
-int sw_break_head[32];   /* switch の break の飛び先リスト */
-int ctrl_depth;          /* 制御構造 (ループと switch) の
+static int loop_depth;
+static int loop_break_head[32];
+static int loop_cont_head[32];
+static int sw_depth;            /* switch の入れ子の深さ (v43) */
+static int sw_break_head[32];   /* switch の break の飛び先リスト */
+static int ctrl_depth;          /* 制御構造 (ループと switch) の
                                  * 入れ子の深さ。break が最も内側の
                                  * どちらを抜けるかを決める (v43) */
-char ctrl_is_switch[65]; /* 深さごとの種別: 1 なら switch */
-int *patch_next;  /* cap_insts 個 (v65) */
+static char ctrl_is_switch[65]; /* 深さごとの種別: 1 なら switch */
+static int *patch_next;  /* cap_insts 個 (v65) */
 
 /* 文生成層の表の確保 (v65)。main の setup_tables から */
 int alloc_genstmt_tables(void) {
@@ -46,13 +48,13 @@ int alloc_genstmt_tables(void) {
 
 /* 関数の return の飛び先 (出口は関数の生成の最後まで
  * 分からない) も同じ道具で積む */
-int return_patch_head;
-int gen_in_func;  /* 関数の生成中なら 1 */
-int gen_cur_func;  /* 生成中の関数の番号 (v45)。
+static int return_patch_head;
+static int gen_in_func;  /* 関数の生成中なら 1 */
+static int gen_cur_func;  /* 生成中の関数の番号 (v45)。
                            * return の照合と sret のために使う */
 
 /* 仮の jal を置き、番号をリストの先頭に繋ぐ */
-void emit_patch_jump(int *head) {
+static void emit_patch_jump(int *head) {
     int i = nasm;
     asm_push(OP_JAL, 0, 0, 0, 0);
     if (nasm == i)
@@ -75,7 +77,7 @@ int gen_switch(int node);  /* switch の生成 (本体は
 /* 条件の式を生成し、結果を t1 の 0 / 非0 に揃える
  * (v46)。double の条件は ft0 に値が残るので、整数の
  * 0/1 に直してから分岐の道具 (emit_beq_t1z) に渡す */
-int gen_cond_expr(int node) {
+static int gen_cond_expr(int node) {
     if (!gen_expr(node))
         return 0;
     if (node_etype[node] & 64)
@@ -257,7 +259,7 @@ static int direct_opcode(int kind, int s32, int uns) {
  * された非ポインタ変数で、型が符号つき int32 か
  * 64 ビット幅のものだけ (正規化をレジスタ内で
  * 完結できない型は従来経路に任せる) */
-int gen_direct_update(int node) {
+static int gen_direct_update(int node) {
     int v = node_val[node];
     if (var_reg[v] == 0 || var_plevel[v] > 0 ||
         var_struct[v] > 0)
@@ -1162,7 +1164,7 @@ int gen_stmt(int node) {
  * gen_load_u32 (32ビットのパターンを 0 埋めで広げる)
  * に、負なら slli / srai 32 の符号拡張を足す形で、
  * 式の中の数リテラルと同じ流儀に揃える */
-int gen_switch(int node) {
+static int gen_switch(int node) {
     if (node_etype[node_lhs[node]] & 64) {
         /* switch の制御式と case は整数の世界 (v46、
          * doc/float.md の切り捨て) */
@@ -1257,7 +1259,7 @@ int gen_switch(int node) {
 
 /* スタックの天井の住所 (第2層が2パス間で確定させる)。
  * スタックはバイナリの後ろの空き地に置き、下へ伸ばす */
-unsigned int stack_top_addr;
+static unsigned int stack_top_addr;
 
 /* main の argc / argv (v29): KosabaOS が入口の約束で
  * a0 = argc、a1 = argv を渡すようになった (OS 側
@@ -1276,7 +1278,7 @@ unsigned int stack_top_addr;
  * 自分の戻り先を失わない。失敗したら 0 */
 /* fp 相対の住所をレジスタに作る (v45): ずれが即値に
  * 収まらないときは定数を経由する */
-void emit_fp_addr(int reg, int off) {
+static void emit_fp_addr(int reg, int off) {
     if (off >= -2048 && off < 2048) {
         asm_push(OP_ADDI, reg, REG_FP, 0, off);
     } else {
@@ -1287,7 +1289,7 @@ void emit_fp_addr(int reg, int off) {
 
 /* 引数領域 (fp 相対、16バイト間隔) から枠 (fp 相対、
  * 8バイト間隔) へ1スロット写す (v45) */
-void emit_copy_fp(int dst_off, int src_off) {
+static void emit_copy_fp(int dst_off, int src_off) {
     if (src_off >= -2048 && src_off < 2048) {
         asm_push(OP_LD, REG_T1, REG_FP, 0, src_off);
     } else {
@@ -1308,7 +1310,7 @@ static void emit_copy_fp_reg(int reg, int src_off) {
     }
 }
 
-int gen_func(int f) {
+static int gen_func(int f) {
     /* オブジェクト出力 (v31) では、宣言だけの関数に
      * 中身を作らない (一括では空の体ができるが、
      * オブジェクトでは「定義は別ファイル」が普通で、
@@ -1431,7 +1433,7 @@ int gen_func(int f) {
  * ある (評価に退避が要る)」場合。その場合だけ gen_all が
  * sp の用意を出すので、要らないプログラムの出力は
  * 従来と1バイトも変わらない */
-int stack_needed;
+static int stack_needed;
 
 /* プログラムが浮動小数点を使うか (v46)。名簿と
  * ノードを先に眺めて決める (stack_needed と同じ流儀)。
@@ -1440,9 +1442,9 @@ int stack_needed;
  * S モードでは FS が立っていないと浮動小数点命令が
  * 不正命令になる (fmv だけは通る)。KosabaOS 向けは
  * OS が有効化するので出さない */
-int prog_uses_fp;
+static int prog_uses_fp;
 
-int scan_uses_fp(void) {
+static int scan_uses_fp(void) {
     for (int v = 0; v < nvar; v++)
         if (var_etype[v] & 64)
             return 1;
@@ -1464,7 +1466,7 @@ int scan_uses_fp(void) {
     return 0;
 }
 
-int expr_needs_stack(int node) {
+static int expr_needs_stack(int node) {
     int k = node_kind[node];
     if (k == NODE_ADD || k == NODE_SUB || k == NODE_AND ||
         k == NODE_EQ || k == NODE_NE || k == NODE_MUL ||
@@ -1533,7 +1535,7 @@ int expr_needs_stack(int node) {
 
 int list_needs_stack(int head);  /* 相互に使うので先行宣言 */
 
-int stmt_needs_stack(int node) {
+static int stmt_needs_stack(int node) {
     int k = node_kind[node];
     if (k == NODE_CAST)
         return expr_needs_stack(node_lhs[node]);
@@ -1630,7 +1632,7 @@ int stmt_needs_stack(int node) {
     return 0;
 }
 
-int list_needs_stack(int head) {
+static int list_needs_stack(int head) {
     for (int s = head; s != -1; s = node_next[s]) {
         if (stmt_needs_stack(s))
             return 1;
@@ -1875,7 +1877,7 @@ static void peep_run(void) {
  * 関数の中に落ちてくることはない (関数は呼び出しでのみ入る)。
  * 最後に、呼び出しの飛び先 (負数の印) を関数の入口番号へ
  * 書き直す。失敗したら 0 */
-int gen_all(void) {
+static int gen_all(void) {
     nasm = 0;
     asm_overflow = 0;  /* あふれの印も数え直す (v65) */
     obj_nreloc = 0;    /* 穴の控えも数え直す (v31) */

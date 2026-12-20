@@ -1,4 +1,13 @@
 #include "iwac.h"
+static int parse_fptr_params(int ret_et, int ret_pl, int ret_st, int ret_fs, int *sig_out);
+static int parse_struct_init(int base, int tag, int tail);
+static int parse_member_init(int base, int mi, int tail);
+static int parse_array_member_init(int base, int mi, int tail);
+static int parse_string_member_init(int base, int mi, int tail);
+static int parse_elem_init(int base, int mi, int idx, int tail);
+static int init_zero_struct(int base, int tag, int tail);
+static int init_zero_member(int base, int mi, int tail);
+static int init_zero_elem(int base, int mi, int idx, int tail);
 
 /* ================================================================
  * 第1層 parse (宣言まわり): 文の並び・typedef・構造体定義・宣言文
@@ -930,8 +939,8 @@ int parse_struct_def(void) {
                 }
             }
         }
-        if (nsmem >= 160) {
-            errmsg = "構造体のメンバが多すぎます (合計160まで)";
+        if (nsmem >= 224) {
+            errmsg = "構造体のメンバが多すぎます (合計224まで)";
             return -1;
         }
         int mi = nsmem++;
@@ -1164,7 +1173,7 @@ int parse_enum_def(void) {
  * 要素にもなるので、式の木を作っていたらノード表
  * が溢れる)。読めるのは符号つきの10進数・16進数・
  * 文字リテラルだけ。成功したら 1、失敗は 0 */
-int parse_init_const(long *out) {
+static int parse_init_const(long *out) {
     skip_spaces();
     int neg = 0;
     if (*cur == '-') {
@@ -1280,7 +1289,7 @@ int parse_init_const(long *out) {
  * 値は値プールへ来た順に足し、読んだ要素数を返す
  * (失敗は -1)。行ごとの { } は入れ子で呼んで
  * 平らに読む (2次元の書き方の吸収) */
-int parse_init_values(void) {
+static int parse_init_values(void) {
     int count = 0;
     skip_spaces();
     if (*cur == '}') {
@@ -1331,7 +1340,7 @@ int parse_init_values(void) {
  * 名簿に載せて初期値を結び付ける。rows が -1 なら
  * 大きさの省略で、要素数から決める (2次元は
  * 1次元目だけ)。成功したら宣言ノード、失敗は -1 */
-int parse_array_init(char *name, int len, int rows, int cols,
+static int parse_array_init(char *name, int len, int rows, int cols,
                             int esize, int etype, int strct,
                             int plevel) {
     int start = arr_init_used;
@@ -1432,7 +1441,7 @@ int parse_array_init(char *name, int len, int rows, int cols,
  * に控える。末尾の扱いは parse_array_init と同じ
  * 約束だが、関数参照のある要素は「0 でない」もの
  * として数える (住所が入るので実体が届く) */
-int parse_funcptr_array_init(char *name, int len,
+static int parse_funcptr_array_init(char *name, int len,
                                     int rows, int cols,
                                     int sig) {
     if (cols > 0) {
@@ -1559,7 +1568,7 @@ int init_zero_member(int base, int mi, int tail);
 int init_zero_elem(int base, int mi, int idx, int tail);
 
 /* 代入文を1つ鎖の末尾に足し、新しい末尾を返す */
-int init_chain_store(int tail, int elem, int val) {
+static int init_chain_store(int tail, int elem, int val) {
     int st = new_node(NODE_ELEM_STORE, 0, elem, val);
     if (st < 0)
         return -1;
@@ -1567,7 +1576,7 @@ int init_chain_store(int tail, int elem, int val) {
     return st;
 }
 
-int parse_struct_init(int base, int tag, int tail) {
+static int parse_struct_init(int base, int tag, int tail) {
     cur++;  /* '{' を消費 (呼び側で確認済み) */
     int nmem = stag_mcount[tag];
     int first = stag_mfirst[tag];
@@ -1626,7 +1635,7 @@ int parse_struct_init(int base, int tag, int tail) {
     return tail;
 }
 
-int parse_member_init(int base, int mi, int tail) {
+static int parse_member_init(int base, int mi, int tail) {
     skip_spaces();
     if (smem_count[mi] > 0) {
         /* 配列メンバ: { } か、char の配列なら文字列 */
@@ -1658,7 +1667,7 @@ int parse_member_init(int base, int mi, int tail) {
     return init_chain_store(tail, elem, expr);
 }
 
-int parse_array_member_init(int base, int mi, int tail) {
+static int parse_array_member_init(int base, int mi, int tail) {
     cur++;  /* '{' を消費 */
     int n = smem_count[mi];
     int i = 0;
@@ -1706,7 +1715,7 @@ int parse_array_member_init(int base, int mi, int tail) {
     return tail;
 }
 
-int parse_string_member_init(int base, int mi, int tail) {
+static int parse_string_member_init(int base, int mi, int tail) {
     int s = parse_string_node();
     if (s < 0)
         return -1;
@@ -1742,7 +1751,7 @@ int parse_string_member_init(int base, int mi, int tail) {
     return tail;
 }
 
-int parse_elem_init(int base, int mi, int idx, int tail) {
+static int parse_elem_init(int base, int mi, int idx, int tail) {
     skip_spaces();
     int inum = new_node(NODE_NUM, idx, 0, 0);
     if (inum < 0)
@@ -1764,7 +1773,7 @@ int parse_elem_init(int base, int mi, int idx, int tail) {
     return init_chain_store(tail, ebase, expr);
 }
 
-int init_zero_struct(int base, int tag, int tail) {
+static int init_zero_struct(int base, int tag, int tail) {
     int nmem = stag_mcount[tag];
     int first = stag_mfirst[tag];
     for (int j = 0; j < nmem; j++) {
@@ -1775,7 +1784,7 @@ int init_zero_struct(int base, int tag, int tail) {
     return tail;
 }
 
-int init_zero_member(int base, int mi, int tail) {
+static int init_zero_member(int base, int mi, int tail) {
     if (smem_count[mi] > 0) {
         for (int j = 0; j < smem_count[mi]; j++) {
             tail = init_zero_elem(base, mi, j, tail);
@@ -1800,7 +1809,7 @@ int init_zero_member(int base, int mi, int tail) {
     return init_chain_store(tail, elem, zero);
 }
 
-int init_zero_elem(int base, int mi, int idx, int tail) {
+static int init_zero_elem(int base, int mi, int idx, int tail) {
     int inum = new_node(NODE_NUM, idx, 0, 0);
     if (inum < 0)
         return -1;
@@ -1915,7 +1924,7 @@ void sl_scope_exit(int func, int depth) {
     }
 }
 
-int sl_register(int func, char *name, int len, int idx,
+static int sl_register(int func, char *name, int len, int idx,
                 int is_array) {
     if (nsl >= cap_sl) {
         errmsg = "static な局所変数が多すぎます";
@@ -2016,7 +2025,7 @@ int parse_fptr_decl(int ret_et, int ret_pl, int ret_st,
  * 引数の '(' の位置。(void) は引数なし、() だけの形
  * (型を書かない宣言) は断る。引数の名前はあっても
  * 捨てる。署名を引いて *sig_out に入れる */
-int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
+static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
                              int ret_fs, int *sig_out) {
     int pet[8];
     int ppl[8];

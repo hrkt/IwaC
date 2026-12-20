@@ -87,7 +87,7 @@ static void remove_splices_in(char *buf) {
     buf[w] = '\0';
 }
 
-void remove_splices(void) {
+static void remove_splices(void) {
     remove_splices_in(src_buf);
 }
 
@@ -106,7 +106,7 @@ int ends_with_c(char *path) {
 /* ファイルを src_buf の *used_io の位置から後ろへ読み足す。
  * 戻り値: 1 = 読めた、0 = ファイルとして開けなかった、
  * -1 = エラー (errmsg に理由) */
-int append_file(char *path, int *used_io) {
+static int append_file(char *path, int *used_io) {
     int fd = open(path, 0);
     if (fd < 0)
         return 0;

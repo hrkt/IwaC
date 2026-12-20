@@ -1,4 +1,7 @@
 #include "iwac.h"
+long write(int fd, char *buf, long len);
+void *malloc(long n);
+void free(void *p);
 
 /* iwac -- Cコンパイラのサブセット (v46)
  *
@@ -444,7 +447,7 @@
  * 値渡し・構造体代入・初期化リスト・ビット
  * フィールド・共用体・無名構造体はなし。構造体の
  * 名簿はデータ予算の都合で char に +1 符号化で
- * 詰めてある (タグ32個・メンバ合計160まで)
+ * 詰めてある (タグ32個・メンバ合計224まで)
  *
  * v68 は goto とラベル (設計は doc/goto.md):
  * goto 名前 ; と、文頭の 名前: で置くラベル。
@@ -1206,7 +1209,7 @@ int PRESET_SHIRASU = 0;
 int PRESET_FRAG = 1;
 int PRESET_STD = 2;
 int PRESET_BIG = 3;
-int caps_preset = 2;  /* 効いているプリセット */
+static int caps_preset = 2;  /* 効いているプリセット */
 
 /* 確保の帳簿: xalloc の戻り値を全部記録する。
  * 自動適合の再試行と一時領域の解放を、後ろ向き

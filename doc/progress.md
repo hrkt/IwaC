@@ -3205,6 +3205,40 @@ libdashi.c を足し、分割では .iwo をつなぐ。
   test.sh 部分実行 (v33/v38/v39/容量)
   PARTIAL PASS、次元ずれで止まること。
 
+## 2026-12-21 iwac.h 縮小 段0 (私用名前の除去)
+
+棚卸し (doc/iwac-h-split.md) の段0。1断片で
+しか現れない172名前のうち、main の
+プロトタイプと rt 宣言6名前は残し、
+write / malloc / free の宣言は01-headへ移し、
+残り168名前を static に戻して src/iwac.h
+から外した。前方宣言20名前は断片側へ。
+ヘッダは 22,891 → 17,155バイト。
+test.sh 部分実行 (v33 / 段5 / v38 / v39 /
+容量、v65 / 段6) が PARTIAL PASS。
+固定点そのものは統合検証で未実施。
+static 化で未使用と分かった ELF_SEC_BSS /
+ELF_SEC_STRINGS / node_maybe_fp も削除した。
+
+## 2026-12-21 構造体メンバ合計の上限引き上げ
+
+- iwac-h-private の CI が deflate 節で失敗
+  (gunzip が訳せない)。原因は locale
+  (lconv) と deflate の構造体が同居する
+  gunzip の TU で構造体メンバ合計が
+  173個に達し、上限160を超えたこと。
+  iwac.h 縮小とは無関係で、main 側でも
+  同じ所で落ちていた。
+- メンバ表 (smem_*) の上限を160から224へ
+  引き上げ、--stats と容量レポートに
+  smem を足した。あわせて locale 節の
+  wc ELF に不足していた libc/getline.c を
+  追加した (wc 最新版差し替えの追随漏れ)。
+- 検証: test.sh 部分実行 (容量レポート /
+  圧縮 / diff / patch / tar / bignum / bc /
+  locale、依存で libc 節含む) PARTIAL PASS。
+  全体は CI で確認する。
+
 ## 2026-12-21 SQLite コンパイル再実測（メモのみ）
 
 - 2026-11-30 の実測の続きを、今の iwac
