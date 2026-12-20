@@ -54,6 +54,9 @@ FILE __file_table[8];
 #define stderr (&__file_table[2])
 
 FILE *fopen(char *path, char *mode);
+/* fdopen は POSIX。既に開いている fd を FILE で包む。
+ * fclose で fd も閉じる (wc 最新版の移植で追加) */
+FILE *fdopen(int fd, char *mode);
 /* 実体は libc/file.c (man/fileops.md)。
  * rename は通常ファイルのコピー+unlink、
  * ディレクトリは EXDEV */

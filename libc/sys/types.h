@@ -5,6 +5,10 @@
 #include <sys/cdefs.h>
 
 #include <stddef.h>
+/* BSD の sys/types.h は int64_t 等も見せる。
+ * wc 最新版 (OpenBSD v1.32) は stdint.h を
+ * 直接 include せずに int64_t を使う */
+#include <stdint.h>
 
 typedef long off_t;
 typedef long time_t;
