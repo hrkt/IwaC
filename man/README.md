@@ -53,6 +53,8 @@ libc の関数の仕様を、使う側から見た形で書く場所。
 - [zcat.md](zcat.md) — zcat コマンド (自前実装)
 - [diffseq.md](diffseq.md) — 差分 (Myers) の核
 - [diff.md](diff.md) — diff コマンド (自前実装)
+- [patchcore.md](patchcore.md) — パッチ解析と適用の核
+- [patch.md](patch.md) — patch コマンド (自前実装)
 
 残り: malloc 一族、stat、getopt、err/warn、
 fmt_scaled、string、ctype、open/read/write。
