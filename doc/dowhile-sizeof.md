@@ -59,8 +59,7 @@ parse_primary_node の sizeof で:
 ### 大きさの求め方
 
 parse 側に再帰関数を2つ置く
-(node_maybe_fp と同じ流儀で、生成の
-type_node の規則に合わせる):
+(生成の type_node の規則に合わせる):
 
 - size_type_of(node): 式の型を
   (型タグ etype, ポインタ段数, 構造体番号)

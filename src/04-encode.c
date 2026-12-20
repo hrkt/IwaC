@@ -1122,11 +1122,11 @@ static int elf_d_shndx;
 static long elf_d_value;
 static long elf_d_size;
 
-/* セクション番号の約束 (このファイルの中だけ) */
+/* セクション番号の約束 (このファイルの中だけ。
+ * 3 = .bss、4 = .iwac.strings は名前で引く
+ * 所が無いので定数を置かない) */
 static int ELF_SEC_TEXT = 1;
 static int ELF_SEC_DATA = 2;
-static int ELF_SEC_BSS = 3;
-static int ELF_SEC_STRINGS = 4;
 static int ELF_SEC_ARRAYS = 5;
 
 /* ローカルシンボル i の素性。並びは [0]=空、

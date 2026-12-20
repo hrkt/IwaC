@@ -3185,3 +3185,5 @@ write / malloc / free の宣言は01-headへ移し、
 test.sh 部分実行 (v33 / 段5 / v38 / v39 /
 容量、v65 / 段6) が PARTIAL PASS。
 固定点そのものは統合検証で未実施。
+static 化で未使用と分かった ELF_SEC_BSS /
+ELF_SEC_STRINGS / node_maybe_fp も削除した。

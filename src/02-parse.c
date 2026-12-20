@@ -2122,61 +2122,6 @@ static int member_is_scalar(int node) {
     return 1;
 }
 
-/* 式の値が浮動小数点 (double) になり得るか (v46)。
- * 生成の型付け (type_node) と同じ規則で、葉と構造だけ
- * から見積もる。キャストの判定に使う: 従来の型への
- * キャストは読み捨てが約束だが、相手が double だと
- * 値の置き場 (ft0) が違うので、捨てると意味が壊れる。
- * 見積もりが付く相手は変換ノードにする */
-static int node_maybe_fp(int node) {
-    int k = node_kind[node];
-    if (k == NODE_NUMFP)
-        return 1;
-    if (k == NODE_VAR)
-        return var_plevel[node_val[node]] == 0 &&
-               (var_etype[node_val[node]] & 64) != 0;
-    if (k == NODE_INDEX || k == NODE_INDEX2)
-        return arr_plevel[node_val[node]] == 0 &&
-               (arr_etype[node_val[node]] & 64) != 0;
-    if (k == NODE_PINDEX)
-        return var_plevel[node_val[node]] == 1 &&
-               (var_etype[node_val[node]] & 64) != 0;
-    if (k == NODE_MEMBER || k == NODE_MELEM)
-        return smem_plevel[node_val[node]] == 0 &&
-               (smem_etype[node_val[node]] & 64) != 0;
-    if (k == NODE_DEREF) {
-        int o = node_lhs[node];
-        if (node_kind[o] == NODE_VAR)
-            return var_plevel[node_val[o]] == 1 &&
-                   (var_etype[node_val[o]] & 64) != 0;
-        if (node_kind[o] == NODE_MEMBER ||
-            node_kind[o] == NODE_MELEM)
-            return smem_plevel[node_val[o]] == 1 &&
-                   (smem_etype[node_val[o]] & 64) != 0;
-        return 0;
-    }
-    if (k == NODE_CALL)
-        return (func_ret_etype[node_val[node]] & 64) != 0;
-    if (k == NODE_ICALL)
-        return (sig_ret_etype[node_val[node]] & 64) != 0;
-    if (k == NODE_CAST)
-        return (node_val[node] & 64) != 0;
-    if (k == NODE_NEG || k == NODE_BITNOT ||
-        k == NODE_EPRE || k == NODE_EPOST)
-        return node_maybe_fp(node_lhs[node]);
-    if (k == NODE_ADD || k == NODE_SUB || k == NODE_MUL ||
-        k == NODE_DIV || k == NODE_MOD || k == NODE_AND ||
-        k == NODE_OR || k == NODE_XOR)
-        return node_maybe_fp(node_lhs[node]) ||
-               node_maybe_fp(node_rhs[node]);
-    if (k == NODE_SHL || k == NODE_SHR)
-        return node_maybe_fp(node_lhs[node]);
-    if (k == NODE_COND)
-        return node_maybe_fp(node_val[node]) ||
-               node_maybe_fp(node_rhs[node]);
-    return 0;
-}
-
 static int parse_postfix_expr(void) {
     int node = parse_primary_node();
     if (node < 0)

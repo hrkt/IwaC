@@ -277,7 +277,6 @@ PARTIAL PASS。段5 で Misoni 駆動の iwac2
 212,992 (余り12,085、94%) で、段0b 時点の
 余り6,750から緩んだ。
 
-static 化で未使用の ELF_SEC_BSS /
-ELF_SEC_STRINGS / node_maybe_fp が gcc の
-警告として見えるようになった。消すかどうか
-は別の判断として残す。
+static 化で未使用と分かった ELF_SEC_BSS /
+ELF_SEC_STRINGS / node_maybe_fp は、
+ユーザーの決定で削除した (2026-12-21)。
