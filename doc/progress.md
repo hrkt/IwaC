@@ -1,3 +1,17 @@
+## 2026-12-21: Berkeley DB 1.85 コンパイル実測 (取組候補)
+
+Berkeley DB が iwac でコンパイルできるかを
+実測し、doc/bdb-probe.md に残した。対象は
+1.85 (BSD ライセンス、OpenBSD libc の db(3)
+がそのもの。現行 18.x は AGPL v3 で対象外)。
+規模の壁は無く、壁はプリプロセッサ
+(defined() の複合、#undef) → 言語の小物 →
+K&R 定義の ANSI 化 → libc の口 (uio、mmap
+書き戻し、fsync、ftruncate) の順。使っている
+側が多い (OpenBSD の pwd_mkdb / cap_mkdb 等、
+OS の中の索引) ため取組候補に入れた。実装は
+まだで、着手は本人の合図から。
+
 ## 2026-12-21: 0 除算の扱いのメモ
 
 整数の 0 除算は RISC-V の決まりで例外にならず、
@@ -3224,3 +3238,22 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   圧縮 / diff / patch / tar / bignum / bc /
   locale、依存で libc 節含む) PARTIAL PASS。
   全体は CI で確認する。
+
+## 2026-12-21 SQLite コンパイル再実測（メモのみ）
+
+- 2026-11-30 の実測の続きを、今の iwac
+  （origin/main 1168398、--caps big）で
+  再実測した。記録は doc/sqlite-probe.md。
+  メモのみ・未実装で、再開と言うまで
+  持ち出さない。
+- 前回の階段のうち、規模（big プロファイル）、
+  可変長引数（v66）、ビットフィールド（v67）、
+  goto（v68）、関数マクロは解消済み。
+- 残る壁の順番: プリプロセッサ（#if の式
+  906件、#elif 67件、#undef 14件、文字列化・
+  連結・可変長マクロ、マクロ名の長さ上限）→
+  言語（forward struct typedef 164件、
+  long long 4件）→ __attribute__ 140件 /
+  __builtin 29件。コンパイルの先は
+  ファイルロック・mmap・時刻等の
+  libc / OS 側の口が要る（未実測）。

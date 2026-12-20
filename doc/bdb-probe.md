@@ -1,0 +1,170 @@
+# Berkeley DB 1.85 コンパイル実測メモ
+
+取組候補。実装はまだで、着手は本人の合図から。
+
+2026-12-21 に、Berkeley DB が iwac でコンパイル
+できるかを実測した記録。iwac は origin/main
+1168398 のホストビルド、`--elf --caps big`。
+素材と中間生成物はリポジトリ外の scratch に置き、
+リポジトリには入れていない。
+
+## 対象は 1.85
+
+移植するなら対象は Berkeley DB 1.85 と決めた
+(2026-12-21)。選ぶ理由は次のとおり。
+
+- ライセンスが BSD (University of California)。
+  2.x 以降は Sleepycat / Oracle の系統で、現行
+  18.1.40 は AGPL v3。対象外。
+- OpenBSD libc の db(3) が 1.85 そのもので、
+  現存する移植元として参照できる。OpenBSD は
+  ライセンスが合わないため 2.x へ進まず、1.85 で
+  止めている。
+- 規模が小さい。コア (btree/hash/recno/db/mpool +
+  include、PORT/test 除く) は 41 ファイル・
+  313,528 バイト・11,413 行で、SQLite
+  amalgamation (9.3MB) の約 30 分の 1。最大
+  ファイルは hash.c の 24,103 バイトで、規模の
+  壁は無い (std プロファイルでも収まる大きさ)。
+- 使っている側が多い。OpenBSD では pwd_mkdb が
+  /etc/pwd.db と /etc/spwd.db を作り getpwent が
+  読み、cap_mkdb が termcap の索引を作る。
+  SQLite が「アプリの中の SQL」なら、こちらは
+  「OS の中の索引」という位置づけで、取組候補に
+  入れる理由はここにある (2026-12-21)。
+
+コンパイル対象は PORT/linux/Makefile の
+31 オブジェクト。
+
+## 直接 iwac に通す場合
+
+31 ファイル中、通ったのは 0。30 ファイルが冒頭の
+SCCSID 行
+
+    #if defined(LIBC_SCCS) && !defined(lint)
+
+で「#if は整数か defined(名前) で書きます」で
+停止。残り 1 ファイル (rec_close.c) は sys/uio.h
+が libc に無くて停止。
+
+プリプロセッサ機能の出現数 (コア 41 ファイル):
+
+| 機能 | 件数 | iwac |
+|---|---|---|
+| #if (式) | 37 | 単純形のみ。複合 defined() で停止 |
+| #ifdef / #ifndef | 74 / 3 | 可 |
+| #elif | 0 | - |
+| #undef | 6 | 未対応 |
+| 関数マクロ定義 | 59 | 対応済み。文字列化・連結・可変長は出現 0 |
+| ## (連結) | 0 | - |
+
+SQLite (#if の式 906 件・#elif 67 件・## 10 件)
+と比べると、プリプロセッサの壁ははるかに小さい。
+SCCSID 行の形 (defined() の && / || / !) が
+通れば、次は #undef 6 件程度。
+
+## gcc 前処理委任の場合
+
+gcc -E -P -nostdinc -D__DBINTERFACE_PRIVATE
+(ヘッダは iwac libc + PORT/linux/include、
+sys/uio.h は空スタブ追加) で前処理は 31 ファイル
+全部成功。iwac に通すと壁が順に見えた。
+剥がしながら進めた順番:
+
+1. `typedef __signed char int8_t;` (db.h) で停止。
+   __signed / signed 未対応。char へ置換で通過
+   (ただし iwac の char は unsigned なので意味は
+   変わる)。
+2. typedef の重複で停止。iwac libc の sys/types.h
+   と db.h が int16_t / u_int16_t 等を違う型
+   (int16 / short) で二重に定義する。片方を消すと
+   通過。なお iwac の short/int は 8 バイトなので、
+   db.h の型定義をそのまま使うと構造体の配置が
+   壊れる。型の寄せが要る。
+3. `typedef enum { DB_BTREE, DB_HASH, DB_RECNO }
+   DBTYPE;` で停止。匿名 enum の typedef 未対応
+   (コアに typedef enum { が 3 件、typedef struct {
+   が 5 件)。
+4. DB 構造体の関数ポインタメンバ
+   `int (*close)(struct __db *);` で停止。複雑な
+   引数型の関数ポインタメンバ未対応 (既知の制限)。
+   BTREEINFO/HASHINFO/RECNOINFO の比較関数
+   ポインタも同形。void* に置換して通過。
+5. その先はファイルごとに分かれる:
+   - mpool.h の CIRCLEQ_ENTRY(_bkt) hq; 等、queue
+     マクロが展開する匿名構造体メンバで停止
+     (btree/recno/mpool 系 21 ファイル)
+   - typedef enum { の残り (hash 系・ndbm・
+     hsearch、7 ファイル)
+   - K&R 形式の関数定義で停止 (db.c、
+     hash_log2.c 等)。1.85 の関数定義はほぼ全部
+     K&R 形式 (`__bt_delete(dbp, key, flags)
+     const DB *dbp; ... { }`)。プロトタイプは
+     __P マクロで ANSI 形式 (160 件) だが定義側は
+     旧形式のまま。これが言語側の最大の壁。
+
+つまり gcc 前処理委任でも、言語の壁は
+__signed → typedef 重複と型の幅 → 匿名 enum/struct
+typedef → 関数ポインタメンバ → queue マクロの
+匿名構造体メンバ → K&R 関数定義、と階段状に並ぶ。
+0 ファイル通過のまま。
+
+ただし各壁の出現数は SQLite よりずっと小さい。
+K&R 定義は機械的な書き換え (ANSI 化) で消せる形で、
+OpenBSD tail 移植のときと同じ手当てになる。
+
+## コンパイルの先 (リンク・実行)
+
+呼び出しの実測 (コアの .c): memmove 42、
+malloc/free/realloc/calloc、abort 11、lseek 8、
+read/write/open/close、stat/fstat、fcntl 3、
+unlink、writev 1、snprintf 1、mmap/munmap 1、
+ftruncate 1、fsync 1。
+
+iwac libc に無い/薄いもの: sys/uio.h
+(readv/writev)、mmap のファイル共有・書き戻し
+(現状 copy-in のみ)、fsync、ftruncate。
+ファイルロックは fcntl 経由の箇所がある。
+スレッドは使わない (1.85 は単一プロセス前提)
+ので、SQLite のようなロック・時刻・スレッドの
+口は軽い。
+
+## 現行版 18.1.40 の概観 (対象外)
+
+src/ だけで 427 ファイル・6,523,008 バイト・
+241,207 行。最大ファイルは rep_backup.c の
+157,389 バイト。
+
+- 直接 iwac: 代表ファイル (src/common/db_err.c)
+  は生成ヘッダ (db_config.h / db.h、configure が
+  作る) が無くて include で停止。ビルド系の
+  生成物が前提になる。
+- 出現数 (src/ 全体): #if の式 334 件、#elif
+  24 件、#undef 166 件、関数マクロ定義 977 件、
+  ## 40 件、long long 58 件、__attribute__ 21 件、
+  goto 4,816 件、pthread 197 件、mmap 34 件。
+- 関数定義は 18.x でも K&R 形式が残っている。
+- ライセンスは AGPL v3。リポジトリに入れる
+  対象ではない。
+
+規模は SQLite amalgamation (9.3MB・1 ファイル)
+より小さいがファイル数は多く、生成ヘッダ・
+スレッド・レプリケーションまで含むので、
+コンパイルの壁は 1.85 より一段も二段も高い。
+
+## SQLite と比べて
+
+- 1.85: 規模は約 30 分の 1、プリプロセッサの
+  壁も小さい (#if の式 37 件対 906 件、#elif・##
+  は 0)。代わりに K&R 関数定義という、SQLite
+  には無い壁がある。言語の小物 (匿名 enum
+  typedef、関数ポインタメンバ、queue マクロ、
+  __signed、型の幅) はどれも出現数が小さい。
+- 18.1.40: 規模・プリプロセッサとも SQLite と
+  同格かそれ以上で、生成ヘッダとスレッドが
+  加わる。AGPL でもある。
+- 結論: コンパイルだけなら 1.85 がいちばん近い。
+  壁の順番はプリプロセッサ (defined() の複合、
+  #undef) → 言語の小物 → K&R 定義の ANSI 化
+  (機械的書き換え) → libc の口 (uio、mmap
+  書き戻し、fsync、ftruncate)。
