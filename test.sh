@@ -8092,4 +8092,19 @@ echo "ok: bignum: 相互運用 ($(tail -1 "$TMP/bignum_host.log"))"
 [ "$(head -c 4 "$TMP/dc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "bignum: dc の出力が ELF ではない"
 echo "ok: bignum: dc の KosabaOS 向け ELF"
 
+# --- bc 段1: decnum 核の利用者としての bc ---
+# 相互運用は test/bc-host.py で見る (ホストに
+# bc が無ければ Python 多倍長と Decimal の
+# 級数モデルを相手にする)。bc コマンドは核の
+# 副産物として薄く、ELF が組めることまで
+# ここで確かめる (実挙動は KosabaOS 側)。
+# リンクする libc は dc と同じ並び
+# (userland/own/bc/README.md)。
+echo "== bc: 多倍長電卓の言語 =="
+python3 test/bc-host.py > "$TMP/bc_host.log" 2>&1 || fail "bc: 相互運用が失敗 ($(cat "$TMP/bc_host.log"))"
+echo "ok: bc: 相互運用 ($(tail -1 "$TMP/bc_host.log"))"
+"$IWAC" --caps big -I libc userland/own/bc/bc.c libc/bignum.c libc/decnum.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/malloc.c libc/file.c libc/kosaba_io.c > "$TMP/bc.elf" || fail "bc: bc が訳せない"
+[ "$(head -c 4 "$TMP/bc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "bc: bc の出力が ELF ではない"
+echo "ok: bc: bc の KosabaOS 向け ELF"
+
 echo "PASS"
