@@ -1,3 +1,16 @@
+## 2026-12-21: 定数の書き方の方針 (enum 優先)
+
+自作 (iwac 本体、libc、userland/own) では
+定数は enum を優先し、`#define` は enum で
+書けない所 (#if 条件、文字列化・連結、
+型が混ざる定数、guard) だけに使うことに
+した。移植 (userland/ports) では元ソースの
+define をそのまま使ってよい。理由は型・
+スコープ・デバッガでの名前・コンパイラの
+検査で、正本は doc/constants.md。
+iwac.h 段1 (定数175の enum 化) はこの
+方針に沿う。
+
 ## 2026-12-21: Berkeley DB 1.85 コンパイル実測 (取組候補)
 
 Berkeley DB が iwac でコンパイルできるかを

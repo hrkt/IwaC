@@ -243,7 +243,10 @@ KosabaOS 側は IWAC_REV 追随が要る。
    (残す / 分ける / 外す)。
 2. 定数は enum 化するか、extern int の
    ままか。enum 化するなら cap_econ の
-   引き上げ幅。
+   引き上げ幅。(2026-12-21 決定:
+   自作では定数は enum を優先する方針
+   doc/constants.md。段1はこの方針に沿う。
+   cap_econ の引き上げ幅は実装時に決める)
 3. 分割の粒度: 工程別6枚か、もっと粗く
    (head+parse / gen+encode 等) か。
    ヘッダ名の付け方。
