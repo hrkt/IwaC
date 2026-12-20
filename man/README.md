@@ -70,3 +70,5 @@ fmt_scaled、string、ctype、open/read/write。
 - [wc.md](wc.md) — wc コマンド
 - [cat.md](cat.md) — cat コマンド
 - [head.md](head.md) — head コマンド
+- [getenv.md](getenv.md) — getenv 一族と environ
+- [env.md](env.md) — env / printenv コマンド (自前実装)

@@ -25,9 +25,7 @@
 #include <string.h>
 #include <time.h>
 #include <err.h>
-
-int kosaba_job_run(char *path, char *args);
-int kosaba_job_wait(int job);
+#include <kosaba.h>
 
 static int pflag;
 

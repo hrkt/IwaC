@@ -6,6 +6,40 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.16.0 (2026-12-21)
+
+環境変数 段0・段1 の IwaC 側
+(設計は KosabaOS doc/env-design.md):
+
+- 入口生成が a2 = envp を退避して
+  kosaba_init(argc, argv, envp) と
+  __kosaba_env_start(argc, argv, envp)
+  (リンクされている場合だけ) と main へ渡す
+  ようになった。ベアメタル出力では a2 = 0
+  (envp = NULL は空の環境)。古い
+  kosaba_init(argc, argv) の定義が残っていても
+  レジスタ渡しでは壊れない
+- environ の実体と getenv / setenv / unsetenv /
+  putenv / clearenv を libc/env.c に追加。
+  起動時に envp を所有表へ写す。putenv は
+  POSIX と違い写しを取る割り切り (man getenv)。
+  kosaba_init は err.c から env.c へ移し、
+  __progname と environ の初期化を集約した。
+  レシピに libc/env.c を足すこと (足さない
+  プログラムもリンクできるが __progname は
+  "prog" のままで environ は空)
+- 子起動の口を libc/kosaba.h にまとめ、
+  kosaba_exec / kosaba_exec_argv /
+  kosaba_job_run_argv を追加。どの口も現在の
+  environ を明示的に子へ渡す (setenv した分も
+  見える)。標準名 execve は名乗らない
+- env / printenv コマンドを userland/own/env へ
+  薄く追加。素の名前の自作例外 (man env)。
+  -i / -u / name=value / command 起動と
+  printenv [name]。man getenv / env を追加
+- setlocale("") の環境読みは段2のまま
+  (man setlocale の記述を更新)
+
 ## 0.15.0 (2026-12-21)
 
 wc 最新版への差し替え (OpenBSD v1.32):
