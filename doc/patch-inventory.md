@@ -1,10 +1,26 @@
-# patch 棚卸し (2026-12-20、構想のみ)
+# patch 棚卸し (2026-12-20、段0実装済み)
 
 KosabaOS / IwaC に patch を持ち込むための
-棚卸し。実装はまだしない。前提は IwaC
-main c244afc (libc 0.10.0、diff 段0実装済み)
-と KosabaOS main 8c88deb (ディレクトリ
-整理後)。
+棚卸し。案A (核自作＋薄いコマンド) の段0は
+2026-12-20 に実装済みで、libc 0.11.0 に
+入った。棚卸しの前提は IwaC main c244afc
+(libc 0.10.0、diff 段0実装済み) と KosabaOS
+main 8c88deb (ディレクトリ整理後) だった。
+
+段0で決めた判断: 核は libc/patchcore.h /
+patchcore.c (解析と適用の2段、ゼロコピー参照)、
+コマンド名は素の patch、形式は unified +
+normal、バックアップは POSIX 式に -b 指定時のみ、
+reject は対象名 + .rej (入力形式のまま)、
+削除パッチで空になったら消し、通常パッチで
+空になったら空ファイルとして残す、作成時は
+親ディレクトリも作る、絶対パスと .. は拒否、
+-p 無指定は basename のみ、rename syscall と
+O_EXCL・mkstemp は今回足さず論点として残す、
+git 形式は読み飛ばしと作成・削除・モード変更
+判定までで rename / copy / binary / symlink /
+引用パスは未対応として明示、長いオプションは
+--dry-run だけ自前で受ける。
 
 結論を先に置く。patch はいける。OS に
 新しい syscall は、段0の範囲では要らない
