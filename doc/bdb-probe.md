@@ -1,6 +1,6 @@
 # Berkeley DB 1.85 コンパイル実測メモ
 
-メモのみ・未実装。再開と言うまで持ち出さない。
+取組候補。実装はまだで、着手は本人の合図から。
 
 2026-12-21 に、Berkeley DB が iwac でコンパイル
 できるかを実測した記録。iwac は origin/main
@@ -26,6 +26,12 @@
   amalgamation (9.3MB) の約 30 分の 1。最大
   ファイルは hash.c の 24,103 バイトで、規模の
   壁は無い (std プロファイルでも収まる大きさ)。
+- 使っている側が多い。OpenBSD では pwd_mkdb が
+  /etc/pwd.db と /etc/spwd.db を作り getpwent が
+  読み、cap_mkdb が termcap の索引を作る。
+  SQLite が「アプリの中の SQL」なら、こちらは
+  「OS の中の索引」という位置づけで、取組候補に
+  入れる理由はここにある (2026-12-21)。
 
 コンパイル対象は PORT/linux/Makefile の
 31 オブジェクト。

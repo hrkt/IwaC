@@ -1,4 +1,4 @@
-## 2026-12-21: Berkeley DB 1.85 コンパイル実測 (メモのみ)
+## 2026-12-21: Berkeley DB 1.85 コンパイル実測 (取組候補)
 
 Berkeley DB が iwac でコンパイルできるかを
 実測し、doc/bdb-probe.md に残した。対象は
@@ -7,8 +7,10 @@ Berkeley DB が iwac でコンパイルできるかを
 規模の壁は無く、壁はプリプロセッサ
 (defined() の複合、#undef) → 言語の小物 →
 K&R 定義の ANSI 化 → libc の口 (uio、mmap
-書き戻し、fsync、ftruncate) の順。メモのみ・
-未実装で、再開と言うまで持ち出さない。
+書き戻し、fsync、ftruncate) の順。使っている
+側が多い (OpenBSD の pwd_mkdb / cap_mkdb 等、
+OS の中の索引) ため取組候補に入れた。実装は
+まだで、着手は本人の合図から。
 
 ## 2026-12-21: cat / head を最新版へ差し替え
 
