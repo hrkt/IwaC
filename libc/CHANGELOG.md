@@ -6,6 +6,35 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.12.0 (2026-12-20)
+
+tar 段0 (核自作と薄いコマンド):
+
+- 主成果物は核そのもの。libc/tarcore.h /
+  libc/tarcore.c に tar 形式の読み書きを
+  置いた。512 バイトブロック単位の
+  ストリーミングで全体をメモリに載せず、
+  FILE・malloc・errno・グローバル状態に
+  依存せず、作業領域は呼び出し側供給。
+  書きは ustar のみ、読みは ustar に加えて
+  pax 拡張ヘッダ (x / g)、GNU 長い名前
+  (L / K)、base-256 数値まで受ける
+- tar コマンドは副産物として
+  userland/own/tar へ薄く置いた。段0は
+  c / t / x、-f、-z、-v、-C、stdin / stdout、
+  メンバー指定 (完全一致・接頭辞)、
+  モード文字形式とハイフン形式、展開の
+  安全規則。gzip 連携は外部プロセスではなく
+  tar 核と gzip 核をライブラリの中で直接
+  つなぐ BSD 系の形で、-z 無指定でも gzip を
+  自動判定する。時刻・所有者・symlink の
+  復元は持たない
+- 設計・実装はクリーンルーム
+  (doc/clean-room.md)。参照仕様とテスト
+  ケースは doc/tar-inventory.md、核単体
+  テストは test/tarcore-test.c、相互運用は
+  test/tar-host.py
+
 ## 0.11.0 (2026-12-20)
 
 patch 段0 (核自作と薄いコマンド):
