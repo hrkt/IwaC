@@ -43,3 +43,10 @@ OpenBSD の bin/cp (cp.c + utils.c + extern.h、
 chmod / umask / symlink 等の file.c、
 warnc / errc、sys/time.h)。
 libc 0.7.0。
+
+## 版選択の記録
+
+対象は bin/cp の cp.c v1.53 (2019)、utils.c v1.50 (2021)
+、extern.h v1.15 (2015)。選んだ理由の明示的な記録は無く、
+cp 束として当時取得した版と読める (推測)。-p の時刻・所有者は OS に口が無く未解消。
+方針と棚卸しは doc/ports.md。

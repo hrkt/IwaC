@@ -59,3 +59,10 @@ od という名前で置くこと)。
 strndup、asprintf / vasprintf、fgetln、
 setvbuf、fseeko / ftello、BSD 型名)。
 libc 0.3.0。
+
+## 版選択の記録
+
+対象は usr.bin/hexdump 一式 (2014〜2022 の各 rev)
+。選んだ理由の明示的な記録は無い (推測: 自作 kod の対として当時取得した版)
+。float と printf %f の不足による割り切りは、printf 浮動小数点の実装で解消済み。
+方針と棚卸しは doc/ports.md。
