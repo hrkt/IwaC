@@ -31,3 +31,8 @@ syscall 64 の写し。sys/stat.h / util.h は libc の
   libc/getline.c libc/stat.c libc/fmt_scaled.c \
   libc/malloc.c libc/kosaba_io.c > wc.elf
 ```
+
+## 版選択の記録
+
+版選択の実例として doc/ports.md に記録した。以前は 4.6 の v1.12 で、
+ロケール不足のため -m がバイト数だった。ロケール実体化を受けて最新版 v1.32 へ無改変で差し替えた。

@@ -17,3 +17,10 @@ sys/param.h は libc の互換ヘッダで受ける
   libc/stat.c libc/malloc.c \
   libc/kosaba_io.c > cat.elf
 ```
+
+## 版選択の記録
+
+対象は OpenBSD 4.6 の bin/cat/cat.c v1.19 (2007-07-17)
+。選んだ理由の明示的な記録は無く、初期の移植で依存の少ない時代の版と読める (推測)
+。不足だったロケール・getline・fdopen 等は解消済みで、最新版へ上げ直せる候補。
+方針と棚卸しは doc/ports.md。

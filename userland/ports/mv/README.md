@@ -46,3 +46,10 @@ OS に rename の口が無いので、libc の rename
 realpath / unlink / rmdir 等の file.c、
 warnc / errc、sys/mount.h、sys/wait.h)。
 libc 0.7.0。
+
+## 版選択の記録
+
+対象は bin/mv の mv.c v1.47 (2021)、内蔵 cp.c v1.11 (2024)
+、rm.c v1.11 (2016)。選んだ理由の明示的な記録は無い (推測: cp 束として当時取得した版)
+。rename の口が無く libc のコピー+unlink で受けており、
+rename syscall 化の判断と連動する。方針と棚卸しは doc/ports.md。

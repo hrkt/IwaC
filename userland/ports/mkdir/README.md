@@ -23,3 +23,9 @@ BSD ライセンスのまま。本体差分は無い。
 不足分は libc 側へ足した (mkdir / chmod /
 umask / setmode / getmode。file.c)。
 libc 0.7.0。
+
+## 版選択の記録
+
+対象は bin/mkdir の mkdir.c v1.31 (2019-06-28)
+。選んだ理由の明示的な記録は無い (推測: cp 束として当時取得した版)。
+方針と棚卸しは doc/ports.md。
