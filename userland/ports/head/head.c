@@ -1,12 +1,28 @@
-/* OpenBSD head (usr.bin/head/head.c rev 1.11) の移植。
- * 本体は元のまま。足りなかった limits.h / strtol /
- * freopen は libc 側に足した。
+/* head.c -- OpenBSD head の移植
+ *
+ * 元は OpenBSD の usr.bin/head/head.c 最新版
+ * ($OpenBSD: head.c,v 1.25 2026/11/20 21:46:07 jca Exp $)。
+ * 取得元は OpenBSD 公式 cvsweb
+ * (https://cvsweb.openbsd.org/checkout/src/usr.bin/head/head.c?rev=1.25)、
+ * 取得日 2026-12-21。下の著作権表示の条件で再配布する。
+ * 以前は head.c v1.10 (2003-06-03) の移植だった。
+ * 進捗記録等に rev 1.11 とあったのは誤りで、RCS 行の
+ * v1.10 が正しい。libc のロケール・getline・fdopen 等が
+ * 揃ったため最新版へ差し替えた。
+ *
+ * KosabaOS + IwaC libc への適応:
+ *   - 本体は元の形のまま
+ *   - pledge は libc の受け口 (実体なし) で受ける
+ *   - limits.h / strtonum 等は libc 側で受ける
+ *
  * ビルド例 (KosabaOS 用 ELF):
- *   iwac -I libc userland/ports/head/head.c libc/stdio.c libc/fmt_float.c libc/string.c \
- *     libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c \
- *     libc/getopt.c libc/kosaba_io.c -o head
+ *   iwac -I libc userland/ports/head/head.c libc/stdio.c libc/fmt_float.c
+ *        libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c
+ *        libc/err.c libc/getopt.c libc/locale.c libc/stat.c
+ *        libc/malloc.c libc/kosaba_io.c > head.elf
  */
-/*	$OpenBSD: head.c,v 1.10 2003/06/03 02:56:09 millert Exp $	*/
+
+/*	$OpenBSD: head.c,v 1.25 2026/11/20 21:46:07 jca Exp $	*/
 
 /*
  * Copyright (c) 1980, 1987 Regents of the University of California.
@@ -37,17 +53,6 @@
  * SUCH DAMAGE.
  */
 
-#ifndef lint
-char copyright[] =
-"@(#) Copyright (c) 1980, 1987 Regents of the University of California.\n\
-All rights reserved.\n";
-#endif /* not lint */
-
-#ifndef lint
-/*static char sccsid[] = "from: @(#)head.c	5.5 (Berkeley) 6/1/90";*/
-static char rcsid[] = "$OpenBSD: head.c,v 1.10 2003/06/03 02:56:09 millert Exp $";
-#endif /* not lint */
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -56,6 +61,7 @@ static char rcsid[] = "$OpenBSD: head.c,v 1.10 2003/06/03 02:56:09 millert Exp $
 #include <errno.h>
 #include <unistd.h>
 
+int head_file(const char *, int, long long, int);
 static void usage(void);
 
 /*
@@ -64,67 +70,115 @@ static void usage(void);
  * Bill Joy UCB August 24, 1977
  */
 
+#define	LINES 1
+#define	BYTES 2
+
 int
 main(int argc, char *argv[])
 {
-	long 	cnt;
-	int	ch, firsttime;
-	long	linecnt = 10;
-	char	*inval = NULL, *p = NULL;
+	const char *errstr;
+	int	ch;
+	long long count = 10;
+	int	mode = LINES;
+	int	status = 0;
+
+	if (pledge("stdio rpath", NULL) == -1)
+		err(1, "pledge");
 
 	/* handle obsolete -number syntax */
-	if (argc > 1 && argv[1][0] == '-' && isdigit(argv[1][1])) {
-		linecnt = strtol((p = argv[1] + 1), &inval, 10);
-		argc--; argv++;
+	if (argc > 1 && argv[1][0] == '-' &&
+	    isdigit((unsigned char)argv[1][1])) {
+		mode = LINES;
+		count = strtonum(argv[1] + 1, 1, LLONG_MAX, &errstr);
+		if (errstr != NULL)
+			errx(1, "count is %s: %s", errstr, argv[1] + 1);
+		argc--;
+		argv++;
 	}
 
-	while ((ch = getopt (argc, argv, "n:")) != -1)
+	while ((ch = getopt(argc, argv, "c:n:")) != -1) {
 		switch (ch) {
+		case 'c':
 		case 'n':
-			linecnt = strtol((p = optarg), &inval, 10);
+			if (ch == 'c')
+				mode = BYTES;
+			else
+				mode = LINES;
+			count = strtonum(optarg, 1, LLONG_MAX, &errstr);
+			if (errstr != NULL)
+				errx(1, "count is %s: %s", errstr, optarg);
 			break;
 		default:
 			usage();
 		}
+	}
 	argc -= optind, argv += optind;
 
-	if (p) {
-		if ((linecnt == LONG_MIN || linecnt == LONG_MAX) &&
-		    errno == ERANGE)
-			err(1, "illegal line count -- %s", p);
-		else if (linecnt <= 0 || *inval)
-			errx(1, "illegal line count -- %s", p);
+	if (argc == 0) {
+		if (pledge("stdio", NULL) == -1)
+			err(1, "pledge");
+
+		status = head_file(NULL, mode, count, 0);
+	} else {
+		for (; *argv != NULL; argv++)
+			status |= head_file(*argv, mode, count, argc > 1);
 	}
 
-	/* setlinebuf(stdout); */
-	for (firsttime = 1; ; firsttime = 0) {
-		if (!*argv) {
-			if (!firsttime)
-				exit(0);
-		}
-		else {
-			if (!freopen(*argv, "r", stdin)) {
-				warn("%s", *argv++);
-				continue;
-			}
-			if (argc > 1) {
-				if (!firsttime)
-					putchar('\n');
-				printf("==> %s <==\n", *argv);
-			}
-			++argv;
-		}
-		for (cnt = linecnt; cnt && !feof(stdin); --cnt)
-			while ((ch = getchar()) != EOF)
-				if (putchar(ch) == '\n')
-					break;
-	}
-	/*NOTREACHED*/
+	return status;
 }
+
+int
+head_file(const char *path, int mode, long long count, int need_header)
+{
+	const char *name;
+	FILE *fp;
+	int ch, status = 0;
+	static int first = 1;
+
+	if (path != NULL) {
+		name = path;
+		fp = fopen(name, "r");
+		if (fp == NULL) {
+			warn("%s", name);
+			return 1;
+		}
+		if (need_header) {
+			printf("%s==> %s <==\n", first ? "" : "\n", name);
+			if (ferror(stdout))
+				err(1, "stdout");
+			first = 0;
+		}
+	} else {
+		name = "stdin";
+		fp = stdin;
+	}
+
+	while ((ch = getc(fp)) != EOF) {
+		if (putchar(ch) == EOF)
+			err(1, "stdout");
+		if (mode == LINES) {
+			if (ch == '\n' && --count == 0)
+				break;
+		} else {
+			if (--count == 0)
+				break;
+		}
+	}
+	if (ferror(fp)) {
+		warn("%s", name);
+		status = 1;
+	}
+
+	fclose(fp);
+
+	return status;
+}
+
 
 static void
 usage(void)
 {
-	fputs("usage: head [-n line_count] [file ...]\n", stderr);
+	fputs("usage: head [-c count | -n count | -count] [file ...]\n",
+	    stderr);
 	exit(1);
 }
