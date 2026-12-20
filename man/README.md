@@ -68,3 +68,5 @@ fmt_scaled、string、ctype、open/read/write。
 - [mbrtowc.md](mbrtowc.md) — マルチバイト文字とワイド文字の変換
 - [iswspace.md](iswspace.md) — ワイド文字の分類と大小変換
 - [wc.md](wc.md) — wc コマンド
+- [cat.md](cat.md) — cat コマンド
+- [head.md](head.md) — head コマンド
