@@ -11,7 +11,7 @@ job_run / job_wait と uptime で組んだ
 ./iwac -I libc userland/own/ktime/ktime.c \
   libc/stdio.c libc/fmt_float.c libc/string.c \
   libc/stdlib.c libc/ctype.c libc/errno.c \
-  libc/err.c libc/getopt.c libc/locale.c \
+  libc/err.c libc/env.c libc/getopt.c libc/locale.c \
   libc/stat.c libc/malloc.c libc/time.c \
   libc/kosaba_io.c > ktime.elf
 ```

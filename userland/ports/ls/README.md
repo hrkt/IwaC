@@ -11,7 +11,7 @@ OpenBSD の `bin/ls` (ls.c rev 1.57 ほか) を
   userland/ports/ls/ls.c userland/ports/ls/print.c \
   userland/ports/ls/cmp.c userland/ports/ls/util.c \
   libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \
-  libc/ctype.c libc/errno.c libc/err.c \
+  libc/ctype.c libc/errno.c libc/err.c libc/env.c \
   libc/getopt.c libc/locale.c libc/stat.c \
   libc/fmt_scaled.c libc/dirent.c libc/fts.c \
   libc/util.c libc/time.c libc/malloc.c \

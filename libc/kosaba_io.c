@@ -18,8 +18,13 @@
  *   kill            -> 84 (同上。a0 は PID、
  *                      a1 は 0=存在確認 / 2/9/15)
  *   getpid          -> 83 (a0=0 で自分、1 で親)
+ *   exec            -> 8  (子を起動して待つ)
+ *   exec_argv       -> 26 (argv 配列形式)
  *   job_run         -> 20 (ktime の相手)
+ *   job_run_argv    -> 27 (argv 配列形式)
  *   job_wait        -> 22 (同上)
+ *   子起動はどれも現在の environ を a2 で
+ *   明示的に渡す (環境変数段0、libc/kosaba.h)
  *   clock_gettime   -> 31 uptime (ミリ秒)
  *   unlink -> 12  mkdir -> 13  rmdir -> 14
  *   chdir  -> 15  getcwd -> 16  chmod -> 60
@@ -50,6 +55,13 @@
 #include <stdint.h>
 #include <sys/ioctl.h>
 #include <time.h>
+#include <kosaba.h>
+
+/* environ の仮定義。実体は libc/env.c で、
+ * リンクされていないプログラムでは NULL の
+ * ままになる。その場合の子起動は a2 = NULL
+ * となり、カーネルが起動時環境を引き継ぐ */
+char **environ;
 
 long write(int fd, void *buf, size_t count) {
     long n;
@@ -310,16 +322,38 @@ pid_t getppid(void) {
     return syscall3(83, 1, 0, 0);
 }
 
-/* ジョブの起動と回収 (ktime が使う)。
- * job_run: path のプログラムを引数文字列
- * (空白区切り、先頭が argv[0]、511 バイト・
- * 16 要素まで) で起こし、ジョブ番号を返す。
- * 失敗は -1 (ファイルが無い、ELF でない、
- * ジョブ満杯など、理由は分かれない)。
+/* 子の起動と回収 (ktime / env が使う)。
+ * どの口も現在の environ を明示的に渡す。
+ * setenv で変えた分も子に見える形であり、
+ * カーネルの a2 = NULL (起動時環境の引き継ぎ)
+ * は libc 経由では使わない。
+ * kosaba_exec: 前面で起動して終了ステータスを
+ * 返す。args は空白区切りの引数文字列1本
+ * (先頭が argv[0]、511 バイト・16 要素まで)。
+ * kosaba_job_run: ジョブとして起こしジョブ
+ * 番号を返す。失敗は -1 (ファイルが無い、
+ * ELF でない、ジョブ満杯、不正な環境など、
+ * 理由は分かれない)。
+ * _argv 形式は argv 配列 (argv[0] を含む
+ * NULL 終端) で渡し、空白を含む引数も
+ * 1要素のまま届く (要素32・合計4096バイト・
+ * 1要素1024バイトまで)。
  * job_wait: 終了を待って終了ステータスを返す。
  * -2 は保護違反、-1 はそのジョブが無い */
+int kosaba_exec(char *path, char *args) {
+    return syscall3(8, path, args, environ);
+}
+
+int kosaba_exec_argv(char *path, char **argv) {
+    return syscall3(26, path, argv, environ);
+}
+
 int kosaba_job_run(char *path, char *args) {
-    return syscall3(20, path, args, 0);
+    return syscall3(20, path, args, environ);
+}
+
+int kosaba_job_run_argv(char *path, char **argv) {
+    return syscall3(27, path, argv, environ);
 }
 
 int kosaba_job_wait(int job) {

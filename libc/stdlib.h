@@ -30,10 +30,18 @@ void exit(int status);
  * (err.h) で、スタートアップが argv[0] を入れる */
 char *getprogname(void);
 void setprogname(char *name);
-/* 環境変数はまだ無い。getenv は常に NULL。
+/* 環境変数 (実体は libc/env.c、man getenv)。
+ * environ は libc が所有する表で、起動時に
+ * envp (入口 a2) を写す。putenv は POSIX と
+ * 違い写しを取る割り切り (man に明記)。
  * strtonum は OpenBSD の範囲つき変換。
  * getbsize はブロック大きさの目安 (512 固定) */
+extern char **environ;
 char *getenv(char *name);
+int setenv(char *name, char *value, int overwrite);
+int unsetenv(char *name);
+int putenv(char *string);
+int clearenv(void);
 long long strtonum(char *nptr, long long minval,
                    long long maxval, char **errstrp);
 char *getbsize(int *headerlenp, long *blocksizep);

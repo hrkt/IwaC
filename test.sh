@@ -6336,7 +6336,7 @@ int main(void) {
     return fails;
 }
 EOF
-"$IWAC" --bare -I libc "$TMP/libc_file.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c "$TMP/libc_memio.c" > "$TMP/libc_file.bin" || fail "libc: FILE の検証が訳せない"
+"$IWAC" --bare -I libc "$TMP/libc_file.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_file.bin" || fail "libc: FILE の検証が訳せない"
 run_qemu "$TMP/libc_file.bin" "$TMP/libc_file.log" grep 'ALL OK' 3
 grep -qx 'ALL OK' "$TMP/libc_file.log" || fail "libc: FILE / getopt の検証が通っていない"
 grep -qx 'prog: nope.txt: No such file or directory' "$TMP/libc_file.log" || fail "libc: warn の表示が違う"
@@ -6355,7 +6355,7 @@ cat > "$TMP/libc_wc.c" <<'EOF'
 #include <string.h>
 
 int wc_main(int argc, char **argv);
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 
 static void make_file(char *name, char *content) {
     FILE *fp;
@@ -6372,7 +6372,7 @@ int main(void) {
     argv[1] = "a.txt";
     argv[2] = "b.txt";
     argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     exit(wc_main(3, argv));
     return 0;
 }
@@ -6433,7 +6433,7 @@ cat > "$TMP/libc_wc2.c" <<'EOF'
 #include <string.h>
 
 int wc_main(int argc, char **argv);
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 
 static void make_file(char *name, char *content) {
     FILE *fp;
@@ -6451,7 +6451,7 @@ int main(void) {
     argv[2] = "a.txt";
     argv[3] = "nope.txt";
     argv[4] = NULL;
-    kosaba_init(4, argv);
+    kosaba_init(4, argv, NULL);
     exit(wc_main(4, argv));
     return 0;
 }
@@ -6483,7 +6483,7 @@ cat > "$TMP/libc_wc4.c" <<'EOF'
 #include <string.h>
 
 int wc_main(int argc, char **argv);
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 
 int main(void) {
     char *argv[4];
@@ -6495,7 +6495,7 @@ int main(void) {
     argv[1] = "-mlw";
     argv[2] = "jp.txt";
     argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     exit(wc_main(3, argv));
     return 0;
 }
@@ -6529,7 +6529,7 @@ cat > "$TMP/libc_cat.c" <<'EOF'
 #include <string.h>
 
 int cat_main(int argc, char **argv);
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 
 static void make_file(char *name, char *content) {
     FILE *fp;
@@ -6547,7 +6547,7 @@ int main(void) {
     argv[2] = "a.txt";
     argv[3] = "b.txt";
     argv[4] = NULL;
-    kosaba_init(4, argv);
+    kosaba_init(4, argv, NULL);
     exit(cat_main(4, argv));
     return 0;
 }
@@ -6578,7 +6578,7 @@ cat > "$TMP/libc_cat3.c" <<'EOF'
 #include <string.h>
 
 int cat_main(int argc, char **argv);
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 
 static void make_file(char *name, char *content) {
     FILE *fp;
@@ -6594,7 +6594,7 @@ int main(void) {
     argv[1] = "-bestv";
     argv[2] = "ctrl.txt";
     argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     exit(cat_main(3, argv));
     return 0;
 }
@@ -6616,7 +6616,7 @@ cat > "$TMP/libc_cat4.c" <<'EOF'
 #include <string.h>
 
 int cat_main(int argc, char **argv);
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 void memio_set_stdin(char *s);
 
 int main(void) {
@@ -6625,7 +6625,7 @@ int main(void) {
     argv[0] = "cat";
     argv[1] = "-u";
     argv[2] = NULL;
-    kosaba_init(2, argv);
+    kosaba_init(2, argv, NULL);
     exit(cat_main(2, argv));
     return 0;
 }
@@ -6653,7 +6653,7 @@ cat > "$TMP/libc_head.c" <<'EOF'
 #include <string.h>
 
 int head_main(int argc, char **argv);
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 
 static void make_file(char *name, char *content) {
     FILE *fp;
@@ -6672,7 +6672,7 @@ int main(void) {
     argv[3] = "a.txt";
     argv[4] = "b.txt";
     argv[5] = NULL;
-    kosaba_init(5, argv);
+    kosaba_init(5, argv, NULL);
     exit(head_main(5, argv));
     return 0;
 }
@@ -6703,7 +6703,7 @@ cat > "$TMP/libc_head3.c" <<'EOF'
 #include <string.h>
 
 int head_main(int argc, char **argv);
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 
 static void make_file(char *name, char *content) {
     FILE *fp;
@@ -6721,7 +6721,7 @@ int main(void) {
     argv[3] = "jp.txt";
     argv[4] = "nope.txt";
     argv[5] = NULL;
-    kosaba_init(5, argv);
+    kosaba_init(5, argv, NULL);
     exit(head_main(5, argv));
     return 0;
 }
@@ -6743,7 +6743,7 @@ cat > "$TMP/libc_head4.c" <<'EOF'
 #include <string.h>
 
 int head_main(int argc, char **argv);
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 void memio_set_stdin(char *s);
 
 int main(void) {
@@ -6753,7 +6753,7 @@ int main(void) {
     argv[1] = "-n";
     argv[2] = "1";
     argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     exit(head_main(3, argv));
     return 0;
 }
@@ -6778,7 +6778,7 @@ cat > "$TMP/libc_tail.c" <<'EOF'
 #include <string.h>
 
 int tail_main(int argc, char **argv);
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 
 static void make_file(char *name, char *content) {
     FILE *fp;
@@ -6797,7 +6797,7 @@ int main(void) {
     argv[3] = "a.txt";
     argv[4] = "b.txt";
     argv[5] = NULL;
-    kosaba_init(5, argv);
+    kosaba_init(5, argv, NULL);
     tail_main(5, argv);
     return 0;
 }
@@ -6918,7 +6918,7 @@ echo "ok: libc: fts_open / fts_read / fts_children"
 # ls 移植 (段0)。/d の中身を -1 と -l で出す
 cat > "$TMP/libc_ls.c" <<'EOF'
 #include <stdio.h>
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 int ls_main(int argc, char *argv[]);
 int main(void) {
     char *argv[4];
@@ -6926,14 +6926,14 @@ int main(void) {
     argv[1] = "-l";
     argv[2] = "/d";
     argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     ls_main(3, argv);
     return 0;
 }
 #define main ls_main
 #include "ls.c"
 EOF
-"$IWAC" --bare --caps big -I libc -I userland/ports/ls "$TMP/libc_ls.c" userland/ports/ls/print.c userland/ports/ls/cmp.c userland/ports/ls/util.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/dirent.c libc/fts.c libc/util.c libc/time.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_ls.bin" || fail "libc: ls が訳せない"
+"$IWAC" --bare --caps big -I libc -I userland/ports/ls "$TMP/libc_ls.c" userland/ports/ls/print.c userland/ports/ls/cmp.c userland/ports/ls/util.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/env.c libc/getopt.c libc/locale.c libc/stat.c libc/fmt_scaled.c libc/dirent.c libc/fts.c libc/util.c libc/time.c libc/malloc.c "$TMP/libc_memio.c" > "$TMP/libc_ls.bin" || fail "libc: ls が訳せない"
 run_qemu "$TMP/libc_ls.bin" "$TMP/libc_ls.log" grep '[exit 0]' 3
 grep -q ' a.txt$' "$TMP/libc_ls.log" || fail "libc: ls -l に a.txt が無い"
 grep -q ' sub$' "$TMP/libc_ls.log" || fail "libc: ls -l に sub が無い"
@@ -6954,7 +6954,7 @@ for u in echo tr cut uniq fgrep od; do
     esac
     cat > "$TMP/libc_$u.c" <<EOF2
 #include <stdio.h>
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 void memio_set_stdin(char *s);
 int ${u}_main(int argc, char *argv[]);
 int main(void) {
@@ -6965,7 +6965,7 @@ EOF2
             cat >> "$TMP/libc_$u.c" <<'EOF2'
     argv[0] = "echo"; argv[1] = "-n"; argv[2] = "hello";
     argv[3] = "world"; argv[4] = NULL;
-    kosaba_init(4, argv);
+    kosaba_init(4, argv, NULL);
     echo_main(4, argv);
     printf("\n");
 EOF2
@@ -6975,7 +6975,7 @@ EOF2
     memio_set_stdin("hello\n");
     argv[0] = "tr"; argv[1] = "a-z"; argv[2] = "A-Z";
     argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     tr_main(3, argv);
 EOF2
             ;;
@@ -6984,7 +6984,7 @@ EOF2
     memio_set_stdin("a:b:c\n");
     argv[0] = "cut"; argv[1] = "-d:"; argv[2] = "-f2";
     argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     cut_main(3, argv);
 EOF2
             ;;
@@ -6992,7 +6992,7 @@ EOF2
             cat >> "$TMP/libc_$u.c" <<'EOF2'
     memio_set_stdin("a\na\nb\n");
     argv[0] = "uniq"; argv[1] = "-c"; argv[2] = NULL;
-    kosaba_init(2, argv);
+    kosaba_init(2, argv, NULL);
     uniq_main(2, argv);
 EOF2
             ;;
@@ -7001,7 +7001,7 @@ EOF2
     memio_set_stdin("hello\nworld\nHELLO\n");
     argv[0] = "fgrep"; argv[1] = "-i"; argv[2] = "ell";
     argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     fgrep_main(3, argv);
 EOF2
             ;;
@@ -7010,7 +7010,7 @@ EOF2
     memio_set_stdin("AB\n");
     argv[0] = "od"; argv[1] = "-A"; argv[2] = "x";
     argv[3] = "-t"; argv[4] = "x1";
-    kosaba_init(5, argv);
+    kosaba_init(5, argv, NULL);
     od_main(5, argv);
 EOF2
             ;;
@@ -7055,7 +7055,7 @@ cat > "$TMP/libc_signal.c" <<'EOF'
 #include <signal.h>
 #include <errno.h>
 #include <unistd.h>
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 void memio_set_pending(int sig);
 extern int memio_last_pid;
 extern int memio_last_sig;
@@ -7101,7 +7101,7 @@ int main(void) {
     /* kill 本体は exit する。引数は memio が出す */
     argv[0] = "kill"; argv[1] = "-TERM"; argv[2] = "3";
     argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     kill_main(3, argv);
     return 0;
 }
@@ -7114,12 +7114,12 @@ grep -qx 'signal bad=0' "$TMP/libc_signal.log" || fail "libc: signal の写し�
 grep -qx 'kill 3 15' "$TMP/libc_signal.log" || fail "libc: kill の引数解釈が違う"
 cat > "$TMP/libc_kill_l.c" <<'EOF'
 #include <stdio.h>
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 int kill_main(int argc, char *argv[]);
 int main(void) {
     char *argv[3];
     argv[0] = "kill"; argv[1] = "-l"; argv[2] = NULL;
-    kosaba_init(2, argv);
+    kosaba_init(2, argv, NULL);
     kill_main(2, argv);
     return 0;
 }
@@ -7173,14 +7173,14 @@ int kosaba_job_wait(int job) {
 EOF
 cat > "$TMP/libc_ktime.c" <<'EOF'
 #include <stdio.h>
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 int ktime_main(int argc, char *argv[]);
 int main(void) {
     char *argv[5];
     int st;
     argv[0] = "ktime"; argv[1] = "-p"; argv[2] = "hello";
     argv[3] = "x"; argv[4] = NULL;
-    kosaba_init(4, argv);
+    kosaba_init(4, argv, NULL);
     st = ktime_main(4, argv);
     printf("ktime status=%d\n", st);
     return 0;
@@ -7188,7 +7188,7 @@ int main(void) {
 #define main ktime_main
 #include "ktime.c"
 EOF
-"$IWAC" --bare -I libc -I userland/own/ktime "$TMP/libc_ktime.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/time.c "$TMP/libc_memio.c" "$TMP/libc_ktime_memio.c" > "$TMP/libc_ktime.bin" || fail "libc: ktime が訳せない"
+"$IWAC" --bare -I libc -I userland/own/ktime "$TMP/libc_ktime.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/env.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/time.c "$TMP/libc_memio.c" "$TMP/libc_ktime_memio.c" > "$TMP/libc_ktime.bin" || fail "libc: ktime が訳せない"
 run_qemu "$TMP/libc_ktime.bin" "$TMP/libc_ktime.log" grep '[exit 0]' 3
 grep -qx 'real 1.50' "$TMP/libc_ktime.log" || fail "libc: ktime の実時間表示が違う"
 grep -qx 'ktime status=3' "$TMP/libc_ktime.log" || fail "libc: ktime の終了ステータスが違う"
@@ -7674,7 +7674,7 @@ cat > "$TMP/libc_cp.c" <<'EOF'
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 void memfs_init(void);
 int cp_main(int argc, char *argv[]);
 static int check_file(char *path, char *want) {
@@ -7696,20 +7696,20 @@ int main(void) {
     memfs_init();
     argv[0] = "cp"; argv[1] = "/src.txt";
     argv[2] = "/dst.txt"; argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     if (cp_main(3, argv) != 0) bad++;
     if (check_file("/dst.txt", "hello\n")) bad++;
     argv[0] = "cp"; argv[1] = "-R"; argv[2] = "/d";
     argv[3] = "/e"; argv[4] = NULL;
     optind = 1;
-    kosaba_init(4, argv);
+    kosaba_init(4, argv, NULL);
     if (cp_main(4, argv) != 0) bad++;
     if (check_file("/e/a.txt", "aaa\n")) bad++;
     if (check_file("/e/sub/b.txt", "bbb\n")) bad++;
     argv[0] = "cp"; argv[1] = "/exec.sh";
     argv[2] = "/exec2"; argv[3] = NULL;
     optind = 1;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     if (cp_main(3, argv) != 0) bad++;
     if (stat("/exec2", &sb) != 0) bad++;
     else if (!(sb.st_mode & 0100)) bad++;
@@ -7729,7 +7729,7 @@ cat > "$TMP/libc_mv.c" <<'EOF'
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 void memfs_init(void);
 extern void (*memfs_on_exit)(int);
 int mv_main(int argc, char *argv[]);
@@ -7758,7 +7758,7 @@ int main(void) {
     memfs_init();
     argv[0] = "mv"; argv[1] = "/src.txt";
     argv[2] = "/moved.txt"; argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     memfs_on_exit = after_file;
     mv_main(3, argv);
     return 0;
@@ -7776,7 +7776,7 @@ cat > "$TMP/libc_rm.c" <<'EOF'
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 void memfs_init(void);
 int rm_main(int argc, char *argv[]);
 int main(void) {
@@ -7787,20 +7787,20 @@ int main(void) {
     memfs_init();
     argv[0] = "rm"; argv[1] = "/src.txt";
     argv[2] = NULL;
-    kosaba_init(2, argv);
+    kosaba_init(2, argv, NULL);
     if (rm_main(2, argv) != 0) bad++;
     if (stat("/src.txt", &sb) == 0) bad++;
     optind = 1;
     argv[0] = "rm"; argv[1] = "-r"; argv[2] = "/d";
     argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     if (rm_main(3, argv) != 0) bad++;
     if (stat("/d", &sb) == 0) bad++;
     if (stat("/d/a.txt", &sb) == 0) bad++;
     optind = 1;
     argv[0] = "rm"; argv[1] = "-f";
     argv[2] = "/nonexistent"; argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     if (rm_main(3, argv) != 0) bad++;
     printf("rm bad=%d\n", bad);
     return 0;
@@ -7816,7 +7816,7 @@ cat > "$TMP/libc_mkdir.c" <<'EOF'
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 void memfs_init(void);
 int mkdir_main(int argc, char *argv[]);
 int main(void) {
@@ -7827,7 +7827,7 @@ int main(void) {
     memfs_init();
     argv[0] = "mkdir"; argv[1] = "-p";
     argv[2] = "/x/y/z"; argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     if (mkdir_main(3, argv) != 0) bad++;
     if (stat("/x/y/z", &sb) != 0) bad++;
     else if (!S_ISDIR(sb.st_mode)) bad++;
@@ -7835,7 +7835,7 @@ int main(void) {
     argv[0] = "mkdir"; argv[1] = "-m";
     argv[2] = "700"; argv[3] = "/secret";
     argv[4] = NULL;
-    kosaba_init(4, argv);
+    kosaba_init(4, argv, NULL);
     if (mkdir_main(4, argv) != 0) bad++;
     if (stat("/secret", &sb) != 0) bad++;
     else if ((sb.st_mode & 0777) != 0700) bad++;
@@ -7853,7 +7853,7 @@ cat > "$TMP/libc_rmdir.c" <<'EOF'
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 void memfs_init(void);
 int rmdir_main(int argc, char *argv[]);
 int main(void) {
@@ -7864,13 +7864,13 @@ int main(void) {
     memfs_init();
     argv[0] = "rmdir"; argv[1] = "/empty";
     argv[2] = NULL;
-    kosaba_init(2, argv);
+    kosaba_init(2, argv, NULL);
     if (rmdir_main(2, argv) != 0) bad++;
     if (stat("/empty", &sb) == 0) bad++;
     optind = 1;
     argv[0] = "rmdir"; argv[1] = "-p";
     argv[2] = "/p/q"; argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     if (rmdir_main(3, argv) != 0) bad++;
     if (stat("/p", &sb) == 0) bad++;
     printf("rmdir bad=%d\n", bad);
@@ -7888,7 +7888,7 @@ cat > "$TMP/libc_mvdir.c" <<'EOF'
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-void kosaba_init(int argc, char **argv);
+void kosaba_init(int argc, char **argv, char **envp);
 void memfs_init(void);
 extern void (*memfs_on_exit)(int);
 int mv_main(int argc, char *argv[]);
@@ -7918,7 +7918,7 @@ int main(void) {
     memfs_init();
     argv[0] = "mv"; argv[1] = "/d";
     argv[2] = "/f"; argv[3] = NULL;
-    kosaba_init(3, argv);
+    kosaba_init(3, argv, NULL);
     memfs_on_exit = after_dir;
     mv_main(3, argv);
     return 0;
@@ -8348,5 +8348,80 @@ echo "ok: locale: 単体テスト ($(grep -a 'ALL OK' "$TMP/locale_test.log" | h
 "$IWAC" -I libc userland/ports/wc/wc.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/wchar.c libc/getline.c libc/stat.c libc/fmt_scaled.c libc/malloc.c libc/kosaba_io.c > "$TMP/locale_wc.elf" || fail "locale: wc が訳せない"
 [ "$(head -c 4 "$TMP/locale_wc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "locale: wc の出力が ELF ではない"
 echo "ok: locale: wc の KosabaOS 向け ELF"
+
+
+# --- env: 環境変数 (environ 一族と env コマンド) ---
+# 設計は KosabaOS doc/env-design.md 段0・段1。
+# 単体テストを QEMU で回し、env コマンドの
+# KosabaOS 向け ELF が組めることまで確かめる
+# (実挙動は KosabaOS 側のシナリオ CE で見る)。
+echo "== env: 環境変数 =="
+cat > "$TMP/env_memio.c" <<'ENVEOF'
+#include <errno.h>
+#include <sys/mman.h>
+static void uart_putc(int c) {
+    while ((*0x10000005 & 32) == 0) {
+    }
+    *0x10000000 = c;
+}
+long write(int fd, void *buf, unsigned long count) {
+    char *src;
+    long i;
+    src = buf;
+    if (fd == 1 || fd == 2) {
+        for (i = 0; i < count; i++)
+            uart_putc(src[i]);
+    }
+    return count;
+}
+long read(int fd, void *buf, unsigned long count) { return 0; }
+int open(char *path, int flags, ...) { return -1; }
+int close(int fd) { return 0; }
+long lseek(int fd, long offset, int whence) { return -1; }
+void _exit(int status) {
+    char *msg;
+    int i;
+    msg = "[exit ";
+    for (i = 0; msg[i] != 0; i++)
+        uart_putc(msg[i]);
+    uart_putc('0' + status);
+    uart_putc(']');
+    uart_putc(10);
+    while (1) {
+    }
+}
+static long mmap_arena[65536];  /* 512KB */
+static long mmap_used;
+void *mmap(void *addr, unsigned long length, int prot,
+           int flags, int fd, long offset) {
+    long len;
+    long base;
+    long aligned;
+    if (addr != NULL || fd != -1 ||
+        !(flags & MAP_ANONYMOUS) || (flags & MAP_SHARED)) {
+        errno = EINVAL;
+        return MAP_FAILED;
+    }
+    len = (length + 4095) & (-4096);
+    base = (long)mmap_arena;
+    aligned = (base + mmap_used + 4095) & (-4096);
+    if (aligned + len > base + 524288) {
+        errno = ENOMEM;
+        return MAP_FAILED;
+    }
+    mmap_used = (aligned - base) + len;
+    return (void *)aligned;
+}
+int munmap(void *addr, unsigned long length) {
+    return 0;
+}
+ENVEOF
+"$IWAC" --bare -I libc test/env-test.c libc/env.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/locale.c libc/malloc.c "$TMP/env_memio.c" > "$TMP/env_test.bin" || fail "env: 単体テストが訳せない"
+run_qemu "$TMP/env_test.bin" "$TMP/env_test.log" grep 'ALL OK' 10
+grep -q 'ALL OK' "$TMP/env_test.log" || fail "env: 単体テストが失敗 ($(grep -a FAIL "$TMP/env_test.log" | head -1))"
+echo "ok: env: 単体テスト ($(grep -a 'ALL OK' "$TMP/env_test.log" | head -1))"
+"$IWAC" -I libc userland/own/env/env.c libc/env.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/kosaba_io.c > "$TMP/env.elf" || fail "env: env コマンドが訳せない"
+[ "$(head -c 4 "$TMP/env.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "env: env コマンドの出力が ELF ではない"
+echo "ok: env: env / printenv の KosabaOS 向け ELF"
 
 echo "PASS"

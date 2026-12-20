@@ -113,8 +113,28 @@ long strtoll(char *s, char **endptr, int base) {
     return strtol(s, endptr, base);
 }
 
-/* 環境変数はまだ無い (ls 移植の段0) */
+/* getenv はここに置く。environ の実体と
+ * setenv 一族は libc/env.c にあり、env.c を
+ * リンクしないプログラムでは environ が NULL
+ * のままなので、getenv は常に NULL を返す
+ * (従来の受け口と同じ振る舞い)。env.c を
+ * リンクすれば実体を読むようになる。
+ * getenv だけを分けたのは、ls のように読む
+ * だけの利用者が env.c 無しでもリンクできる
+ * ようにするためである */
 char *getenv(char *name) {
+    int i;
+    int j;
+    if (name == NULL || name[0] == 0 || environ == NULL)
+        return 0;
+    for (i = 0; environ[i] != NULL; i++) {
+        for (j = 0; name[j] != 0; j++) {
+            if (environ[i][j] != name[j])
+                break;
+        }
+        if (name[j] == 0 && environ[i][j] == 61)
+            return environ[i] + j + 1;
+    }
     return 0;
 }
 

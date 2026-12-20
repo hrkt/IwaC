@@ -1942,51 +1942,71 @@ static int gen_all(void) {
          * 通常の関数と同じく退避するので、呼び出しの作法
          * そのままで動く */
         /* main の引数 (v29): KosabaOS では入口の a0 に
-         * argc、a1 に argv が入って届く (OS の約束)。
+         * argc、a1 に argv、a2 に envp が入って届く
+         * (OS の約束。a2 は環境変数段0、2026-12-21。
+         * 古いカーネルでは a2 = 0 で、envp = NULL は
+         * 空の環境として扱う約束)。
          * 関数の作法でも引数は a0 から順なので、触らずに
          * main を呼べば main のプロローグが枠へ写す。
-         * ベアメタルでは引数の届け先が無いので、main に
-         * 引数があっても値は不定 (従来どおり) */
+         * ベアメタルでは引数の届け先が無いが、a2 だけは
+         * 0 にして envp = NULL (空の環境) として届く
+         * 形にする (argc / argv は従来どおり不定) */
+        if (!target_kosaba)
+            asm_push(OP_ADDI, REG_A2, REG_ZERO, 0, 0);
         if (target_kosaba) {
-            /* kosaba_init の約束 (v78): プログラムが
-             * kosaba_init(argc, argv) を持っていれば、
-             * main の前に1回呼ぶ。libc のスタート
-             * アップ (__progname への argv[0] の
-             * 設定など) の置き場所。argc / argv は
-             * main にも要るので退避してから呼ぶ。
-             * 分割コンパイルで定義が別ファイルに
-             * ある形はまだ扱わない (kosaba_flush の
-             * callopt の一般化が要る) */
-            int init_f = -1;
-            for (int f = 0; f < nfunc; f++) {
-                if (!func_has_body[f])
-                    continue;
-                if (func_name_len[f] != 11)
-                    continue;
-                if (func_names[f * 32 + 0] == 'k' &&
-                    func_names[f * 32 + 1] == 'o' &&
-                    func_names[f * 32 + 2] == 's' &&
-                    func_names[f * 32 + 3] == 'a' &&
-                    func_names[f * 32 + 4] == 'b' &&
-                    func_names[f * 32 + 5] == 'a' &&
-                    func_names[f * 32 + 6] == '_' &&
-                    func_names[f * 32 + 7] == 'i' &&
-                    func_names[f * 32 + 8] == 'n' &&
-                    func_names[f * 32 + 9] == 'i' &&
-                    func_names[f * 32 + 10] == 't') {
-                    init_f = f;
-                    break;
+            /* スタートアップの約束 (v78、環境変数段0で
+             * 拡張): プログラムが kosaba_init(argc, argv,
+             * envp) (libc/err.c。__progname の設定) や
+             * __kosaba_env_start(argc, argv, envp)
+             * (libc/env.c。environ の初期化) を持って
+             * いれば、main の前にこの順で1回ずつ呼ぶ。
+             * env.c を分けたのは、environ を使わない
+             * プログラムまで太らせないためである
+             * (mv の翻訳単位がノード数上限に当たった)。
+             * env.c が無ければ environ は NULL のままで、
+             * 子起動はカーネルの起動時環境引き継ぎに
+             * 落ちる。argc / argv / envp は main にも
+             * 要るので退避してから呼ぶ。古い
+             * kosaba_init(argc, argv) の定義が残って
+             * いても、引数が1つ多い呼び出しはレジスタ
+             * 渡しでは壊れない。分割コンパイルで定義が
+             * 別ファイルにある形はまだ扱わない
+             * (kosaba_flush の callopt の一般化が要る) */
+            char *hook_names[2];
+            hook_names[0] = "kosaba_init";
+            hook_names[1] = "__kosaba_env_start";
+            for (int h = 0; h < 2; h++) {
+                int hook_f = -1;
+                int hook_len = 0;
+                while (hook_names[h][hook_len] != 0)
+                    hook_len++;
+                for (int f = 0; f < nfunc; f++) {
+                    int same = 1;
+                    if (!func_has_body[f])
+                        continue;
+                    if (func_name_len[f] != hook_len)
+                        continue;
+                    for (int k = 0; k < hook_len; k++)
+                        if (func_names[f * 32 + k] !=
+                            hook_names[h][k])
+                            same = 0;
+                    if (same) {
+                        hook_f = f;
+                        break;
+                    }
                 }
-            }
-            if (init_f >= 0) {
-                asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
-                asm_push(OP_SD, 0, REG_SP, REG_A0, 0);
-                asm_push(OP_SD, 0, REG_SP, REG_A1, 8);
-                asm_push(OP_JAL, REG_RA, 0, 0,
-                         -(init_f + 1));
-                asm_push(OP_LD, REG_A0, REG_SP, 0, 0);
-                asm_push(OP_LD, REG_A1, REG_SP, 0, 8);
-                asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
+                if (hook_f >= 0) {
+                    asm_push(OP_ADDI, REG_SP, REG_SP, 0, -32);
+                    asm_push(OP_SD, 0, REG_SP, REG_A0, 0);
+                    asm_push(OP_SD, 0, REG_SP, REG_A1, 8);
+                    asm_push(OP_SD, 0, REG_SP, REG_A2, 16);
+                    asm_push(OP_JAL, REG_RA, 0, 0,
+                             -(hook_f + 1));
+                    asm_push(OP_LD, REG_A0, REG_SP, 0, 0);
+                    asm_push(OP_LD, REG_A1, REG_SP, 0, 8);
+                    asm_push(OP_LD, REG_A2, REG_SP, 0, 16);
+                    asm_push(OP_ADDI, REG_SP, REG_SP, 0, 32);
+                }
             }
         }
         asm_push(OP_JAL, REG_RA, 0, 0, -(prog_main + 1));

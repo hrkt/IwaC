@@ -212,7 +212,7 @@ static char *query_all(void) {
 }
 
 /* ISO C setlocale。locale が NULL なら問い合わせ、
- * 空文字列なら環境から (環境変数の実体が無い間は
+ * 空文字列なら環境から (locale 接続段2までは
  * C.UTF-8。自前判断)。未知の名前は NULL を返し
  * 現在値を変えない */
 char *setlocale(int category, char *locale) {
