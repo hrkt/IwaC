@@ -36,10 +36,10 @@
  * これは「コンパイルされる側のプログラム」のための機能。
  * ================================================================ */
 
-char *def_names;    /* cap_defs 行 x 32 (平らに確保、v65) */
-int *def_name_len;
-char *def_text;     /* cap_defs 行 x 512 (平らに確保、v65) */
-int *def_text_len;
+static char *def_names;    /* cap_defs 行 x 32 (平らに確保、v65) */
+static int *def_name_len;
+static char *def_text;     /* cap_defs 行 x 512 (平らに確保、v65) */
+static int *def_text_len;
 static int *def_nparams;   /* -1 = オブジェクト形式、0 以上 = 関数マクロの引数数 */
 static char *def_params;   /* cap_defs 行 x 8 引数 x 32 */
 static int *def_param_len; /* cap_defs 行 x 8 */
@@ -54,7 +54,7 @@ char *exp_buf;  /* cap_src バイト (v65) */
 static char *inc_arena;  /* cap_inc バイト (v65)。宣言は
                          * 確保関数より前に要るのでここに置く */
 int exp_len;
-int exp_failed;
+static int exp_failed;
 
 /* 「#define は N 個までです」の文面 (上限は実行時なので
  * 確保時に cap から組み立てる) */
@@ -123,7 +123,7 @@ int alloc_preproc_tables(void) {
 }
 
 /* 名前 (場所と長さで渡す) の define があればその番号、無ければ -1 */
-int find_define(char *name, int len) {
+static int find_define(char *name, int len) {
     for (int i = 0; i < ndef; i++) {
         if (def_name_len[i] != len)
             continue;
@@ -138,7 +138,7 @@ int find_define(char *name, int len) {
 
 /* define を1つ登録する。重なり・上限・長さのエラーは
  * errmsg を置いて 0 を返す */
-int add_define(char *name, int nlen, char *text, int tlen) {
+static int add_define(char *name, int nlen, char *text, int tlen) {
     if (nlen > 31) {
         errmsg = "#define の名前が長すぎます";
         return 0;
@@ -180,7 +180,7 @@ int add_define(char *name, int nlen, char *text, int tlen) {
 
 /* src の位置 p の単語が kw (長さ kwlen) と同じか。
  * 後ろに識別子の文字が続いていたら別の単語として扱う */
-int kw_eq(char *src, int p, char *kw, int kwlen) {
+static int kw_eq(char *src, int p, char *kw, int kwlen) {
     for (int k = 0; k < kwlen; k++)
         if (src[p + k] != kw[k])
             return 0;
@@ -189,18 +189,18 @@ int kw_eq(char *src, int p, char *kw, int kwlen) {
 
 /* 条件付きコンパイル (v18) の状態。段ごとに「いまの枝が
  * 有効か」「有効な枝が既に来たか」「#else を見たか」を持つ */
-int cond_on[32];
-int cond_taken[32];
-int cond_else[32];
-int cond_n;
+static int cond_on[32];
+static int cond_taken[32];
+static int cond_else[32];
+static int cond_n;
 
 /* 全段を通して、いま有効な範囲の中にいるか */
-int cond_active(void) {
+static int cond_active(void) {
     return cond_n == 0 || cond_on[cond_n - 1];
 }
 
 /* 展開先へ1文字書く (あふれたら印だけ付ける) */
-void exp_ch(char c) {
+static void exp_ch(char c) {
     if (exp_len >= cap_src - 1) {
         exp_failed = 1;
         return;
@@ -208,7 +208,7 @@ void exp_ch(char c) {
     exp_buf[exp_len++] = c;
 }
 
-void exp_str(char *s, int len) {
+static void exp_str(char *s, int len) {
     for (int i = 0; i < len; i++)
         exp_ch(s[i]);
 }

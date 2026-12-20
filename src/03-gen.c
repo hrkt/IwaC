@@ -1,4 +1,8 @@
 #include "iwac.h"
+static int gen_call_args(int arg, int f, int sig);
+static void emit_scale_r(int reg, int esize);
+static void emit_add_step(int dst, int src, int step);
+static int gen_push_args_b(int arg, int sig, int ai);
 
 /* ================================================================
  * 第2層 gen: AST → 命令列
@@ -265,7 +269,7 @@ int emit_branch(int op, int rs1, int rs2) {
 
 /* 「t1 が 0 なら飛ぶ」条件分岐を置く (emit_branch の
  * 特殊形。戻り値の意味は同じ) */
-int emit_beq_t1z(void) {
+static int emit_beq_t1z(void) {
     return emit_branch(OP_BEQ, REG_T1, REG_ZERO);
 }
 
@@ -420,7 +424,7 @@ int var_frame_off(int var) {
     return var_slot[var] * 8 - func_frame_size(var_owner[var]);
 }
 
-unsigned int var_global_addr(int var) {
+static unsigned int var_global_addr(int var) {
     return globals_base + (unsigned int)var_slot[var] * 8u;
 }
 
@@ -495,7 +499,7 @@ int obj_flush_site;    /* 入口の kosaba_flush
  * 別の小さな表に分ける (値そのものを持つ) */
 int RLOC_STR = 1;
 int RLOC_VAR = 2;
-int RLOC_ARR = 3;
+static int RLOC_ARR = 3;
 int RLOC_FUNC = 4;  /* 関数 (添字 = 関数番号、v44) */
 int *obj_reloc_site;
 int *obj_reloc_kind;
@@ -899,7 +903,7 @@ int deref_etype(int addr) {
 
 /* メモリ読みの命令: 幅つきは幅の命令、要素の
  * 1バイトは lbu、それ以外は ld */
-int mem_load_op(int et) {
+static int mem_load_op(int et) {
     if (et & 32) {
         if ((et & 15) == 2)
             return (et & 16) ? OP_LHU : OP_LH;
@@ -1153,7 +1157,7 @@ void gen_store_var(int var, int reg, int value_et) {
 /* *式 の相手が関数ポインタそのものか (v44): 関数
  * ポインタの * は関数そのものを指す (C と同じ) ので、
  * メモリの読み出しは起きず、住所がそのまま値になる */
-int deref_is_funcptr(int node) {
+static int deref_is_funcptr(int node) {
     int o = node_lhs[node];
     int k = node_kind[o];
     if (k == NODE_FADDR)
@@ -1292,7 +1296,7 @@ int gen_b_call(int node, int mode);
  * 呼ぶ。再帰が右の引数から戻るたびに減っていく。
  * 引数の式の中の入れ子の呼び出しが上書きするので、
  * 値を取るたびに控え直す (gen_call_args の中身参照) */
-int call_args_idx;
+static int call_args_idx;
 
 /* 式の AST から命令列を作る。結果は t1 に残る約束。
  * 失敗したら 0 を返す (理由は errmsg)。
@@ -1467,7 +1471,7 @@ void type_node(int node) {
  * 関数ポインタ、または関数ポインタへのポインタのとき、
  * その署名番号 + 1 を返す。関係なければ 0。代入や
  * 引数の受け渡しの照合に使う */
-int value_fsig(int node) {
+static int value_fsig(int node) {
     int k = node_kind[node];
     if (k == NODE_VAR)
         return var_fsig[node_val[node]];
@@ -1575,7 +1579,7 @@ int value_struct(int node) {
  * +1 符号化) が分かっていて、渡す側のタグも分かって
  * いるのに食い違うときだけ止める (check_fsig と同じ
  * 方針) */
-int check_struct(int want, int expr) {
+static int check_struct(int want, int expr) {
     if (want == 0)
         return 1;
     int got = value_struct(expr);
@@ -1613,7 +1617,7 @@ int arg_slots(int sig, int i) {
 }
 
 /* 引数領域の全スロット数 (sret のスロットを含む、v45) */
-int call_total_slots(int sig) {
+static int call_total_slots(int sig) {
     int n = sig_ret_struct[sig] > 0 &&
             sig_ret_plevel[sig] == 0 ? 1 : 0;
     for (int i = 0; i < sig_nparams[sig]; i++)
@@ -2917,7 +2921,7 @@ int fp_operand_is_ptr(int node);
  * そのものは変えない)。f は関数の番号 (本体のある
  * 関数だけ引数の型が分かる)、sig は署名の番号。
  * どちらも無ければ変換しない */
-int gen_call_args(int arg, int f, int sig) {
+static int gen_call_args(int arg, int f, int sig) {
     if (arg < 0)
         return 1;  /* 積み終わり */
     if (!gen_call_args(node_next[arg], f, sig))
@@ -2959,7 +2963,7 @@ int gen_call_args(int arg, int f, int sig) {
  * 定数との乗算 (v45 で一般化: 以前は 2 / 4 / 8 しか
  * 扱っておらず、16バイトの構造体の配列などで
  * 添字が倍にならなかった)。乗算の下書きは a0 */
-void emit_scale_r(int reg, int esize) {
+static void emit_scale_r(int reg, int esize) {
     if (esize <= 1)
         return;
     int shift = 0;
@@ -2986,7 +2990,7 @@ void emit_scale(int esize) {
  * の歩幅用)。即値に収まれば addi、収まらなければ
  * 定数を a0 に作って加減する。dst が a0 のときは
  * 定数を a0 に作ってから src と合わせるので壊れない */
-void emit_add_step(int dst, int src, int step) {
+static void emit_add_step(int dst, int src, int step) {
     if (step >= -2048 && step <= 2047) {
         asm_push(OP_ADDI, dst, src, 0, step);
     } else if (step > 0) {
@@ -3592,7 +3596,7 @@ int gen_struct_copy_rhs(int rhs, int tag) {
 /* 構造体の値渡しの引数を積む (v45): 住所を作り、
  * スロットを逆順に積む (積み終わるとスロット0が
  * 一番下、つまり受け側の fp から見て先頭に来る) */
-int gen_push_struct_arg(int node) {
+static int gen_push_struct_arg(int node) {
     if (!gen_lvalue_addr(node))
         return 0;
     int n = struct_slots(value_struct(node));
@@ -3615,7 +3619,7 @@ int gen_push_struct_arg(int node) {
 /* B 方式の引数の並びを積む (v45): gen_call_args と
  * 同じく右の引数から積む。構造体の引数はスロット
  * ごとに、スカラは値そのものを積む */
-int gen_push_args_b(int arg, int sig, int ai) {
+static int gen_push_args_b(int arg, int sig, int ai) {
     if (arg < 0)
         return 1;
     if (!gen_push_args_b(node_next[arg], sig, ai + 1))

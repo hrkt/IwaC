@@ -6,7 +6,7 @@
  * ================================================================ */
 
 /* 文字列が同じかどうか (道具。#define の展開でも使う) */
-int str_eq(char *a, char *b) {
+static int str_eq(char *a, char *b) {
     int i = 0;
     while (a[i] != '\0' && a[i] == b[i])
         i++;
@@ -19,7 +19,7 @@ int str_eq(char *a, char *b) {
 static int stats_mode;
 
 /* 非負の整数を10進で fd に書く */
-void print_dec(int fd, int n) {
+static void print_dec(int fd, int n) {
     char buf[16];
     int i = 0;
     if (n == 0) {
@@ -42,7 +42,7 @@ void print_dec(int fd, int n) {
 
 /* 使用量を1行ずつ出す。test.sh の容量レポートが
  * 「stats <名前> <数>」の形で拾う */
-void stats_line(char *name, int n) {
+static void stats_line(char *name, int n) {
     print_str(2, "stats ");
     print_str(2, name);
     print_str(2, " ");
@@ -108,7 +108,7 @@ static int preset_by_name(char *s) {
     return -1;
 }
 
-void print_stats(int src_len) {
+static void print_stats(int src_len) {
     stats_line("src", src_len);
     stats_line("exp", exp_len);
     stats_line("nodes", nnode);

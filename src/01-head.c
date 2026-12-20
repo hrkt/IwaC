@@ -1,4 +1,7 @@
 #include "iwac.h"
+long write(int fd, char *buf, long len);
+void *malloc(long n);
+void free(void *p);
 
 /* iwac -- Cコンパイラのサブセット (v46)
  *
@@ -1206,7 +1209,7 @@ int PRESET_SHIRASU = 0;
 int PRESET_FRAG = 1;
 int PRESET_STD = 2;
 int PRESET_BIG = 3;
-int caps_preset = 2;  /* 効いているプリセット */
+static int caps_preset = 2;  /* 効いているプリセット */
 
 /* 確保の帳簿: xalloc の戻り値を全部記録する。
  * 自動適合の再試行と一時領域の解放を、後ろ向き
