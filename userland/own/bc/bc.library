@@ -1,0 +1,187 @@
+/* bc.library -- bc -l math library
+ *
+ * POSIX bc -l functions s/c/a/l/e, written in
+ * bc itself from textbook series expansions.
+ * j (Bessel) is not included in stage 1;
+ * see man bc.  Each function saves and restores
+ * the scale register, computes with guard
+ * digits, and returns a value whose scale is
+ * the scale at call time.  This file is the
+ * canonical copy; the bc command embeds the
+ * same text so -l works without the file.
+ * It may also be installed as
+ * /usr/share/bc.library and loaded by hand.
+ */
+
+define e(x) {
+    auto o, t, a, b, n, q
+    o = scale
+    t = o + 15
+    if (t > 100000) t = 100000
+    scale = t
+    if (x < 0) {
+        a = e(-x)
+        scale = o
+        return (1 / a)
+    }
+    q = 1 / 10 ^ (o + 12)
+    a = 1
+    b = 1
+    n = 1
+    while (1) {
+        b = b * x / n
+        a = a + b
+        n = n + 1
+        if (b < q || b == 0) break
+    }
+    scale = o
+    return (a / 1)
+}
+
+define l(x) {
+    auto o, t, v, n, z, a, b, c, d, f, g, q
+    if (x <= 0) {
+        "l: argument must be positive\n"
+        return (1 / 0)
+    }
+    o = scale
+    t = o + 25
+    if (t > 100000) t = 100000
+    scale = t
+    q = 1 / 10 ^ (o + 12)
+    v = x
+    n = 0
+    while (v > 1.5 || v < .66666666666666666666) {
+        v = sqrt(v)
+        n = n + 1
+    }
+    z = (v - 1) / (v + 1)
+    a = z
+    b = z
+    c = z * z
+    d = 1
+    while (1) {
+        b = b * c
+        d = d + 2
+        f = b / d
+        a = a + f
+        g = f
+        if (g < 0) g = -g
+        if (g < q || f == 0) break
+    }
+    a = a * 2
+    while (n > 0) {
+        a = a * 2
+        n = n - 1
+    }
+    scale = o
+    return (a / 1)
+}
+
+define a(x) {
+    auto o, t, v, n, a, b, c, d, f, g, h, q
+    o = scale
+    t = o + 20
+    if (t > 100000) t = 100000
+    scale = t
+    q = 1 / 10 ^ (o + 12)
+    v = x
+    n = 0
+    while (v > .2 || v < -.2) {
+        v = v / (1 + sqrt(1 + v * v))
+        n = n + 1
+    }
+    a = v
+    b = v
+    c = v * v
+    d = 1
+    g = -1
+    while (1) {
+        b = b * c
+        d = d + 2
+        f = b / d
+        a = a + g * f
+        h = f
+        if (h < 0) h = -h
+        if (h < q || f == 0) break
+        g = -g
+    }
+    while (n > 0) {
+        a = a * 2
+        n = n - 1
+    }
+    scale = o
+    return (a / 1)
+}
+
+define s(x) {
+    auto o, t, p, v, k, r, a, b, c, n, f, g, q
+    if (length(x) + scale + 20 > 100000) {
+        "s: argument too large\n"
+        return (1 / 0)
+    }
+    o = scale
+    t = o + 20 + length(x)
+    scale = t
+    q = 1 / 10 ^ (o + 12)
+    p = 4 * a(1)
+    v = x
+    scale = 0
+    k = v / (2 * p)
+    scale = t
+    r = v - k * 2 * p
+    if (r > p) r = r - 2 * p
+    if (r < -p) r = r + 2 * p
+    a = r
+    b = r
+    c = r * r
+    n = 1
+    g = -1
+    while (1) {
+        b = b * c / ((n + 1) * (n + 2))
+        n = n + 2
+        a = a + g * b
+        f = b
+        if (f < 0) f = -f
+        if (f < q || b == 0) break
+        g = -g
+    }
+    scale = o
+    return (a / 1)
+}
+
+define c(x) {
+    auto o, t, p, v, k, r, a, b, c, n, f, g, q
+    if (length(x) + scale + 20 > 100000) {
+        "c: argument too large\n"
+        return (1 / 0)
+    }
+    o = scale
+    t = o + 20 + length(x)
+    scale = t
+    q = 1 / 10 ^ (o + 12)
+    p = 4 * a(1)
+    v = x
+    scale = 0
+    k = v / (2 * p)
+    scale = t
+    r = v - k * 2 * p
+    if (r > p) r = r - 2 * p
+    if (r < -p) r = r + 2 * p
+    a = 1
+    b = 1
+    c = r * r
+    n = 0
+    g = -1
+    while (1) {
+        b = b * c / ((n + 1) * (n + 2))
+        n = n + 2
+        a = a + g * b
+        f = b
+        if (f < 0) f = -f
+        if (f < q || b == 0) break
+        g = -g
+    }
+    scale = o
+    return (a / 1)
+}
