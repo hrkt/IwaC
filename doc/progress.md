@@ -1,3 +1,15 @@
+## 2026-12-21: Berkeley DB 1.85 コンパイル実測 (メモのみ)
+
+Berkeley DB が iwac でコンパイルできるかを
+実測し、doc/bdb-probe.md に残した。対象は
+1.85 (BSD ライセンス、OpenBSD libc の db(3)
+がそのもの。現行 18.x は AGPL v3 で対象外)。
+規模の壁は無く、壁はプリプロセッサ
+(defined() の複合、#undef) → 言語の小物 →
+K&R 定義の ANSI 化 → libc の口 (uio、mmap
+書き戻し、fsync、ftruncate) の順。メモのみ・
+未実装で、再開と言うまで持ち出さない。
+
 ## 2026-12-21: cat / head を最新版へ差し替え
 
 cat は OpenBSD bin/cat/cat.c v1.34、head は
