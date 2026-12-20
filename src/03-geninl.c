@@ -45,7 +45,7 @@ static int *inl_base;   /* 複製変数の先頭 (引数・
                              * ローカルをスロット順) */
 static int *inl_result; /* 戻り値変数の番号 */
 static int *inl_body;   /* 複製した本体の先頭 */
-static int inl_ninst;       /* 展開の数 */
+int inl_ninst;       /* 展開の数 */
 /* 展開の上限はファイルごと (呼び出し側の定義
  * ファイル): 一括コンパイルで前のファイルが
  * 上限を使い切ると、後ろのファイルの展開が
@@ -94,7 +94,7 @@ static int *inl_usedarr; /* 呼び出し側ごとの複製
 
 /* インライン層の表の確保 (v65)。main の setup_tables
  * から。展開の表は cap_inls、関数ごとの印は cap_funcs */
-static int alloc_inl_tables(void) {
+int alloc_inl_tables(void) {
     inl_node = (int *)xalloc((long)cap_inls * 4);
     inl_base = (int *)xalloc((long)cap_inls * 4);
     inl_result = (int *)xalloc((long)cap_inls * 4);
@@ -133,22 +133,22 @@ static int clone_fail;      /* 複製が上限で止まった */
 static int map_src[3][40];  /* 変数の付け替え表 (深さごと) */
 static int map_dst[3][40];
 static char map_n[3];
-static int inl_depth;       /* 生成中: 展開の深さ */
-static int inl_ret_var[16]; /* 生成中: 戻り値変数 */
-static int inl_patch_head[16]; /* 生成中: 終端への跳躍 */
+int inl_depth;       /* 生成中: 展開の深さ */
+int inl_ret_var[16]; /* 生成中: 戻り値変数 */
+int inl_patch_head[16]; /* 生成中: 終端への跳躍 */
 
 static int inl_create(int node, int g, int depth,
                       int result_override);
 static int inl_eligible(int g);
-static int inline_find(int node);
-static int call_b_mode(int sig);
-static void apply_patches(int head, int target);
-static int gen_value_as(int node, int dst);
-static int gen_stmt(int node);
-static void type_list(int head);
-static void gen_load_var(int reg, int var);
-static void gen_store_var(int var, int reg, int value_et);
-static void emit_canon(int et);
+int inline_find(int node);
+int call_b_mode(int sig);
+void apply_patches(int head, int target);
+int gen_value_as(int node, int dst);
+int gen_stmt(int node);
+void type_list(int head);
+void gen_load_var(int reg, int var);
+void gen_store_var(int var, int reg, int value_et);
+void emit_canon(int et);
 
 /* 関数 f のローカル枠数を、計画で増える前に控える。
  * 被呼び側の変数を数えるときはこの控えを使う
@@ -790,7 +790,7 @@ static void inl_compute_prefix(void) {
         inl_shared_base = inl_file_orig[0];
 }
 
-static void inline_plan_all(void) {
+void inline_plan_all(void) {
     if (inl_all_done)
         return;
     inl_all_done = 1;
@@ -808,7 +808,7 @@ static void inline_plan_all(void) {
  * 経ない経路のための単体計画 (func_reg_plan の
  * 頭で呼ぶ: 複製変数の分だけ func_nlocals が
  * 増えるので、フレームが決まる前に走らせる) */
-static void inline_plan(int f) {
+void inline_plan(int f) {
     if (f < 0 || inl_done[f])
         return;
     inl_done[f] = 1;
@@ -822,7 +822,7 @@ static void inline_plan(int f) {
 /* 呼び出しノードの展開を探す (無ければ -1)。
  * 生成中の展開が深すぎるとき (引数の中の呼び出しが
  * 重なったとき) も -1: 通常の呼び出しに落とす */
-static int inline_find(int node) {
+int inline_find(int node) {
     if (inl_depth >= 16)
         return -1;
     for (int i = 0; i < inl_ninst; i++) {
@@ -852,7 +852,7 @@ static int inl_bound_var(int ie, int ai) {
  * (引数は単なる変数読みで、本体が直接その変数を
  * 見る)。引数変数は複製のスロット順で、直結された
  * 分は詰めて並ぶ */
-static int gen_inline_call(int node, int ie) {
+int gen_inline_call(int node, int ie) {
     int g = node_val[node];
     int cursor = inl_base[ie];
     int ai = 0;

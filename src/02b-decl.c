@@ -21,7 +21,7 @@
 static char econ_big_msg[64];
 static char arrpool_big_msg[80];
 
-static int parse_stmt_list(int in_brace) {
+int parse_stmt_list(int in_brace) {
     int head = -1;
     int tail = -1;
     for (;;) {
@@ -419,7 +419,7 @@ static int parse_stmt_list(int in_brace) {
  * 文字列の住所で、生成のときに決まる)、0 = 定数でない。
  * v46 で 4 = 浮動小数点のリテラル (*out にビット
  * パターン) が加わった */
-static int eval_const(int node, long *out) {
+int eval_const(int node, long *out) {
     int k = node_kind[node];
     if (k == NODE_FADDR) {
         /* 関数の住所 (v44): 値は関数番号、種別は 3 */
@@ -528,7 +528,7 @@ int struct_def_no_semi;  /* typedef 内の定義では ; を読まない */
  * ファイルの範囲でだけ呼ばれる (振り分けは
  * parse_stmt_list)。名簿に登録するだけで、
  * ノードは作らない。成功したら 0、失敗は -1 */
-static int parse_typedef(void) {
+int parse_typedef(void) {
     if (!parse_ident())  /* "typedef" 自体を読み直す */
         return -1;
     skip_spaces();
@@ -685,7 +685,7 @@ static int parse_typedef(void) {
  * メンバ (doc/enum-union.md)。同じタグの再定義は、
  * 構成が完全に同じなら受ける (分割コンパイルで
  * 共有ファイルが重なるため)。成功したら 0、失敗は -1 */
-static int parse_struct_def(void) {
+int parse_struct_def(void) {
     if (!parse_ident())  /* "struct" / "union" 自体を
                           * 読み直す */
         return -1;
@@ -1015,7 +1015,7 @@ static int parse_struct_def(void) {
  * 比べる。列挙子単体は、同名・別値の登録だけが
  * エラーで、同名・同値は並べて登録する (タグの
  * 並びを連続に保つため)。成功したら 0、失敗は -1 */
-static int parse_enum_def(void) {
+int parse_enum_def(void) {
     if (!parse_ident())  /* "enum" 自体を読み直す */
         return -1;
     skip_spaces();
@@ -1162,7 +1162,7 @@ static int parse_enum_def(void) {
  * 要素にもなるので、式の木を作っていたらノード表
  * が溢れる)。読めるのは符号つきの10進数・16進数・
  * 文字リテラルだけ。成功したら 1、失敗は 0 */
-static int parse_init_const(long *out) {
+int parse_init_const(long *out) {
     skip_spaces();
     int neg = 0;
     if (*cur == '-') {
@@ -1278,7 +1278,7 @@ static int parse_init_const(long *out) {
  * 値は値プールへ来た順に足し、読んだ要素数を返す
  * (失敗は -1)。行ごとの { } は入れ子で呼んで
  * 平らに読む (2次元の書き方の吸収) */
-static int parse_init_values(void) {
+int parse_init_values(void) {
     int count = 0;
     skip_spaces();
     if (*cur == '}') {
@@ -1329,7 +1329,7 @@ static int parse_init_values(void) {
  * 名簿に載せて初期値を結び付ける。rows が -1 なら
  * 大きさの省略で、要素数から決める (2次元は
  * 1次元目だけ)。成功したら宣言ノード、失敗は -1 */
-static int parse_array_init(char *name, int len, int rows, int cols,
+int parse_array_init(char *name, int len, int rows, int cols,
                             int esize, int etype, int strct,
                             int plevel) {
     int start = arr_init_used;
@@ -1430,7 +1430,7 @@ static int parse_array_init(char *name, int len, int rows, int cols,
  * に控える。末尾の扱いは parse_array_init と同じ
  * 約束だが、関数参照のある要素は「0 でない」もの
  * として数える (住所が入るので実体が届く) */
-static int parse_funcptr_array_init(char *name, int len,
+int parse_funcptr_array_init(char *name, int len,
                                     int rows, int cols,
                                     int sig) {
     if (cols > 0) {
@@ -1547,17 +1547,17 @@ static int parse_funcptr_array_init(char *name, int len,
  * 省略は受けない)。基底 (base) は変数やメンバを表す
  * ノードで、代入文の並びは node_next の鎖で繋ぎ、
  * 末尾のノードを返す (失敗は -1) */
-static int parse_struct_init(int base, int tag, int tail);
-static int parse_member_init(int base, int mi, int tail);
-static int parse_array_member_init(int base, int mi, int tail);
-static int parse_string_member_init(int base, int mi, int tail);
-static int parse_elem_init(int base, int mi, int idx, int tail);
-static int init_zero_struct(int base, int tag, int tail);
-static int init_zero_member(int base, int mi, int tail);
-static int init_zero_elem(int base, int mi, int idx, int tail);
+int parse_struct_init(int base, int tag, int tail);
+int parse_member_init(int base, int mi, int tail);
+int parse_array_member_init(int base, int mi, int tail);
+int parse_string_member_init(int base, int mi, int tail);
+int parse_elem_init(int base, int mi, int idx, int tail);
+int init_zero_struct(int base, int tag, int tail);
+int init_zero_member(int base, int mi, int tail);
+int init_zero_elem(int base, int mi, int idx, int tail);
 
 /* 代入文を1つ鎖の末尾に足し、新しい末尾を返す */
-static int init_chain_store(int tail, int elem, int val) {
+int init_chain_store(int tail, int elem, int val) {
     int st = new_node(NODE_ELEM_STORE, 0, elem, val);
     if (st < 0)
         return -1;
@@ -1565,7 +1565,7 @@ static int init_chain_store(int tail, int elem, int val) {
     return st;
 }
 
-static int parse_struct_init(int base, int tag, int tail) {
+int parse_struct_init(int base, int tag, int tail) {
     cur++;  /* '{' を消費 (呼び側で確認済み) */
     int nmem = stag_mcount[tag];
     int first = stag_mfirst[tag];
@@ -1624,7 +1624,7 @@ static int parse_struct_init(int base, int tag, int tail) {
     return tail;
 }
 
-static int parse_member_init(int base, int mi, int tail) {
+int parse_member_init(int base, int mi, int tail) {
     skip_spaces();
     if (smem_count[mi] > 0) {
         /* 配列メンバ: { } か、char の配列なら文字列 */
@@ -1656,7 +1656,7 @@ static int parse_member_init(int base, int mi, int tail) {
     return init_chain_store(tail, elem, expr);
 }
 
-static int parse_array_member_init(int base, int mi, int tail) {
+int parse_array_member_init(int base, int mi, int tail) {
     cur++;  /* '{' を消費 */
     int n = smem_count[mi];
     int i = 0;
@@ -1704,7 +1704,7 @@ static int parse_array_member_init(int base, int mi, int tail) {
     return tail;
 }
 
-static int parse_string_member_init(int base, int mi, int tail) {
+int parse_string_member_init(int base, int mi, int tail) {
     int s = parse_string_node();
     if (s < 0)
         return -1;
@@ -1740,7 +1740,7 @@ static int parse_string_member_init(int base, int mi, int tail) {
     return tail;
 }
 
-static int parse_elem_init(int base, int mi, int idx, int tail) {
+int parse_elem_init(int base, int mi, int idx, int tail) {
     skip_spaces();
     int inum = new_node(NODE_NUM, idx, 0, 0);
     if (inum < 0)
@@ -1762,7 +1762,7 @@ static int parse_elem_init(int base, int mi, int idx, int tail) {
     return init_chain_store(tail, ebase, expr);
 }
 
-static int init_zero_struct(int base, int tag, int tail) {
+int init_zero_struct(int base, int tag, int tail) {
     int nmem = stag_mcount[tag];
     int first = stag_mfirst[tag];
     for (int j = 0; j < nmem; j++) {
@@ -1773,7 +1773,7 @@ static int init_zero_struct(int base, int tag, int tail) {
     return tail;
 }
 
-static int init_zero_member(int base, int mi, int tail) {
+int init_zero_member(int base, int mi, int tail) {
     if (smem_count[mi] > 0) {
         for (int j = 0; j < smem_count[mi]; j++) {
             tail = init_zero_elem(base, mi, j, tail);
@@ -1798,7 +1798,7 @@ static int init_zero_member(int base, int mi, int tail) {
     return init_chain_store(tail, elem, zero);
 }
 
-static int init_zero_elem(int base, int mi, int idx, int tail) {
+int init_zero_elem(int base, int mi, int idx, int tail) {
     int inum = new_node(NODE_NUM, idx, 0, 0);
     if (inum < 0)
         return -1;
@@ -1869,7 +1869,7 @@ static int *sl_scope;  /* 宣言時のスコープ深さ (v73)。
 
 
 /* 宣言層の表の確保 (v65)。main の setup_tables から */
-static int alloc_decl_tables(void) {
+int alloc_decl_tables(void) {
     msg_num(econ_big_msg, "列挙子は", cap_econ, "個までです");
     msg_num(arrpool_big_msg, "配列の初期化子が多すぎます (合計",
             cap_arrpool, "要素まで)");
@@ -1884,7 +1884,7 @@ static int alloc_decl_tables(void) {
         return 0;
     return 1;
 }
-static int nsl;
+int nsl;
 
 /* 見えている最も内側のものを返す (v73)。
  * 見つけた深さは sl_found_depth に置く */
@@ -1957,7 +1957,7 @@ void sl_reset(void) {
     nsl = 0;
 }
 
-static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
+int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
                              int ret_fs, int *sig_out);
 
 /* 関数ポインタの宣言子を読む (v44、設計は
@@ -2014,7 +2014,7 @@ int parse_fptr_decl(int ret_et, int ret_pl, int ret_st,
  * 引数の '(' の位置。(void) は引数なし、() だけの形
  * (型を書かない宣言) は断る。引数の名前はあっても
  * 捨てる。署名を引いて *sig_out に入れる */
-static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
+int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
                              int ret_fs, int *sig_out) {
     int pet[8];
     int ppl[8];
@@ -2497,7 +2497,7 @@ static int parse_decl_comma(void) {
     }
 }
 
-static int parse_decl_stmt(void) {
+int parse_decl_stmt(void) {
     /* コンマ区切りの宣言 (v75) かどうかを先読みする:
      * ; より前に、かっこの外の , があればそちらへ。
      * { } の初期化子や関数定義の形は対象外 */

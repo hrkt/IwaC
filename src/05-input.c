@@ -11,7 +11,7 @@
  * 設計は doc/splice.md
  * ================================================================ */
 
-static char *src_buf;  /* 起動時に cap_src バイト確保 (v65) */
+char *src_buf;  /* 起動時に cap_src バイト確保 (v65) */
 
 /* 「大きすぎます」の文面 (上限は実行時なので、確保時に
  * cap から組み立てる)。約の KB 数は (cap + 512) / 1024 */
@@ -49,7 +49,7 @@ static void build_big_msg(char *dst, char *prefix) {
 }
 
 /* 入力層の表の確保 (v65)。main の setup_tables から */
-static int alloc_input_tables(void) {
+int alloc_input_tables(void) {
     src_buf = xalloc(cap_src);
     if (!src_buf)
         return 0;
@@ -85,12 +85,12 @@ static void remove_splices_in(char *buf) {
     buf[w] = '\0';
 }
 
-static void remove_splices(void) {
+void remove_splices(void) {
     remove_splices_in(src_buf);
 }
 
 /* path が ".c" で終わる名前かどうか */
-static int ends_with_c(char *path) {
+int ends_with_c(char *path) {
     int len = 0;
     while (path[len] != '\0')
         len++;
@@ -104,7 +104,7 @@ static int ends_with_c(char *path) {
 /* ファイルを src_buf の *used_io の位置から後ろへ読み足す。
  * 戻り値: 1 = 読めた、0 = ファイルとして開けなかった、
  * -1 = エラー (errmsg に理由) */
-static int append_file(char *path, int *used_io) {
+int append_file(char *path, int *used_io) {
     int fd = open(path, 0);
     if (fd < 0)
         return 0;
@@ -131,7 +131,7 @@ static int append_file(char *path, int *used_io) {
     return 1;
 }
 
-static int load_file(char *path) {
+int load_file(char *path) {
     int used = 0;
     int r = append_file(path, &used);
     if (r == 1) {
@@ -142,14 +142,14 @@ static int load_file(char *path) {
 }
 
 /* 複数ファイル入力 (v17) で開けなかったファイルの名前 */
-static char *load_failed_name;
+char *load_failed_name;
 
 /* 複数のファイルを順につないで src_buf へ読む (v17)。
  * 境目には改行と印コメントを挟む (トークンが
  * くっつかないように + ファイル番号の境目、v58)。
  * こちらは全ファイルが必須: 1つでも開けなければ 0 を
  * 返し、名前を load_failed_name に置く。読みの失敗は -1 */
-static int load_files(char **paths, int count) {
+int load_files(char **paths, int count) {
     int used = 0;
     load_failed_name = 0;
     for (int i = 0; i < count; i++) {

@@ -1176,35 +1176,35 @@ void free(void *p);
  * 入力が cap に収まる限り cap の値に依らない。
  * ---------------------------------------------------------------- */
 
-static int cap_src;     /* ソースと展開後ソース (バイト) */
-static int cap_inc;     /* #include の置き場 (バイト) */
-static int cap_nodes;   /* 構文木のノード数 */
-static int cap_vars;    /* 変数の数 */
-static int cap_funcs;   /* 関数の数 */
-static int cap_sigs;    /* 署名の数 */
-static int cap_labels;  /* ラベルの数 (v68) */
-static int cap_arrs;    /* 配列の数 */
-static int cap_arrpool; /* 配列の初期化子の置き場 (要素数) */
-static int cap_fref;    /* 配列から関数への参照の数 */
-static int cap_fpbits;  /* 浮動小数点リテラルの数 */
-static int cap_econ;    /* enum 定数の数 */
-static int cap_sl;      /* 関数内 static の数 */
-static int cap_defs;    /* #define の枠 (使えるのは -2) */
-static int cap_strpool; /* 文字列の置き場 (バイト) */
-static int cap_strs;    /* 文字列の数 */
-static int cap_insts;   /* 命令の数 */
-static int cap_relocs;  /* オブジェクトの再配置の数 */
-static int cap_dfaddr;  /* データ側の関数住所の数 */
-static int cap_inls;    /* インライン展開の数 */
-static int cap_xloops;  /* 最適化: ループの数 */
-static int cap_xptrs;   /* 最適化: ポインタの数 */
-static int cap_xmods;   /* 最適化: 変更箇所の数 */
+int cap_src;     /* ソースと展開後ソース (バイト) */
+int cap_inc;     /* #include の置き場 (バイト) */
+int cap_nodes;   /* 構文木のノード数 */
+int cap_vars;    /* 変数の数 */
+int cap_funcs;   /* 関数の数 */
+int cap_sigs;    /* 署名の数 */
+int cap_labels;  /* ラベルの数 (v68) */
+int cap_arrs;    /* 配列の数 */
+int cap_arrpool; /* 配列の初期化子の置き場 (要素数) */
+int cap_fref;    /* 配列から関数への参照の数 */
+int cap_fpbits;  /* 浮動小数点リテラルの数 */
+int cap_econ;    /* enum 定数の数 */
+int cap_sl;      /* 関数内 static の数 */
+int cap_defs;    /* #define の枠 (使えるのは -2) */
+int cap_strpool; /* 文字列の置き場 (バイト) */
+int cap_strs;    /* 文字列の数 */
+int cap_insts;   /* 命令の数 */
+int cap_relocs;  /* オブジェクトの再配置の数 */
+int cap_dfaddr;  /* データ側の関数住所の数 */
+int cap_inls;    /* インライン展開の数 */
+int cap_xloops;  /* 最適化: ループの数 */
+int cap_xptrs;   /* 最適化: ポインタの数 */
+int cap_xmods;   /* 最適化: 変更箇所の数 */
 
-static int PRESET_SHIRASU = 0;
-static int PRESET_FRAG = 1;
-static int PRESET_STD = 2;
-static int PRESET_BIG = 3;
-static int caps_preset = 2;  /* 効いているプリセット */
+int PRESET_SHIRASU = 0;
+int PRESET_FRAG = 1;
+int PRESET_STD = 2;
+int PRESET_BIG = 3;
+int caps_preset = 2;  /* 効いているプリセット */
 
 /* 確保の帳簿: xalloc の戻り値を全部記録する。
  * 自動適合の再試行と一時領域の解放を、後ろ向き
@@ -1215,10 +1215,10 @@ static int caps_preset = 2;  /* 効いているプリセット */
  * ないようにする (ピークの削減) */
 static char *alloc_list[256];
 static int alloc_n;
-static int tmp_mark;  /* 一時領域の始まりの印 */
+int tmp_mark;  /* 一時領域の始まりの印 */
 
 /* ゼロ初期化して返す malloc の包み。失敗は 0 */
-static char *xalloc(long n) {
+char *xalloc(long n) {
     char *p = (char *)malloc(n);
     if (!p)
         return 0;
@@ -1232,7 +1232,7 @@ static char *xalloc(long n) {
 /* 「前置き + 10進数 + 後置き」の文面を組み立てる
  * (上限入りのエラー表示用。上限は実行時なので、
  * 静的な文字列にできない) */
-static void msg_num(char *dst, char *pre, int n, char *post) {
+void msg_num(char *dst, char *pre, int n, char *post) {
     int i = 0;
     while (pre[i] != '\0') {
         dst[i] = pre[i];
@@ -1261,12 +1261,12 @@ static void msg_num(char *dst, char *pre, int n, char *post) {
 }
 
 /* 今の帳簿の位置 (印) */
-static int xalloc_mark(void) {
+int xalloc_mark(void) {
     return alloc_n;
 }
 
 /* 印の位置まで、逆順に解放して巻き戻す */
-static void xalloc_release(int mark) {
+void xalloc_release(int mark) {
     while (alloc_n > mark) {
         alloc_n--;
         free(alloc_list[alloc_n]);
@@ -1277,7 +1277,7 @@ static void xalloc_release(int mark) {
  * 旧 build-shirasu.sh / build-frag.sh の書き換え値
  * (実績値)、std は従来の標準値、big は SQLite
  * プローブの特注ビルドで実証した値 */
-static void caps_apply(int preset) {
+void caps_apply(int preset) {
     caps_preset = preset;
     if (preset == PRESET_SHIRASU) {
         cap_src = 32768; cap_inc = 16384; cap_nodes = 2048;
@@ -1360,7 +1360,7 @@ static void caps_apply(int preset) {
  * ---------------------------------------------------------------- */
 
 /* 文字列を fd に書く (長さは自分で数える) */
-static void print_str(int fd, char *s) {
+void print_str(int fd, char *s) {
     long len = 0;
     while (s[len] != '\0')
         len++;
@@ -1368,7 +1368,7 @@ static void print_str(int fd, char *s) {
 }
 
 /* 1バイトを標準出力 (fd = 1) に書く。第3層だけが使う */
-static void out_byte(int byte) {
+void out_byte(int byte) {
     char b = (char)byte;
     write(1, &b, 1);
 }
@@ -1377,7 +1377,7 @@ static void out_byte(int byte) {
  * 「失敗」を戻り値 (-1 や 0) で伝える。main が表示する。
  * 解析や生成の段階では何も出力されていないので、失敗しても
  * 半端なバイナリが残ることはない */
-static char *errmsg;
+char *errmsg;
 
 /* 出力ファイルの名前 (KosabaOS 上で fd 1 へ書く
  * ときの宛先)。NULL なら hello.elf。iwac の --out
@@ -1396,45 +1396,45 @@ int inc_ndirs;
 /* 字句レベルの失敗の印 (v16)。skip_spaces は戻り値で失敗を
  * 伝えられないので、ブロックコメントの閉じ忘れはこちらに
  * 印を置き、parse_program が最後に確認する */
-static int lex_failed;
+int lex_failed;
 
 /* レジスタ番号の約束 (設計書にも記載。ABI 名と x 番号)
  * レジスタは番号で扱う: zero = 0、t0 = 5、t1 = 6、t2 = 7 */
-static int REG_ZERO = 0;
-static int REG_T0 = 5;  /* UART ベースアドレス専用 */
-static int REG_T1 = 6;  /* 今の値 */
-static int REG_T2 = 7;  /* 次の項 */
-static int REG_T3 = 28; /* 式評価の保持レジスタ (v55)。
+int REG_ZERO = 0;
+int REG_T0 = 5;  /* UART ベースアドレス専用 */
+int REG_T1 = 6;  /* 今の値 */
+int REG_T2 = 7;  /* 次の項 */
+int REG_T3 = 28; /* 式評価の保持レジスタ (v55)。
                          * t3〜t6 は呼び出しで壊れる前提で、
                          * 呼び出しを跨がない範囲でのみ使う */
-static int REG_T4 = 29;
-static int REG_T5 = 30;
-static int REG_T6 = 31;
-static int REG_RA = 1;  /* 戻り先の住所 (関数の呼び出し用) */
-static int REG_SP = 2;  /* スタックポインタ (コンパイラが用意) */
-static int REG_A0 = 10; /* 引数と戻り値のレジスタ (呼び出し
+int REG_T4 = 29;
+int REG_T5 = 30;
+int REG_T6 = 31;
+int REG_RA = 1;  /* 戻り先の住所 (関数の呼び出し用) */
+int REG_SP = 2;  /* スタックポインタ (コンパイラが用意) */
+int REG_A0 = 10; /* 引数と戻り値のレジスタ (呼び出し
                          * 規約)。引数は a0〜a7 (番号は連番)
                          * で最大8つ渡し、戻り値は a0 で
                          * 返す (v22 で4つ、v25 で8つ) */
-static int REG_A1 = 11; /* argv の受け渡しなどに使う */
-static int REG_A2 = 12; /* システムコールの引数 (v27) */
-static int REG_A7 = 17; /* システムコール番号のレジスタ
+int REG_A1 = 11; /* argv の受け渡しなどに使う */
+int REG_A2 = 12; /* システムコールの引数 (v27) */
+int REG_A7 = 17; /* システムコール番号のレジスタ
                          * (KosabaOS ターゲット用、v14) */
-static int REG_FP = 8;  /* フレームポインタ (s0、v21)。
+int REG_FP = 8;  /* フレームポインタ (s0、v21)。
                          * 関数の入口で決まり、ローカル変数は
                          * ここからの相対で触る (式の評価で
                          * sp が動いても住所が変わらない) */
-static int REG_S1 = 9;  /* レジスタ割り付けの先頭 (v56)。
+int REG_S1 = 9;  /* レジスタ割り付けの先頭 (v56)。
                          * 割り付け先は s1 (x9) と s2〜s11
                          * (x18〜x27) の最大11本。番号の対応は
                          * saved_reg_no (03-gen.c) が持つ。
                          * callee-saved なので関数の序文で
                          * 退避し、後始末で戻す */
-static int REG_FT0 = 0; /* 浮動小数点の「今の値」(f0、v46)。
+int REG_FT0 = 0; /* 浮動小数点の「今の値」(f0、v46)。
                          * 整数の t1 と対の置き場。番号は
                          * 浮動小数点レジスタとしての番号で、
                          * 命令種が区別する (doc/float.md) */
-static int REG_FT1 = 1; /* 浮動小数点の作業用 (f1、v46)。
+int REG_FT1 = 1; /* 浮動小数点の作業用 (f1、v46)。
                          * 整数の t2 と対の置き場 */
 /* v20 まで変数は t3〜t6 のレジスタに割り当てていた
  * (最大4個)。v21 で変数は全部メモリに移り、レジスタ

@@ -16,102 +16,102 @@
  * iwac の言語に無いもの」を iwac 自身も使わないため)
  * ================================================================ */
 
-static int NODE_NUM = 0;  /* 数 (葉)。node_val = その数値 */
-static int NODE_ADD = 1;  /* 足し算 */
-static int NODE_SUB = 2;  /* 引き算 */
-static int NODE_VAR = 3;  /* 変数 (葉)。node_val = 変数番号 */
-static int NODE_STR = 4;  /* 文字列 (葉)。node_val = 文字列番号。
+int NODE_NUM = 0;  /* 数 (葉)。node_val = その数値 */
+int NODE_ADD = 1;  /* 足し算 */
+int NODE_SUB = 2;  /* 引き算 */
+int NODE_VAR = 3;  /* 変数 (葉)。node_val = 変数番号 */
+int NODE_STR = 4;  /* 文字列 (葉)。node_val = 文字列番号。
                            * このノードの「値」は文字列の住所 */
-static int NODE_DEREF = 5; /* ポインタ読み (葉扱い)。
+int NODE_DEREF = 5; /* ポインタ読み (葉扱い)。
                             * node_lhs = 住所を表すノード
                             * (変数ノード、または数のノード =
                             * 絶対アドレス読み) */
-static int NODE_ASSIGN = 6; /* 代入文。node_val = 変数番号、
+int NODE_ASSIGN = 6; /* 代入文。node_val = 変数番号、
                              * node_lhs = 右辺の式 */
-static int NODE_PUTC = 7;   /* 出力文。node_lhs = 出す式 */
-static int NODE_WHILE = 8;  /* 繰り返し文。node_lhs = 条件の式、
+int NODE_PUTC = 7;   /* 出力文。node_lhs = 出す式 */
+int NODE_WHILE = 8;  /* 繰り返し文。node_lhs = 条件の式、
                              * node_rhs = 本体の文の並びの先頭 */
-static int NODE_CALL = 9;   /* 関数呼び出し。node_val = 関数番号、
+int NODE_CALL = 9;   /* 関数呼び出し。node_val = 関数番号、
                              * node_lhs = 引数の式の並び (node_next
                              * で繋ぐ。無ければ -1)。文としても
                              * 式としても使える (v22 で式になった) */
-static int NODE_EQ = 10;    /* 比較 (==)。結果は 1 か 0 */
-static int NODE_NE = 11;    /* 比較 (!=)。結果は 1 か 0 */
-static int NODE_AND = 12;   /* ビット演算 (&) */
-static int NODE_ARRAY = 17; /* 配列の名前そのもの (葉)。
+int NODE_EQ = 10;    /* 比較 (==)。結果は 1 か 0 */
+int NODE_NE = 11;    /* 比較 (!=)。結果は 1 か 0 */
+int NODE_AND = 12;   /* ビット演算 (&) */
+int NODE_ARRAY = 17; /* 配列の名前そのもの (葉)。
                              * 「値」は配列の先頭アドレス。
                              * node_val = 配列番号 */
-static int NODE_INDEX = 18; /* 配列の要素読み。node_val = 配列番号、
+int NODE_INDEX = 18; /* 配列の要素読み。node_val = 配列番号、
                              * node_rhs = 添字の式 (葉扱いしない) */
-static int NODE_DECL = 19;  /* 配列の宣言文。node_val = 配列番号。
+int NODE_DECL = 19;  /* 配列の宣言文。node_val = 配列番号。
                              * 実行時のコードは出ない (置き場所の
                              * 予約だけが意味) */
-static int NODE_LT = 21;    /* 関係演算子 (左 < 右)。結果は 1 か 0 */
-static int NODE_GT = 22;    /* 関係演算子 (左 > 右)。結果は 1 か 0 */
-static int NODE_LE = 23;    /* 関係演算子 (左 <= 右)。結果は 1 か 0 */
-static int NODE_GE = 24;    /* 関係演算子 (左 >= 右)。結果は 1 か 0 */
-static int NODE_SHL = 25;   /* 左シフト (<<) (v19) */
-static int NODE_SHR = 26;   /* 右シフト (>>)。符号付き (算術) (v19) */
-static int NODE_OR = 27;    /* ビット OR (|) (v19) */
-static int NODE_XOR = 28;   /* ビット XOR (^) (v19) */
-static int NODE_MOD = 29;   /* 剰余 (%) (v19) */
-static int NODE_NOT = 30;   /* 論理 NOT (!)。0 なら 1、それ以外は 0。
+int NODE_LT = 21;    /* 関係演算子 (左 < 右)。結果は 1 か 0 */
+int NODE_GT = 22;    /* 関係演算子 (左 > 右)。結果は 1 か 0 */
+int NODE_LE = 23;    /* 関係演算子 (左 <= 右)。結果は 1 か 0 */
+int NODE_GE = 24;    /* 関係演算子 (左 >= 右)。結果は 1 か 0 */
+int NODE_SHL = 25;   /* 左シフト (<<) (v19) */
+int NODE_SHR = 26;   /* 右シフト (>>)。符号付き (算術) (v19) */
+int NODE_OR = 27;    /* ビット OR (|) (v19) */
+int NODE_XOR = 28;   /* ビット XOR (^) (v19) */
+int NODE_MOD = 29;   /* 剰余 (%) (v19) */
+int NODE_NOT = 30;   /* 論理 NOT (!)。0 なら 1、それ以外は 0。
                              * node_lhs = 相手の式 (v19) */
-static int NODE_NEG = 31;   /* 単項マイナス (-)。node_lhs = 相手 (v19) */
-static int NODE_LAND = 32;  /* 論理 AND (&&)。短絡評価で 1 か 0 (v19) */
-static int NODE_LOR = 33;   /* 論理 OR (||)。短絡評価で 1 か 0 (v19) */
-static int NODE_PREINC = 34;  /* 前置 ++。node_val = 変数番号 (v19) */
-static int NODE_POSTINC = 35; /* 後置 ++。node_val = 変数番号 (v19) */
-static int NODE_PREDEC = 36;  /* 前置 --。node_val = 変数番号 (v19) */
-static int NODE_POSTDEC = 37; /* 後置 --。node_val = 変数番号 (v19) */
-static int NODE_FOR = 38;   /* for 文 (v20)。node_val = 初期化の文
+int NODE_NEG = 31;   /* 単項マイナス (-)。node_lhs = 相手 (v19) */
+int NODE_LAND = 32;  /* 論理 AND (&&)。短絡評価で 1 か 0 (v19) */
+int NODE_LOR = 33;   /* 論理 OR (||)。短絡評価で 1 か 0 (v19) */
+int NODE_PREINC = 34;  /* 前置 ++。node_val = 変数番号 (v19) */
+int NODE_POSTINC = 35; /* 後置 ++。node_val = 変数番号 (v19) */
+int NODE_PREDEC = 36;  /* 前置 --。node_val = 変数番号 (v19) */
+int NODE_POSTDEC = 37; /* 後置 --。node_val = 変数番号 (v19) */
+int NODE_FOR = 38;   /* for 文 (v20)。node_val = 初期化の文
                              * (無ければ -1)、node_lhs = 条件の式
                              * (空なら数の 1)、node_rhs = 本体の
                              * 文の並び (更新があれば、最後に
                              * NODE_FORSTEP で包んで繋ぐ) */
-static int NODE_BREAK = 39;    /* break 文 (v20) */
-static int NODE_CONTINUE = 40; /* continue 文 (v20) */
-static int NODE_RETURN = 41;   /* return 文 (v20)。node_lhs =
+int NODE_BREAK = 39;    /* break 文 (v20) */
+int NODE_CONTINUE = 40; /* continue 文 (v20) */
+int NODE_RETURN = 41;   /* return 文 (v20)。node_lhs =
                              * 戻り値の式 (値なしなら -1、v22) */
-static int NODE_FORSTEP = 42;  /* for の更新部 (v20)。node_val =
+int NODE_FORSTEP = 42;  /* for の更新部 (v20)。node_val =
                              * 更新の文。for の本体リストの最後に
                              * だけ現れる (continue の飛び先) */
-static int NODE_VDECL = 43;   /* 変数の宣言だけの文 (v21)。
+int NODE_VDECL = 43;   /* 変数の宣言だけの文 (v21)。
                              * node_val = 変数番号。実行時の
                              * コードは出ない (置き場所の予約) */
-static int NODE_INDEX2 = 45;  /* 2次元配列の要素読み (v23)。
+int NODE_INDEX2 = 45;  /* 2次元配列の要素読み (v23)。
                              * node_val = 配列番号、node_lhs =
                              * 行の式、node_rhs = 列の式 */
-static int NODE_ROWADDR = 46; /* 2次元配列の行の先頭アドレス
+int NODE_ROWADDR = 46; /* 2次元配列の行の先頭アドレス
                              * (v23)。node_val = 配列番号、
                              * node_rhs = 行の式。値は住所 */
-static int NODE_PINDEX = 47;  /* ポインタの添字読み (v23)。
+int NODE_PINDEX = 47;  /* ポインタの添字読み (v23)。
                              * node_val = 変数番号、node_rhs =
                              * 添字の式。p[i] は *(p + i ×
                              * 指す先の大きさ) として読む */
-static int NODE_ELEM_STORE = 48; /* 要素への書き込み文 (v23)。
+int NODE_ELEM_STORE = 48; /* 要素への書き込み文 (v23)。
                              * node_lhs = 要素を表す式ノード
                              * (INDEX2 か PINDEX)、node_rhs =
                              * 書く値の式。1次元の配列要素は
                              * 従来の NODE_INDEX_STORE のまま */
-static int NODE_EPRE = 49;  /* 要素への前置 ++/-- (v25)。
+int NODE_EPRE = 49;  /* 要素への前置 ++/-- (v25)。
                              * node_lhs = 要素ノード、node_val =
                              * +1 か -1。値は増減のあとの値 */
-static int NODE_EPOST = 50; /* 要素への後置 ++/-- (v25)。
+int NODE_EPOST = 50; /* 要素への後置 ++/-- (v25)。
                              * node_lhs = 要素ノード、node_val =
                              * +1 か -1。値は増減のまえの値 */
-static int NODE_COND = 51;  /* 三項演算子 (v25)。node_lhs =
+int NODE_COND = 51;  /* 三項演算子 (v25)。node_lhs =
                              * 条件、node_val = 成り立つときの式、
                              * node_rhs = そうでないときの式 */
-static int NODE_BITNOT = 52; /* ビット反転 ~ (v25)。
+int NODE_BITNOT = 52; /* ビット反転 ~ (v25)。
                              * node_lhs = 相手 */
-static int NODE_SYSCALL3 = 53; /* 組み込み syscall3 (v27)。
+int NODE_SYSCALL3 = 53; /* 組み込み syscall3 (v27)。
                              * node_lhs = 引数の式の並び
                              * (node_next で繋ぐ、4つ固定:
                              * 番号、a0、a1、a2)。KosabaOS の
                              * システムコールを直接呼ぶ式で、
                              * 値は戻り値 (a0) */
-static int NODE_CAST = 54;   /* 型変換 (v35)。node_val =
+int NODE_CAST = 54;   /* 型変換 (v35)。node_val =
                              * 変換先の型タグ、node_lhs =
                              * 相手の式、node_rhs =
                              * ポインタ段数 + (構造体番号+1)*16
@@ -119,7 +119,7 @@ static int NODE_CAST = 54;   /* 型変換 (v35)。node_val =
                              * する: 読み捨てると (long)ptr の
                              * ような変換でポインタ演算の倍率が
                              * 残ってしまうため */
-static int NODE_MEMBER = 55; /* メンバアクセス (v37)。
+int NODE_MEMBER = 55; /* メンバアクセス (v37)。
                              * node_val = メンバ番号、
                              * node_lhs = 基底、node_rhs =
                              * 0 (. 用: 基底は住所の文脈) か
@@ -127,96 +127,96 @@ static int NODE_MEMBER = 55; /* メンバアクセス (v37)。
                              * 値は、数値・ポインタのメンバ
                              * なら読み出した値、構造体・配列の
                              * メンバならその先頭アドレス */
-static int NODE_MELEM = 56;  /* 配列メンバの要素 (v37)。
+int NODE_MELEM = 56;  /* 配列メンバの要素 (v37)。
                              * node_val = メンバ番号、
                              * node_lhs = 基底 (住所)、
                              * node_rhs = 添字の式 */
-static int NODE_SWITCH = 57; /* switch 文 (v43)。
+int NODE_SWITCH = 57; /* switch 文 (v43)。
                              * node_lhs = 制御式、
                              * node_rhs = case 群の連鎖
                              * (NODE_CASE を node_next で繋ぐ) */
-static int NODE_CASE = 58;   /* switch の case 群 (v43)。
+int NODE_CASE = 58;   /* switch の case 群 (v43)。
                              * node_val = case の定数値、
                              * node_lhs = その case の文の並び、
                              * node_rhs = 1 なら default
                              * (node_val は使わない) */
-static int NODE_ICALL = 59;  /* 関数ポインタ経由の呼び出し
+int NODE_ICALL = 59;  /* 関数ポインタ経由の呼び出し
                              * (v44)。node_val = 署名番号、
                              * node_lhs = 呼び先の式、
                              * node_rhs = 引数の並び */
-static int NODE_FADDR = 60;  /* 関数の住所 (v44)。
+int NODE_FADDR = 60;  /* 関数の住所 (v44)。
                              * node_val = 関数番号 */
-static int NODE_NUMFP = 61;  /* 浮動小数点リテラル (v46)。
+int NODE_NUMFP = 61;  /* 浮動小数点リテラル (v46)。
                              * node_val = ビットパターンの
                              * 置き場 (fp_bits) の番号 */
-static int NODE_DOWHILE = 62; /* do-while 文 (v48)。
+int NODE_DOWHILE = 62; /* do-while 文 (v48)。
                              * node_lhs = 条件の式、
                              * node_rhs = 本体の文の並び
                              * (NODE_WHILE と同じ欄) */
-static int NODE_VA_START = 63; /* 組み込み va_start (v66)。
+int NODE_VA_START = 63; /* 組み込み va_start (v66)。
                              * node_val = ap の変数番号、
                              * node_rhs = 名前つき引数の数
                              * (解析時に焼き込む)。子の式は
                              * ない (名前なし引数の先頭の
                              * 住所を ap に入れる) */
-static int NODE_VA_ARG = 64;  /* 組み込み va_arg (v66)。
+int NODE_VA_ARG = 64;  /* 組み込み va_arg (v66)。
                              * node_val = ap の変数番号、
                              * node_lhs = 読む型タグ (ポインタ
                              * なら 8)、node_rhs = 読む型の
                              * ポインタ段数。ap の指すスロット
                              * を読み、ap を1スロット進める */
-static int NODE_VA_END = 65;  /* 組み込み va_end (v66)。
+int NODE_VA_END = 65;  /* 組み込み va_end (v66)。
                              * node_val = ap の変数番号。
                              * 実行時は何もしない (値は 0) */
-static int NODE_GOTO = 66;   /* goto 文 (v68、設計は
+int NODE_GOTO = 66;   /* goto 文 (v68、設計は
                              * doc/goto.md)。node_val =
                              * ラベル番号。葉の文 */
-static int NODE_LABEL = 67;  /* ラベルの定義 (v68)。
+int NODE_LABEL = 67;  /* ラベルの定義 (v68)。
                              * node_val = ラベル番号。
                              * ラベルは独立した文として
                              * 扱う。葉の文 */
-static int NODE_ARR_INIT = 68; /* ローカル配列の初期化
+int NODE_ARR_INIT = 68; /* ローカル配列の初期化
                              * (v69、設計は
                              * doc/local-array-init.md)。
                              * node_val = ローカル配列の
                              * 番号、node_lhs = テンプレート
                              * (大域配列) の番号。葉の文 */
-static int NODE_ADDR = 44;    /* 単項 & (住所、v21)。
+int NODE_ADDR = 44;    /* 単項 & (住所、v21)。
                              * node_lhs = 変数か配列のノード */
-static int NODE_INDEX_STORE = 20; /* 配列の要素への書き込み文。
+int NODE_INDEX_STORE = 20; /* 配列の要素への書き込み文。
                              * node_val = 配列番号、node_lhs = 添字の式、
                              * node_rhs = 書く値の式 */
-static int NODE_IF = 16;    /* 条件分岐文。node_lhs = 条件の式、
+int NODE_IF = 16;    /* 条件分岐文。node_lhs = 条件の式、
                              * node_rhs = 成り立つときの文の並び、
                              * node_val = else の文の並び (無ければ -1。
                              * else if の場合は if 文ノード1つ) */
-static int NODE_MUL = 14;   /* 掛け算 */
-static int NODE_DIV = 15;   /* 割り算 (符号付き。除数が 0 なら
+int NODE_MUL = 14;   /* 掛け算 */
+int NODE_DIV = 15;   /* 割り算 (符号付き。除数が 0 なら
                              * RISC-V の決まりで結果は -1) */
-static int NODE_STORE = 13; /* メモリ書き込み文。
+int NODE_STORE = 13; /* メモリ書き込み文。
                              * node_lhs = 書き込み先を表すノード
                              * (変数 = ポインタ、数 = 絶対アドレス)、
                              * node_rhs = 書く値の式 */
 
-static char *node_kind;
+char *node_kind;
 /* 上限入りのエラー文面 (確保時に cap から組み立てる) */
 static char func_big_msg[64];
 static char arr_big_msg[64];
 static char sig_big_msg[64];
   /* 種類は 60 まで (v44 で char 化して容量を節約) */
-static int *node_val;
-static int *node_lhs;
-static int *node_rhs;
-static int *node_next; /* 文の並び用: 次の文ノード (-1 で終わり)。
+int *node_val;
+int *node_lhs;
+int *node_rhs;
+int *node_next; /* 文の並び用: 次の文ノード (-1 で終わり)。
                             * 式のノードでは使わない */
-static int *node_etype; /* 式の型タグ (生成時に付ける、v35) */
-static char *node_qual_bits; /* 宣言の初期化で作られた
+int *node_etype; /* 式の型タグ (生成時に付ける、v35) */
+char *node_qual_bits; /* 宣言の初期化で作られた
                                * 代入ノードの印 (v64)。ノード
                                * 番号でビットを立て、const 検査の
                                * 対象外を示す。ビット列にして
                                * 置き場を 1/8 にした (断片
                                * プロファイルの 1MB 枠のため) */
-static int nnode;  /* 作ったノードの数 */
+int nnode;  /* 作ったノードの数 */
 
 /* 宣言の初期化の印 (v64): node_qual_bits の読み書き */
 void decl_init_mark(int node) {
@@ -247,39 +247,39 @@ static void decl_init_clear(int node) {
  * ローカルと、グローバルだけが見える。他の関数のローカルは
  * 見えない (同名でも別物)。ローカルが同名のグローバルを
  * 隠す (シャドーイング)。名前は最大31文字 */
-static char *var_names;
-static int *var_name_len;
-static int *var_owner;
+char *var_names;
+int *var_name_len;
+int *var_owner;
 /* 宣言されたスコープの深さ (v73、設計は
  * doc/scope.md)。0 = 関数本体 (引数と同じ)、
  * ブロックごとに +1。ブロックを出たものは
  * -2 (見えない)。グローバルは 0 */
-static int *var_scope;
-static int parse_scope_depth;  /* 解析中の深さ */
+int *var_scope;
+int parse_scope_depth;  /* 解析中の深さ */
 /* 変数が定義された入力ファイルの番号 (v58、
  * func_file と同じ印コメントの数え方)。
  * インライン化の変数予算をファイルごとに
  * 数えるために使う */
-static char *var_file;
+char *var_file;
 /* 入力ファイルの番号 (v58): load_files が挟む
  * 印コメントを skip_spaces が数える */
 static int parse_file_idx;
-static int *var_slot;
-static int *var_bsize;
+int *var_slot;
+int *var_bsize;
 /* 型タグ (v35): 基本サイズ (1/2/4/8) に、符号なし
  * なら 16、幅つきの型なら 32 を足したもの。従来の
  * 型は char が 1、それ以外は 8 (印なし) */
-static int *var_etype;
-static char *var_struct;  /* 構造体番号 + 1 (v37、0 = 構造体で
+int *var_etype;
+char *var_struct;  /* 構造体番号 + 1 (v37、0 = 構造体で
                                * ない。char に詰めるための +1 符号化)。
                                * plevel 0 ならその構造体の値、
                                * 1 以上ならその構造体へのポインタ。
                                * 占めるスロット数は var_slot の差から
                                * 分かるので表は持たない) */
-static int *var_plevel;
-static char *var_fsig;  /* 関数ポインタなら署名番号 + 1、
+int *var_plevel;
+char *var_fsig;  /* 関数ポインタなら署名番号 + 1、
                              * そうでなければ 0 (v44) */
-static char *var_qual;  /* 修飾子ビット (v64、設計は
+char *var_qual;  /* 修飾子ビット (v64、設計は
                              * doc/qualifiers.md): 1 = static、
                              * 2 = const (対象)、4 = volatile
                              * (対象)、8 = volatile (指す先)、
@@ -292,13 +292,13 @@ static char *var_qual;  /* 修飾子ビット (v64、設計は
  *                     3 = 関数 (値は関数番号、その住所に
  *                     なる。v44)
  *   var_init_val[i] : 数値そのもの、または文字列番号 */
-static int *var_init_kind;
-static long *var_init_val;
-static int has_var_inits;  /* 初期値つきグローバルがあるか */
-static int nvar;       /* 登録された変数の数 (全スコープ合計) */
-static int var_nglobal;  /* グローバル変数の数 (静的領域の枠数) */
-static int parse_cur_func;  /* 解析中の関数 (-1 はトップレベル) */
-static int *func_nlocals;  /* 関数ごとのフレーム枠数。
+int *var_init_kind;
+long *var_init_val;
+int has_var_inits;  /* 初期値つきグローバルがあるか */
+int nvar;       /* 登録された変数の数 (全スコープ合計) */
+int var_nglobal;  /* グローバル変数の数 (静的領域の枠数) */
+int parse_cur_func;  /* 解析中の関数 (-1 はトップレベル) */
+int *func_nlocals;  /* 関数ごとのフレーム枠数。
                              * 本体は関数の名簿の節で説明する */
 
 /* typedef の名簿 (v36): 型への別名。
@@ -307,21 +307,21 @@ static int *func_nlocals;  /* 関数ごとのフレーム枠数。
  *   tdef_plevel[i]: その型そのものが持つポインタ段数
  * ファイルの範囲でだけ登録でき、宣言した地点から有効。
  * スコープは持たない (割り切りは doc/roadmap.md の v36) */
-static char tdef_names[64][32];
-static int tdef_name_len[64];
-static int tdef_etype[64];
-static int tdef_bsize[64];
-static int tdef_plevel[64];
-static char tdef_struct[64];  /* 構造体番号 + 1 (v37、0 = なし) */
-static char tdef_fsig[64];    /* 関数ポインタの typedef なら
+char tdef_names[64][32];
+int tdef_name_len[64];
+int tdef_etype[64];
+int tdef_bsize[64];
+int tdef_plevel[64];
+char tdef_struct[64];  /* 構造体番号 + 1 (v37、0 = なし) */
+char tdef_fsig[64];    /* 関数ポインタの typedef なら
                              * 署名番号 + 1 (v44、0 = なし) */
-static char tdef_qual[64];    /* typedef に付けられた修飾子
+char tdef_qual[64];    /* typedef に付けられた修飾子
                              * (v64、生のビット: 1 = static、
                              * 2 = const、4 = volatile) */
-static int ntdef;
+int ntdef;
 
 /* 名前の一致だけを見る小物 */
-static int var_name_eq(int i, char *name, int len) {
+int var_name_eq(int i, char *name, int len) {
     if (var_name_len[i] != len)
         return 0;
     int j = 0;
@@ -342,7 +342,7 @@ void sl_scope_exit(int func, int depth);
  * ローカルと関数内 static のうち最も内側の
  * スコープのもの、最後にグローバル (v73)。
  * あれば番号、無ければ -1 */
-static int find_var(char *name, int len) {
+int find_var(char *name, int len) {
     if (parse_cur_func >= 0) {
         int local = -1;
         for (int i = nvar - 1; i >= 0; i--) {
@@ -370,7 +370,7 @@ static int find_var(char *name, int len) {
 }
 
 /* typedef の名前の一致だけを見る小物 */
-static int tdef_name_eq(int i, char *name, int len) {
+int tdef_name_eq(int i, char *name, int len) {
     if (tdef_name_len[i] != len)
         return 0;
     int j = 0;
@@ -380,7 +380,7 @@ static int tdef_name_eq(int i, char *name, int len) {
 }
 
 /* typedef の名簿から名前を探す。あれば番号、無ければ -1 */
-static int find_typedef(char *name, int len) {
+int find_typedef(char *name, int len) {
     for (int i = 0; i < ntdef; i++) {
         if (tdef_name_eq(i, name, len))
             return i;
@@ -390,12 +390,12 @@ static int find_typedef(char *name, int len) {
 
 /* 配列の名簿は下の方にある (名前の重なりを確かめるため
  * 先に宣言だけ置く) */
-static int find_array(char *name, int len);
+int find_array(char *name, int len);
 
 /* enum の名簿も下の方にある (v47、同じ理由で先に
  * 宣言だけ置く) */
-static int find_enum_tag(char *name, int len);
-static int find_enum_const(char *name, int len);
+int find_enum_tag(char *name, int len);
+int find_enum_const(char *name, int len);
 
 /* 変数表が一杯か (上限の数字は define_var_full の
  * ガードと同じで、プロファイルで一緒に書き換わる)。
@@ -412,7 +412,7 @@ int var_table_full(void) {
  * 外側 (グローバル) の同名は隠れる (シャドーイング)。
  * is_decl が 0 (代入から) のときは、見えている変数が
  * あればそれ (再代入)、無ければ今の場所に新規作成 */
-static int define_var_full(char *name, int len, int bsize,
+int define_var_full(char *name, int len, int bsize,
                            int plevel, int is_decl, int etype,
                            int strct, int nslots) {
     if (find_array(name, len) >= 0) {
@@ -478,13 +478,13 @@ static int define_var_full(char *name, int len, int bsize,
     return i;
 }
 
-static int define_var_typed(char *name, int len, int bsize,
+int define_var_typed(char *name, int len, int bsize,
                             int plevel, int is_decl, int etype) {
     return define_var_full(name, len, bsize, plevel, is_decl,
                            etype, -1, 1);
 }
 
-static int define_var(char *name, int len) {
+int define_var(char *name, int len) {
     return define_var_typed(name, len, 8, 0, 0, 8);
 }
 
@@ -495,14 +495,14 @@ static int define_var(char *name, int len) {
  * prog_stmts が先頭の文ノード (-1 なら文が無い)。
  * prog_final は最後の式の根 (無いときは -1 で、prog_has_final
  * で区別する)。どちらも parse_program が置く */
-static int prog_stmts;
-static int prog_final;
-static int prog_has_final;
+int prog_stmts;
+int prog_final;
+int prog_has_final;
 /* main 関数の番号 (v12)。プログラムに main があれば
  * その番号、無ければ -1。main があるプログラムでは、
  * 実行は「関数の並びの後に、main を呼び出して止まる」
  * 形になり、外側の文は置けない */
-static int prog_main;
+int prog_main;
 
 /* --- 関数の名簿 ---
  * 関数も変数と同じく名簿で管理する。関数 i 番について:
@@ -520,23 +520,23 @@ static int prog_main;
  * (プリセットで 384: malloc や alloc 系の関数が
  * 増えて、セルフコンパイルの TU が 294 個に
  * 達したため 288 から引き上げた) */
-static char *func_names;
-static int *func_name_len;
-static int *func_nparams;
-static int *func_param_var;
-static int *func_ret_etype; /* 戻り値の型タグ (v35) */
-static char *func_ret_struct; /* 戻り値の構造体番号 + 1 (v37、
+char *func_names;
+int *func_name_len;
+int *func_nparams;
+int *func_param_var;
+int *func_ret_etype; /* 戻り値の型タグ (v35) */
+char *func_ret_struct; /* 戻り値の構造体番号 + 1 (v37、
                              * 0 = なし。構造体を返す関数はポインタ
                              * でだけ返せるので、0 でなければ
                              * 「その構造体へのポインタを返す」) */
-static int *func_body;
-static int *func_entry;
+int *func_body;
+int *func_entry;
 /* プロトタイプ (v24): 宣言だけ先に書いて本体を後に置ける。
  *   func_has_body[i]: 本体まで読めたら 1
  *   func_called[i]  : 呼び出しが現れたら 1。最後まで
  *                     本体が無い関数が呼ばれていたら、
  *                     生成の入口でエラーにする */
-static int *func_has_body;
+int *func_has_body;
 /* 関数が定義された入力ファイルの番号 (v58)。
  * 複数ファイル入力は連結して読むため、境目には
  * load_files が iwac:file と書いた印コメントを
@@ -545,13 +545,13 @@ static int *func_has_body;
  * インライン化は同じファイル内の呼び出しだけに
  * 限る (分割コンパイルと一括で生成が食い違わない
  * ようにするため) */
-static char *func_file;
-static char *func_static; /* ファイル範囲 static な関数
+char *func_file;
+char *func_static; /* ファイル範囲 static な関数
                              * なら 1 (v64) */
 /* parse_file_idx は var_file の所で宣言した */
-static int *func_called;
-static int *func_sig;     /* その関数の署名番号 (v44) */
-static char *func_has_goto; /* goto かラベルを含む関数
+int *func_called;
+int *func_sig;     /* その関数の署名番号 (v44) */
+char *func_has_goto; /* goto かラベルを含む関数
                              * なら 1 (v68)。inline の
                              * 呼び先除外とループ変換の
                              * 切り替えに使う */
@@ -571,13 +571,13 @@ static char *func_has_goto; /* goto かラベルを含む関数
  * 宣言し、03-gen.c で定義する */
 static char *label_names;
 static int *label_name_len;
-static int *label_owner;
+int *label_owner;
 static char *label_defined;
 static char *label_used;
-static int nlabels;
+int nlabels;
 /* func_nlocals[288] : フレームの枠数 (引数を含む、v21)。
  * 変数の名簿の節で宣言してある (define_var が使うため) */
-static int nfunc;
+int nfunc;
 
 /* 署名 (シグネチャ) の名簿 (v44、設計は doc/funcptr.md):
  * 関数ポインタの型は「戻り値の型 + 引数の型の並び」で
@@ -595,32 +595,32 @@ static int nfunc;
  *                      署名番号 + 1 (0 = なし)
  * すべての関数も署名番号を持つ (func_sig)。関数ポインタ
  * の代入や受け渡しは、署名番号の一致で検査する */
-static int *sig_ret_etype;
-static char *sig_ret_plevel;
-static char *sig_ret_struct;
-static char *sig_ret_fsig;
-static char *sig_nparams;
-static char *sig_variadic;  /* 可変長の印 (v66) */
-static int *sig_petype;
-static char *sig_pplevel;
-static char *sig_pstruct;
-static char *sig_pfsig;
-static int nsig;
+int *sig_ret_etype;
+char *sig_ret_plevel;
+char *sig_ret_struct;
+char *sig_ret_fsig;
+char *sig_nparams;
+char *sig_variadic;  /* 可変長の印 (v66) */
+int *sig_petype;
+char *sig_pplevel;
+char *sig_pstruct;
+char *sig_pfsig;
+int nsig;
 
 /* sig_intern へ引数の型を渡す作業場。引数を並べると
  * 8 個の上限 (iwac 自身の決まり) を超えるので、
  * 引数リストの部分はここへ置いてから呼ぶ */
-static int sig_scr_pet[8];
-static int sig_scr_ppl[8];
-static int sig_scr_pst[8];
-static int sig_scr_pfs[8];
+int sig_scr_pet[8];
+int sig_scr_ppl[8];
+int sig_scr_pst[8];
+int sig_scr_pfs[8];
 
 /* 署名を名簿から引く。無ければ足す。ret_st と
  * sig_scr_pst は構造体番号そのもの (-1 = なし) で
  * 受け、ret_fs と sig_scr_pfs は「署名番号 + 1
  * (0 = なし)」の符号化で受ける。引数の型は作業場
  * sig_scr_* に置いてあること */
-static int sig_intern(int ret_et, int ret_pl, int ret_st,
+int sig_intern(int ret_et, int ret_pl, int ret_st,
                       int ret_fs, int np, int variadic) {
     for (int s = 0; s < nsig; s++) {
         if (sig_ret_etype[s] != ret_et ||
@@ -688,48 +688,48 @@ static int sig_intern(int ret_et, int ret_pl, int ret_st,
  *                 (第2層が決める。ローカルでは使わない)
  * 配列は最大128個、グローバルの合計 4MB まで
  * (v25 で実測に合わせて拡大) */
-static char *arr_names;
-static int *arr_name_len;
-static int *arr_size;
-static int *arr_cols;
-static int *arr_esize;
-static int *arr_etype;   /* 要素の型タグ (v35) */
-static char *arr_struct;  /* 要素の構造体番号 + 1 (v37、0 = なし) */
-static char *arr_plevel;  /* 要素のポインタ段数 (v37) */
-static char *arr_fsig;    /* 要素が関数ポインタなら
+char *arr_names;
+int *arr_name_len;
+int *arr_size;
+int *arr_cols;
+int *arr_esize;
+int *arr_etype;   /* 要素の型タグ (v35) */
+char *arr_struct;  /* 要素の構造体番号 + 1 (v37、0 = なし) */
+char *arr_plevel;  /* 要素のポインタ段数 (v37) */
+char *arr_fsig;    /* 要素が関数ポインタなら
                              * 署名番号 + 1 (v44、0 = なし) */
-static char *arr_qual;    /* 修飾子ビット (v64、var_qual と
+char *arr_qual;    /* 修飾子ビット (v64、var_qual と
                              * 同じ符号化) */
-static int *arr_owner;
-static char *arr_file;  /* 定義した入力ファイル (static の見分け) */
-static int *arr_scope;  /* var_scope と同じ作法 (v73) */
-static int *arr_off;
-static int *arr_foff;
-static unsigned int *arr_addr;
-static int narr;      /* 登録された配列の数 */
-static int arr_used;  /* グローバル配列領域の使用済みバイト数 */
+int *arr_owner;
+char *arr_file;  /* 定義した入力ファイル (static の見分け) */
+int *arr_scope;  /* var_scope と同じ作法 (v73) */
+int *arr_off;
+int *arr_foff;
+unsigned int *arr_addr;
+int narr;      /* 登録された配列の数 */
+int arr_used;  /* グローバル配列領域の使用済みバイト数 */
 /* 配列の初期値 (v40、設計は doc/array-init.md):
  *   arr_init_off[i]: 値プールの中の先頭 (要素単位)
  *   arr_init_cnt[i]: 書かれた要素の数 (0 = 初期値なし)
  *   arr_init_pool[]: 値そのもの (8バイト/要素で貯める)
  *   arr_init_end   : 初期値のバイトが届く末尾
  *                    (配列領域の中の位置。0 = 無し) */
-static int *arr_init_off;
-static int *arr_init_cnt;
-static long *arr_init_pool;
-static int arr_init_used;
-static int arr_init_end;
+int *arr_init_off;
+int *arr_init_cnt;
+long *arr_init_pool;
+int arr_init_used;
+int arr_init_end;
 /* 配列初期化子の中の関数参照 (v44): 関数ポインタの
  * 配列の要素に関数名が書かれた場合、住所はリンク時に
  * しか決まらないので、池には 0 を置き、こちらに
  * 「池の位置 → 関数番号」を控える */
-static int *arr_fref_off;
-static int *arr_fref_func;
-static int arr_nfref;
+int *arr_fref_off;
+int *arr_fref_func;
+int arr_nfref;
 
 /* 池の位置 pool_idx に関数参照があれば関数番号、
  * 無ければ -1 */
-static int fref_at(int pool_idx) {
+int fref_at(int pool_idx) {
     for (int i = 0; i < arr_nfref; i++)
         if (arr_fref_off[i] == pool_idx)
             return arr_fref_func[i];
@@ -738,10 +738,10 @@ static int fref_at(int pool_idx) {
 /* func_arr_bytes[f]: 関数 f のフレームに入るローカル
  * 配列の合計バイト数 (v26)。フレーム長の計算 (第2層の
  * func_frame_size) が使う */
-static int *func_arr_bytes;
+int *func_arr_bytes;
 
 /* 名前の一致だけを見る小物 (変数の var_name_eq と同じ) */
-static int arr_name_eq(int i, char *name, int len) {
+int arr_name_eq(int i, char *name, int len) {
     if (arr_name_len[i] != len)
         return 0;
     int j = 0;
@@ -753,7 +753,7 @@ static int arr_name_eq(int i, char *name, int len) {
 /* 今見えている範囲で名前の配列を探す: まず解析中の
  * 関数のローカル、次にグローバル (変数の find_var と
  * 同じ作法)。あれば番号、無ければ -1 */
-static int find_array(char *name, int len) {
+int find_array(char *name, int len) {
     if (parse_cur_func >= 0) {
         int local = -1;
         for (int i = narr - 1; i >= 0; i--) {
@@ -808,29 +808,29 @@ static void scope_exit(void) {
  * メンバ表: 全タグのメンバを並べた1枚の表で、各メンバは
  * 名前・オフセット・型タグ・ポインタ段数・構造体番号
  * (-1 = 構造体でない)・配列の個数 (0 = 配列でない) を持つ */
-static char stag_names[32][32];
-static int stag_name_len[32];
-static int stag_size[32];
-static int stag_align[32];
-static int stag_mfirst[32];
-static int stag_mcount[32];
-static int stag_complete[32];  /* 定義が閉じたか (定義中は 0) */
-static char stag_union[32];    /* union のタグなら 1 (v47) */
-static int nstag;
-static char smem_names[160][32];
-static int smem_name_len[160];
-static int smem_off[160];
-static int smem_etype[160];
-static int smem_plevel[160];
-static char smem_struct[160];  /* 構造体番号 + 1 (0 = なし) */
-static int smem_count[160];
-static char smem_fsig[160];   /* メンバが関数ポインタなら
+char stag_names[32][32];
+int stag_name_len[32];
+int stag_size[32];
+int stag_align[32];
+int stag_mfirst[32];
+int stag_mcount[32];
+int stag_complete[32];  /* 定義が閉じたか (定義中は 0) */
+char stag_union[32];    /* union のタグなら 1 (v47) */
+int nstag;
+char smem_names[160][32];
+int smem_name_len[160];
+int smem_off[160];
+int smem_etype[160];
+int smem_plevel[160];
+char smem_struct[160];  /* 構造体番号 + 1 (0 = なし) */
+int smem_count[160];
+char smem_fsig[160];   /* メンバが関数ポインタなら
                              * 署名番号 + 1 (v44、0 = なし) */
-static int smem_bitoff[160];  /* ビットフィールドのユニット
+int smem_bitoff[160];  /* ビットフィールドのユニット
                              * 内のビット位置 (v67) */
-static int smem_bitw[160];    /* ビットフィールドの幅
+int smem_bitw[160];    /* ビットフィールドの幅
                              * (0 = 通常のメンバ、v67) */
-static int nsmem;
+int nsmem;
 
 /* --- enum の名簿 (v47、設計は doc/enum-union.md) ---
  * タグ表: 名前と、列挙子の表の中の範囲 (再定義の
@@ -838,18 +838,18 @@ static int nsmem;
  * 表で、名前と値 (符号つき32ビットに限る) を持つ。
  * 式の中の列挙子は parse_primary_node が数のノードに
  * 化かすので、生成は enum を知らない */
-static char etag_names[32][32];
-static int etag_name_len[32];
-static int etag_efirst[32];
-static int etag_ecount[32];
-static int netag;
-static char *econ_names;
-static int *econ_name_len;
-static int *econ_val;
-static int necon;
+char etag_names[32][32];
+int etag_name_len[32];
+int etag_efirst[32];
+int etag_ecount[32];
+int netag;
+char *econ_names;
+int *econ_name_len;
+int *econ_val;
+int necon;
 
 /* タグ名から構造体を探す。あれば番号、無ければ -1 */
-static int find_struct_tag(char *name, int len) {
+int find_struct_tag(char *name, int len) {
     for (int i = 0; i < nstag; i++) {
         if (stag_name_len[i] != len)
             continue;
@@ -864,7 +864,7 @@ static int find_struct_tag(char *name, int len) {
 
 /* タグ tg のメンバから名前を探す。あればメンバ番号、
  * 無ければ -1 */
-static int find_member(int tg, char *name, int len) {
+int find_member(int tg, char *name, int len) {
     for (int i = stag_mfirst[tg]; i < stag_mfirst[tg] + stag_mcount[tg]; i++) {
         if (smem_name_len[i] != len)
             continue;
@@ -879,7 +879,7 @@ static int find_member(int tg, char *name, int len) {
 
 /* タグ名から enum を探す。あれば番号、無ければ -1
  * (v47) */
-static int find_enum_tag(char *name, int len) {
+int find_enum_tag(char *name, int len) {
     for (int i = 0; i < netag; i++) {
         if (etag_name_len[i] != len)
             continue;
@@ -894,7 +894,7 @@ static int find_enum_tag(char *name, int len) {
 
 /* 名前から列挙子を探す。あれば番号、無ければ -1
  * (v47) */
-static int find_enum_const(char *name, int len) {
+int find_enum_const(char *name, int len) {
     for (int i = 0; i < necon; i++) {
         if (econ_name_len[i] != len)
             continue;
@@ -915,7 +915,7 @@ static int find_enum_const(char *name, int len) {
  * いる同名の変数があればエラー。外側の同名は隠れる。
  * 宣言場所で置き場所が決まる: 関数の中ならフレーム、
  * 外なら静的な領域。失敗したら -1 */
-static int define_array_s(char *name, int len, int rows, int cols,
+int define_array_s(char *name, int len, int rows, int cols,
                           int esize, int etype, int strct, int plevel) {
     for (int i = 0; i < narr; i++) {
         if (arr_owner[i] == parse_cur_func &&
@@ -996,7 +996,7 @@ static int define_array_s(char *name, int len, int rows, int cols,
 }
 
 /* 名前 (場所と長さで渡す) の関数があればその番号、無ければ -1 */
-static int find_func(char *name, int len) {
+int find_func(char *name, int len) {
     for (int i = 0; i < nfunc; i++) {
         if (func_name_len[i] != len)
             continue;
@@ -1018,15 +1018,15 @@ static int find_func(char *name, int len) {
  * 実行時の住所 (str_addr) は第2層が決める (コードの後ろに
  * このプールをそのまま置くので、住所 = 読み込み先頭 +
  * コードのバイト数 + str_off[i]) */
-static char *str_pool;
-static int *str_off;
-static int *str_len;
-static int nstr;       /* 文字列の数 */
-static int str_used;   /* str_pool の使用済みバイト数 */
-static unsigned int *str_addr;  /* 第2層が確定させる住所 */
+char *str_pool;
+int *str_off;
+int *str_len;
+int nstr;       /* 文字列の数 */
+int str_used;   /* str_pool の使用済みバイト数 */
+unsigned int *str_addr;  /* 第2層が確定させる住所 */
 
 /* ノードを1つ作って、その番号を返す。失敗したら -1 */
-static int new_node(int kind, int val, int lhs, int rhs) {
+int new_node(int kind, int val, int lhs, int rhs) {
     if (nnode >= cap_nodes) {
         errmsg = "プログラムが大きすぎます (ノード数上限)";
         return -1;
@@ -1043,28 +1043,28 @@ static int new_node(int kind, int val, int lhs, int rhs) {
 
 /* --- 字句を読む道具 --- */
 
-static char *cur;  /* 入力の「今読んでいる場所」 */
+char *cur;  /* 入力の「今読んでいる場所」 */
 
-static int is_digit(char c) {
+int is_digit(char c) {
     return c >= '0' && c <= '9';
 }
 
 /* 変数名 (識別子) に使える文字: 英字と _ で始まり、
  * その後は数字もよい (C と同じ約束) */
-static int is_ident_start(char c) {
+int is_ident_start(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
-static int is_ident_char(char c) {
+int is_ident_char(char c) {
     return is_ident_start(c) || is_digit(c);
 }
 
 /* 読み取ったばかりの識別子の置き場 */
-static char ident_buf[32];
-static int ident_len;
+char ident_buf[32];
+int ident_len;
 
 /* カーソルの位置から識別子を1つ読み、ident_buf に置く。
  * カーソルは識別子の直後まで進む。失敗したら 0 */
-static int parse_ident(void) {
+int parse_ident(void) {
     if (!is_ident_start(*cur)) {
         errmsg = "変数名が必要です";
         return 0;
@@ -1088,7 +1088,7 @@ static int parse_ident(void) {
  * 本物の C と同じ決め事 (文字列の中は対象外。文字列の
  * 読み取りはこの関数を通らないので "http://..." の
  * ような文字列も壊れない) */
-static void skip_spaces(void) {
+void skip_spaces(void) {
     for (;;) {
         while (*cur == ' ' || *cur == '\t' || *cur == '\n' ||
                *cur == '\r')
@@ -1137,7 +1137,7 @@ static void skip_spaces(void) {
  * 失敗したら -1 を返し、理由を errmsg に置く。
  * 上限が 2047 なのは、この数が後で addi 命令の即値になり、
  * 即値が符号付き12ビット (正は 2047 まで) のため */
-static int parse_number_value(void) {
+int parse_number_value(void) {
     if (!is_digit(*cur)) {
         errmsg = "数字が必要です";
         return -1;
@@ -1180,7 +1180,7 @@ int expr_size(int node);     /* sizeof の大きさ (同上) */
  * sizeof (v48)。どれでもなければカーソルを戻して
  * 数字として読む。失敗したら -1 (理由は errmsg) */
 static int parse_const_primary(void);
-static int parse_const_value(void);
+int parse_const_value(void);
 static int parse_const_tail(int v) {
     for (;;) {
         skip_spaces();
@@ -1251,12 +1251,12 @@ static int parse_const_primary(void) {
     return parse_number_value();
 }
 
-static int parse_const_value(void) {
+int parse_const_value(void) {
     return parse_const_tail(parse_const_primary());
 }
 
 /* 16進数の1文字が表す値。16進数でなければ -1 */
-static int hex_value(char c) {
+int hex_value(char c) {
     if (c >= '0' && c <= '9')
         return c - '0';
     if (c >= 'a' && c <= 'f')
@@ -1291,21 +1291,21 @@ static int hex_value(char c) {
  * リテラルのノード (NODE_NUMFP) は node_val にここの
  * 番号を持ち、生成がここからビットを取り出す。
  * 1つの翻訳単位で cap_fpbits 個まで (v65) */
-static long *fp_bits;
-static int fp_nbits;
+long *fp_bits;
+int fp_nbits;
 
 /* 多倍長の作業場 (32ビットずつ 128 語、リトルエンディアン) */
-static long fp_bn_a[128];
-static long fp_bn_b[128];
-static long fp_bn_c[128];
+long fp_bn_a[128];
+long fp_bn_b[128];
+long fp_bn_c[128];
 
-static int alloc_parse_tables2(void);
+int alloc_parse_tables2(void);
 
 
 /* 解析層の表の確保 (v65)。main の setup_tables から。
  * どれか1つでも失敗したら 0。名前の表は行を平らに
  * 確保し、[i * 行幅 + j] で引く (doc/malloc-caps.md) */
-static int alloc_parse_tables(void) {
+int alloc_parse_tables(void) {
     msg_num(func_big_msg, "関数は", cap_funcs, "個までです");
     msg_num(arr_big_msg, "配列は", cap_arrs, "個までです");
     msg_num(sig_big_msg, "関数の署名が多すぎます (", cap_sigs,
@@ -1386,7 +1386,7 @@ static int alloc_parse_tables(void) {
 
 /* alloc_parse_tables の続き (配列・文字列・浮動小数点・
  * enum の表) */
-static int alloc_parse_tables2(void) {
+int alloc_parse_tables2(void) {
     arr_names = xalloc((long)cap_arrs * 32);
     arr_name_len = (int *)xalloc((long)cap_arrs * 4);
     arr_size = (int *)xalloc((long)cap_arrs * 4);
@@ -1436,26 +1436,26 @@ static int alloc_parse_tables2(void) {
  * 後ろの断片にあっても、名前の登録順 (一括コンパイル
  * での初出順) が変わらないようにするためで、
  * src/decls.c の並びとも一致する */
-static void bn_clear(long *w);
-static int bn_is_zero(long *w);
-static int bn_bitlen(long *w);
-static int bn_mul_small(long *w, long m);
-static void bn_add_small(long *w, long v);
-static int bn_shl(long *dst, long *src, int sh);
-static void bn_copy(long *dst, long *src);
-static int bn_cmp(long *a, long *b);
-static void bn_sub(long *a, long *b);
-static int fp_feed(int d);
-static int fp_parse_bits(char *s, int len, long *out);
-static long fp_bits_from_long(long v);
+void bn_clear(long *w);
+int bn_is_zero(long *w);
+int bn_bitlen(long *w);
+int bn_mul_small(long *w, long m);
+void bn_add_small(long *w, long v);
+int bn_shl(long *dst, long *src, int sh);
+void bn_copy(long *dst, long *src);
+int bn_cmp(long *a, long *b);
+void bn_sub(long *a, long *b);
+int fp_feed(int d);
+int fp_parse_bits(char *s, int len, long *out);
+long fp_bits_from_long(long v);
 
 /* 数字を1桁ずつ M (fp_bn_a) へ取り込むための控え。
  * 末尾の 0 は、後ろに有意な数字が来たときだけ取り込む
  * (「1 の後ろに 0 が2000個」のようなリテラルで M が
  * 無駄に膨らまないように)。取り込んだ桁数は
  * fp_folded、保留中の 0 の数は fp_pend に数える */
-static int fp_pend;
-static int fp_folded;
+int fp_pend;
+int fp_folded;
 
 
 /* 数字を読み、その NODE_NUM ノードを作って番号を返す。
@@ -1464,7 +1464,7 @@ static int fp_folded;
  * 32ビットまで許す。値そのものが大きい数の扱いは第2層で
  * 行う (addi では入らないので住所の材料と同じ作り方で
  * レジスタに作る) */
-static int parse_number_node(void) {
+int parse_number_node(void) {
     /* 浮動小数点リテラル (v46): 数字の並びに "." か
      * 指数部 (e / E) が続けば double のリテラル。
      * "." から始まる形は材料の段に来ない (数字から
@@ -1554,7 +1554,7 @@ static int parse_number_node(void) {
  * 前提。エスケープは \n (改行) \t (タブ) \r \\ \" (v25 で \r を追加)。
  * 閉じの '"' が無い、知らないエスケープ、長すぎる文字列は
  * エラー。成功したらノード番号、失敗したら -1 を返す */
-static int parse_string_node(void) {
+int parse_string_node(void) {
     if (nstr >= cap_strs) {
         errmsg = "文字列が多すぎます";
         return -1;
@@ -1635,20 +1635,20 @@ static int parse_string_node(void) {
 /* 式全体を読む関数は、この下で定義する (かっこの中身が
  * 式全体なので、互いに呼び合う)。先に宣言だけ置く。
  * expect_char も下で定義する道具の先行宣言 */
-static int parse_expr(void);
-static int parse_type(void);
-static int parse_struct_def(void);
+int parse_expr(void);
+int parse_type(void);
+int parse_struct_def(void);
 int struct_def_no_semi;  /* キャストの判定で先に使う (v25) */
-static int parse_type_etype;   /* 型タグ (本体は型の節、v35) */
-static int parse_type_plevel;  /* ポインタの段数 (同上) */
-static int parse_type_struct;  /* 構造体番号 (同上、v37) */
-static int parse_type_quals;   /* 修飾子の生ビット (v64:
+int parse_type_etype;   /* 型タグ (本体は型の節、v35) */
+int parse_type_plevel;  /* ポインタの段数 (同上) */
+int parse_type_struct;  /* 構造体番号 (同上、v37) */
+int parse_type_quals;   /* 修飾子の生ビット (v64:
                                * 1 = static、2 = const、
                                * 4 = volatile) */
-static int parse_rel_expr(void);  /* eq の段から呼ばれる (v11) */
-static int parse_unary_expr(void); /* 単項の段 (v19)。文からも使う */
-static int expect_char(char c, char *msg);
-static int ident_is(char *word);  /* syscall3 の判定で先に使う (v27) */
+int parse_rel_expr(void);  /* eq の段から呼ばれる (v11) */
+int parse_unary_expr(void); /* 単項の段 (v19)。文からも使う */
+int expect_char(char c, char *msg);
+int ident_is(char *word);  /* syscall3 の判定で先に使う (v27) */
 
 /* 呼び出しの引数リストを読む (v22): 「(」は消費済みの前提で、
  * 引数の式をカンマ区切りで読み、「)」まで消費する。
@@ -1662,7 +1662,7 @@ static int ident_is(char *word);  /* syscall3 の判定で先に使う (v27) */
  * 一般化): '(' は消費済み、')' までを読む。引数の数が
  * nparams と合わなければエラー。引数の並びの先頭を
  * *head_out に入れる (引数なしなら -1) */
-static int parse_call_list_n(int nparams, int variadic,
+int parse_call_list_n(int nparams, int variadic,
                              int *head_out) {
     int head = -1;
     int tail = -1;
@@ -1711,7 +1711,7 @@ static int parse_call_list_n(int nparams, int variadic,
 
 /* 直接呼び出しの引数 (v22〜): 相手の関数の名簿で
  * 数の検査をして、呼ばれた印を付ける */
-static int parse_call_list(int f, int *head_out) {
+int parse_call_list(int f, int *head_out) {
     if (!parse_call_list_n(func_nparams[f],
                            sig_variadic[func_sig[f]], head_out))
         return 0;
@@ -1730,7 +1730,7 @@ static int parse_call_list(int f, int *head_out) {
  * エスケープは文字列のもの (\n \t \r \\ \") に \' と \0 を
  * 加えた6つ。空 ('')、2文字以上、閉じ忘れはエラー。
  * 成功したらノード番号、失敗したら -1 を返す */
-static int parse_char_node(void) {
+int parse_char_node(void) {
     cur++;  /* 開きの ' を飛ばす */
     int value;
     if (*cur == '\\') {
@@ -1825,7 +1825,7 @@ static int parse_sizeof_value(void) {
     return sz;
 }
 
-static int parse_primary_node(void) {
+int parse_primary_node(void) {
     skip_spaces();
     if (is_digit(*cur))
         return parse_number_node();
@@ -2099,7 +2099,7 @@ static int parse_primary_node(void) {
  * i++ がここで読まれる */
 /* 要素を表すノードか (添字読みの3種)。++ / -- と
  * 単項 & の相手の判定に使う (v25) */
-static int is_elem_node(int node) {
+int is_elem_node(int node) {
     int k = node_kind[node];
     return k == NODE_INDEX || k == NODE_INDEX2 || k == NODE_PINDEX ||
            k == NODE_MEMBER || k == NODE_MELEM;
@@ -2107,7 +2107,7 @@ static int is_elem_node(int node) {
 
 /* メンバを表すノードが「数値として増減できる」か (v37):
  * 構造体の値や配列のメンバは相手にできない */
-static int member_is_scalar(int node) {
+int member_is_scalar(int node) {
     int mi = node_val[node];
     if (smem_count[mi] > 0 && node_kind[node] == NODE_MEMBER)
         return 0;
@@ -2122,7 +2122,7 @@ static int member_is_scalar(int node) {
  * キャストは読み捨てが約束だが、相手が double だと
  * 値の置き場 (ft0) が違うので、捨てると意味が壊れる。
  * 見積もりが付く相手は変換ノードにする */
-static int node_maybe_fp(int node) {
+int node_maybe_fp(int node) {
     int k = node_kind[node];
     if (k == NODE_NUMFP)
         return 1;
@@ -2171,7 +2171,7 @@ static int node_maybe_fp(int node) {
     return 0;
 }
 
-static int parse_postfix_expr(void) {
+int parse_postfix_expr(void) {
     int node = parse_primary_node();
     if (node < 0)
         return -1;
@@ -2422,7 +2422,7 @@ static int parse_postfix_expr(void) {
  *   !x          論理 NOT (0 なら 1、それ以外は 0)
  *   *x          ポインタ読み (材料の段から引っ越してきた。
  *               *p++ を「*(p++)」と読むため)。** はまだ扱わない */
-static int parse_unary_expr(void) {
+int parse_unary_expr(void) {
     skip_spaces();
     if (*cur == '(') {
         /* キャスト (型) 式 (v25): '(' の直後が型なら
@@ -2578,7 +2578,7 @@ static int parse_unary_expr(void) {
  * 演算子の * は、単項の頭に来る * (ポインタ読み) とは
  * 場所で見分ける: 材料を読んだ直後の * は掛け算。
  * % は剰余 (v19 で追加) */
-static int parse_term_expr(void) {
+int parse_term_expr(void) {
     int lhs = parse_unary_expr();
     if (lhs < 0)
         return -1;
@@ -2605,7 +2605,7 @@ static int parse_term_expr(void) {
 }
 
 /* 足し引きの段 (add) を読む。相手は term の段 */
-static int parse_add_expr(void) {
+int parse_add_expr(void) {
     int lhs = parse_term_expr();
     if (lhs < 0)
         return -1;
@@ -2631,7 +2631,7 @@ static int parse_add_expr(void) {
 
 /* 比較の段 (eq) を読む。相手は rel の段 (v11 から)。
  * 結果は「成り立てば 1、だめなら 0」の数になる */
-static int parse_eq_expr(void) {
+int parse_eq_expr(void) {
     int lhs = parse_rel_expr();
     if (lhs < 0)
         return -1;
@@ -2658,7 +2658,7 @@ static int parse_eq_expr(void) {
 /* シフトの段 (v19): << >> を読む。足し算よりゆるく、
  * 関係演算子より固い (C の順)。>> は符号付きの算術
  * シフトとして生成する */
-static int parse_shift_expr(void) {
+int parse_shift_expr(void) {
     int lhs = parse_add_expr();
     if (lhs < 0)
         return -1;
@@ -2688,7 +2688,7 @@ static int parse_shift_expr(void) {
  * ==(<(a, b), c) という木になる (C と同じ読み)。
  * <= と >= は2文字で読む (< の次が = でも、代入や
  * == と取り違えないよう、ここでまとめて処理する) */
-static int parse_rel_expr(void) {
+int parse_rel_expr(void) {
     int lhs = parse_shift_expr();
     if (lhs < 0)
         return -1;
@@ -2725,7 +2725,7 @@ static int parse_rel_expr(void) {
  * 例: "*p & 32 == 0" は &(*p, ==(32, 0)) という木になる
  * (C と同じ読み)。&& は上の段 (論理 AND) の担当なので、
  * ここでは手をつけずに返す */
-static int parse_bitand_expr(void) {
+int parse_bitand_expr(void) {
     int lhs = parse_eq_expr();
     if (lhs < 0)
         return -1;
@@ -2745,7 +2745,7 @@ static int parse_bitand_expr(void) {
 }
 
 /* ビット XOR の段 (v19): & よりゆるく、| より固い */
-static int parse_bitxor_expr(void) {
+int parse_bitxor_expr(void) {
     int lhs = parse_bitand_expr();
     if (lhs < 0)
         return -1;
@@ -2766,7 +2766,7 @@ static int parse_bitxor_expr(void) {
 
 /* ビット OR の段 (v19): ^ よりゆるく、&& より固い。
  * || は上の段 (論理 OR) の担当なので、手をつけない */
-static int parse_bitor_expr(void) {
+int parse_bitor_expr(void) {
     int lhs = parse_bitxor_expr();
     if (lhs < 0)
         return -1;
@@ -2787,7 +2787,7 @@ static int parse_bitor_expr(void) {
 
 /* 論理 AND の段 (v19): && は短絡評価 (左が 0 なら右を
  * 評価しない) で、結果は 1 か 0 */
-static int parse_land_expr(void) {
+int parse_land_expr(void) {
     int lhs = parse_bitor_expr();
     if (lhs < 0)
         return -1;
@@ -2810,7 +2810,7 @@ static int parse_land_expr(void) {
  * 三項演算子を載せた parse_expr (v25)。
  * 例: "*s != 0" は !=(*s, 0)、"a || b && c" は
  * ||(a, &&(b, c)) という木になる (C と同じ読み) */
-static int parse_lor_expr(void) {
+int parse_lor_expr(void) {
     int lhs = parse_land_expr();
     if (lhs < 0)
         return -1;
@@ -2860,7 +2860,7 @@ static int parse_cond_expr(void) {
  * 複合代入 (op=) は変数だけ (要素は住所を二度
  * 計算することになるため)。文としての代入は
  * 従来どおり parse_stmt 側でも読める */
-static int parse_expr(void) {
+int parse_expr(void) {
     int lhs = parse_cond_expr();
     if (lhs < 0)
         return -1;
@@ -2916,7 +2916,7 @@ static int parse_expr(void) {
 
 /* 読み取ったばかりの識別子 (ident_buf) が、指定した単語と
  * 一致するか。while や putc の予約語の判定に使う */
-static int ident_is(char *word) {
+int ident_is(char *word) {
     int i = 0;
     while (word[i] != '\0') {
         if (i >= ident_len || ident_buf[i] != word[i])
@@ -2927,7 +2927,7 @@ static int ident_is(char *word) {
 }
 
 /* 期待する1文字があるか確かめて、あれば進む。無ければエラー */
-static int expect_char(char c, char *msg) {
+int expect_char(char c, char *msg) {
     skip_spaces();
     if (*cur != c) {
         errmsg = msg;
@@ -2972,14 +2972,14 @@ static int label_intern(void) {
     return i;
 }
 
-static int parse_stmt(void);
-static int parse_typedef(void);  /* typedef (本体は宣言の節、v36) */
-static int parse_struct_def(void);  /* 構造体の定義 (同上、v37) */
-static int parse_enum_def(void);  /* enum の定義 (同上、v47) */
-static int parse_decl_stmt(void);   /* 宣言文 (同上、v37) */
-static int parse_stmt_list(int in_brace);
-static int parse_body(void);  /* 制御文の本体 (v25) */
-static int eval_const(int node, long *out);  /* 定数式の評価
+int parse_stmt(void);
+int parse_typedef(void);  /* typedef (本体は宣言の節、v36) */
+int parse_struct_def(void);  /* 構造体の定義 (同上、v37) */
+int parse_enum_def(void);  /* enum の定義 (同上、v47) */
+int parse_decl_stmt(void);   /* 宣言文 (同上、v37) */
+int parse_stmt_list(int in_brace);
+int parse_body(void);  /* 制御文の本体 (v25) */
+int eval_const(int node, long *out);  /* 定数式の評価
                              * (本体は宣言の節。switch の
                              * case ラベルで使うため、v43 で
                              * 先行宣言を追加) */
@@ -2994,13 +2994,13 @@ void sl_reset(void);  /* static 対応表の初期化 (同上) */
 
 /* parse の状態 (v20): break / continue が許される深さと、
  * return が許される場所を parse の時点で確かめるために持つ */
-static int parse_loop_depth;  /* while / for の本体の中なら 1 以上 */
-static int parse_switch_depth; /* switch の本体の中なら 1 以上 (v43) */
-static int parse_in_func;     /* 関数の本体の中なら 1 */
+int parse_loop_depth;  /* while / for の本体の中なら 1 以上 */
+int parse_switch_depth; /* switch の本体の中なら 1 以上 (v43) */
+int parse_in_func;     /* 関数の本体の中なら 1 */
 
 /* 今の位置の先 (空白の後ろ) に '*' があるか (v25)。
  * キャストと (void) 判定の先読みに使う */
-static int is_ptr_ahead(void) {
+int is_ptr_ahead(void) {
     char *p = cur;
     while (*p == ' ' || *p == '\n' || *p == '\t' || *p == '\r')
         p++;
@@ -3015,7 +3015,7 @@ static int is_ptr_ahead(void) {
 /* 型を表す言葉かどうか (v16 で語彙を増やした: long /
  * unsigned / signed / short。型そのものは従来どおり
  * 読み捨てるが、宣言の形として受け付ける) */
-static int is_type_word(void) {
+int is_type_word(void) {
     return ident_is("void") || ident_is("char") ||
            ident_is("int") || ident_is("long") ||
            ident_is("short") || ident_is("unsigned") ||
@@ -3028,7 +3028,7 @@ static int is_type_word(void) {
 
 /* 幅つきの型の言葉なら、その型タグを返す (v35)。
  * 違えば 0 */
-static int sized_type_etype(void) {
+int sized_type_etype(void) {
     if (ident_is("int16"))  return 2 + 32;
     if (ident_is("uint16")) return 2 + 16 + 32;
     if (ident_is("int32"))  return 4 + 32;
@@ -3042,20 +3042,20 @@ static int sized_type_etype(void) {
  * 先読みで呼ばれた場合は上書きされるが、本読みで最後に
  * 残るのが正しい値になる */
 /* 今読んだ識別子が typedef 名かどうか (v36) */
-static int is_typedef_name(void) {
+int is_typedef_name(void) {
     return find_typedef(ident_buf, ident_len) >= 0;
 }
 
-static int parse_type_bsize;   /* char を含めば 1、それ以外は 8 */
-static int parse_type_fsig;    /* 型そのものが関数ポインタなら
+int parse_type_bsize;   /* char を含めば 1、それ以外は 8 */
+int parse_type_fsig;    /* 型そのものが関数ポインタなら
                                 * その署名番号 + 1 (v44、0 = なし) */
 /* parse_type_struct は前方で宣言済み (v37) */
 /* parse_type_plevel と parse_type_etype は前方で宣言済み */
 
-static int parse_type_decl_stars;  /* 型の後ろで読んだ
+int parse_type_decl_stars;  /* 型の後ろで読んだ
                                 * 宣言子の * の数 (コンマ宣言で
                                 * 2つ目以降に足さないため) */
-static int parse_type(void) {
+int parse_type(void) {
     parse_type_decl_stars = 0;
     parse_type_struct = -1;
     parse_type_fsig = 0;
@@ -3268,7 +3268,7 @@ static int parse_type(void) {
  * 引数は8つまで (v22 で4つ、v25 で8つに拡大。a0〜a7)。
  * 定義では引数の名前が変数として
  * 名簿に載る。宣言では名前は省略でき、あっても捨てる */
-static int parse_funcdef(void) {
+int parse_funcdef(void) {
     if (!parse_type()) {
         errmsg = "関数は 型 名前 ( 引数 ) { } の形で書きます";
         return 0;
@@ -3640,7 +3640,7 @@ static int parse_for_step_one(void) {
     return -2;
 }
 
-static int parse_for_step(void) {
+int parse_for_step(void) {
     int head = parse_for_step_one();
     if (head < 0)
         return head;
@@ -3665,7 +3665,7 @@ static int parse_for_step(void) {
  * よい (C の本来の形)。失敗したら -2、空の本体なら -1、
  * それ以外は本体の先頭ノードを返す (parse_stmt_list と
  * 同じ約束)。v24 までは { } が必須だった */
-static int parse_body(void) {
+int parse_body(void) {
     skip_spaces();
     if (*cur == ';') {
         cur++;  /* 空の本体 while (...) ; (tail 移植) */
@@ -3684,7 +3684,7 @@ static int parse_body(void) {
     return s;
 }
 
-static int parse_stmt(void) {
+int parse_stmt(void) {
     skip_spaces();
     if (*cur == '{') {
         /* 裸のブロック (v25): { 文の並び } 自体が文になる。
@@ -4540,7 +4540,7 @@ static int parse_stmt(void) {
 
 /* プログラム全体を読む。成功したら 1、失敗したら 0。
  * 結果は prog_stmts / prog_final / prog_has_final に置く */
-static int parse_program(char *program) {
+int parse_program(char *program) {
     cur = program;
     nnode = 0;
     nvar = 0;

@@ -17,12 +17,12 @@
  * 前方宣言が元の位置にある)。
  * ================================================================ */
 
-static void bn_clear(long *w) {
+void bn_clear(long *w) {
     for (int i = 0; i < 128; i++)
         w[i] = 0;
 }
 
-static int bn_is_zero(long *w) {
+int bn_is_zero(long *w) {
     for (int i = 0; i < 128; i++)
         if (w[i] != 0)
             return 0;
@@ -30,7 +30,7 @@ static int bn_is_zero(long *w) {
 }
 
 /* ビット長 (最上位の 1 の位置 + 1)。0 なら 0 */
-static int bn_bitlen(long *w) {
+int bn_bitlen(long *w) {
     for (int i = 127; i >= 0; i--) {
         if (w[i] != 0) {
             int b = 0;
@@ -47,7 +47,7 @@ static int bn_bitlen(long *w) {
 
 /* w = w * m (m は小さい正の数)。128語に収まらなければ
  * 0 を返す (成功は 1) */
-static int bn_mul_small(long *w, long m) {
+int bn_mul_small(long *w, long m) {
     long carry = 0;
     for (int i = 0; i < 128; i++) {
         long cur = w[i] * m + carry;
@@ -58,7 +58,7 @@ static int bn_mul_small(long *w, long m) {
 }
 
 /* w = w + v (v は小さい正の数) */
-static void bn_add_small(long *w, long v) {
+void bn_add_small(long *w, long v) {
     long carry = v;
     for (int i = 0; i < 128; i++) {
         if (carry == 0)
@@ -71,7 +71,7 @@ static void bn_add_small(long *w, long v) {
 
 /* dst = src << sh (sh >= 0)。落ちるビットがあれば 0 を
  * 返す。dst と src が同じでもよい (上位の語から書く) */
-static int bn_shl(long *dst, long *src, int sh) {
+int bn_shl(long *dst, long *src, int sh) {
     int words = sh / 32;
     int bits = sh % 32;
     if (words >= 128)
@@ -94,13 +94,13 @@ static int bn_shl(long *dst, long *src, int sh) {
     return 1;
 }
 
-static void bn_copy(long *dst, long *src) {
+void bn_copy(long *dst, long *src) {
     for (int i = 0; i < 128; i++)
         dst[i] = src[i];
 }
 
 /* a と b の大小: 大きければ 1、小さければ -1、等しければ 0 */
-static int bn_cmp(long *a, long *b) {
+int bn_cmp(long *a, long *b) {
     for (int i = 127; i >= 0; i--) {
         if (a[i] != b[i])
             return a[i] > b[i] ? 1 : -1;
@@ -109,7 +109,7 @@ static int bn_cmp(long *a, long *b) {
 }
 
 /* a = a - b (a >= b の前提) */
-static void bn_sub(long *a, long *b) {
+void bn_sub(long *a, long *b) {
     long borrow = 0;
     for (int i = 0; i < 128; i++) {
         long cur = a[i] - b[i] - borrow;
@@ -122,7 +122,7 @@ static void bn_sub(long *a, long *b) {
     }
 }
 
-static int fp_feed(int d) {
+int fp_feed(int d) {
     if (d == 0) {
         fp_pend++;
         return 1;
@@ -146,7 +146,7 @@ static int fp_feed(int d) {
  * 返して *out にビットを置く。失敗は 0 で errmsg を置く。
  * 符号は扱わない (単項マイナスは NODE_NEG が担う)。
  * 範囲外は IEEE の丸めの帰結として Inf / 0 になる */
-static int fp_parse_bits(char *s, int len, long *out) {
+int fp_parse_bits(char *s, int len, long *out) {
     int i = 0;
     int started = 0;  /* 有意な数字が始まったか */
     long k = 0;       /* 値 = M × 10^k の k */
@@ -336,7 +336,7 @@ static int fp_parse_bits(char *s, int len, long *out) {
 /* 整数 (long) の値を double のビットパターンにする
  * (ファイル範囲の double 変数に整数の初期化子を書いた
  * ときの変換。実行時の fcvt.d.l と同じ結果になる) */
-static long fp_bits_from_long(long v) {
+long fp_bits_from_long(long v) {
     if (v == 0)
         return 0;
     unsigned long u;

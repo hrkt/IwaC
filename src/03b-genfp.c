@@ -23,7 +23,7 @@
  * レジスタは要らない。hi / lo の切り分けはマスクと
  * シフトだけで行い、キャストには頼らない (作った
  * コンパイラで結果が食い違わないため、v27 の約束) */
-static void emit_load_i64(int reg, long v) {
+void emit_load_i64(int reg, long v) {
     long hi = (v >> 32) & 0xFFFFFFFFL;
     long lo = v & 0xFFFFFFFFL;
     if (hi == 0) {
@@ -48,7 +48,7 @@ static void emit_load_i64(int reg, long v) {
  * レジスタ freg へ入れる (v46)。符号なしの整数からは
  * fcvt.d.lu、それ以外は fcvt.d.l。丸めは fcsr の
  * デフォルト (最近接偶数) */
-static void emit_cvt_d(int freg, int greg, int src_et) {
+void emit_cvt_d(int freg, int greg, int src_et) {
     asm_push((src_et & 16) ? OP_FCVT_D_LU : OP_FCVT_D_L,
              freg, greg, 0, 0);
 }
@@ -58,7 +58,7 @@ static void emit_cvt_d(int freg, int greg, int src_et) {
  * RISC-V の飽和 (最大/最小に張り付き、NaN は最大値)
  * になるのが iwac の仕様 (doc/float.md)。変換先の幅への
  * 折り返しは、呼び出し側が emit_canon で行う */
-static void emit_cvt_l(int dst_et) {
+void emit_cvt_l(int dst_et) {
     asm_push((dst_et & 16) ? OP_FCVT_LU_D : OP_FCVT_L_D,
              REG_T1, REG_FT0, 0, 0);
 }
@@ -67,7 +67,7 @@ static void emit_cvt_l(int dst_et) {
  * 直す (v46)。条件分岐や ! / && / || が整数の世界で
  * 消費するための変換: +0.0 と比べて、等しくなければ
  * 1。NaN は「等しくない」ので 1 (C の作法どおり) */
-static void emit_fp_bool(void) {
+void emit_fp_bool(void) {
     asm_push(OP_FMV_D_X, REG_FT1, REG_ZERO, 0, 0);
     asm_push(OP_FEQ_D, REG_T1, REG_FT0, REG_FT1, 0);
     asm_push(OP_XORI, REG_T1, REG_T1, 0, 1);
@@ -78,7 +78,7 @@ static void emit_fp_bool(void) {
  * 型が跨ぐときは fcvt で変換する。整数同士なら
  * gen_expr とまったく同じ (出力は変わらない)。
  * 代入・引数・return・要素への書き込みの境界で使う */
-static int gen_value_as(int node, int dst) {
+int gen_value_as(int node, int dst) {
     int src = node_etype[node];
     if (dst & 64) {
         if (src & 64)
@@ -101,7 +101,7 @@ static int gen_value_as(int node, int dst) {
 /* 式の値がポインタや住所か (v46)。浮動小数点の演算の
  * 相手に紛れ込んだら止めるための点検。直接の形だけを
  * 見て、深いポインタの連鎖は従来の緩さに任せる */
-static int fp_operand_is_ptr(int node) {
+int fp_operand_is_ptr(int node) {
     int k = node_kind[node];
     if (k == NODE_STR || k == NODE_ARRAY || k == NODE_ADDR ||
         k == NODE_FADDR || k == NODE_ROWADDR)
@@ -125,7 +125,7 @@ static int fp_operand_is_ptr(int node) {
  * 四則は fadd.d 等、比較は feq.d / flt.d / fle.d で
  * 結果を整数 (t1 の 0/1) に戻す。> と >= は両辺を
  * 入れ替えた flt / fle で表す */
-static int gen_fp_binop(int node) {
+int gen_fp_binop(int node) {
     int k = node_kind[node];
     if (k == NODE_MOD || k == NODE_AND || k == NODE_OR ||
         k == NODE_XOR || k == NODE_SHL || k == NODE_SHR) {
