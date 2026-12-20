@@ -34,10 +34,10 @@
  * これは「コンパイルされる側のプログラム」のための機能。
  * ================================================================ */
 
-static char *def_names;    /* cap_defs 行 x 32 (平らに確保、v65) */
-static int *def_name_len;
-static char *def_text;     /* cap_defs 行 x 512 (平らに確保、v65) */
-static int *def_text_len;
+char *def_names;    /* cap_defs 行 x 32 (平らに確保、v65) */
+int *def_name_len;
+char *def_text;     /* cap_defs 行 x 512 (平らに確保、v65) */
+int *def_text_len;
 static int *def_nparams;   /* -1 = オブジェクト形式、0 以上 = 関数マクロの引数数 */
 static char *def_params;   /* cap_defs 行 x 8 引数 x 32 */
 static int *def_param_len; /* cap_defs 行 x 8 */
@@ -45,14 +45,14 @@ static int *def_expanding; /* 再走査中の印 (自己参照を止める) */
 static char *macro_args;     /* 深さ16 x 引数8 x 512 */
 static int *macro_arg_len;   /* 深さ16 x 引数8 */
 static char *macro_sub;      /* 深さ16 x 4096 */
-static int ndef;
-static int ndef_base;  /* 定義済みマクロの分 (上限の数え方から外す) */
+int ndef;
+int ndef_base;  /* 定義済みマクロの分 (上限の数え方から外す) */
 
-static char *exp_buf;  /* cap_src バイト (v65) */
+char *exp_buf;  /* cap_src バイト (v65) */
 static char *inc_arena;  /* cap_inc バイト (v65)。宣言は
                          * 確保関数より前に要るのでここに置く */
-static int exp_len;
-static int exp_failed;
+int exp_len;
+int exp_failed;
 
 /* 「#define は N 個までです」の文面 (上限は実行時なので
  * 確保時に cap から組み立てる) */
@@ -63,14 +63,14 @@ static char def_big_msg[64];
  * (alloc_preproc_perm)、そこから上を一時領域とする
  * (tmp_mark)。#define の表と取り込みの置き場は
  * 前処理だけのものなので一時側 */
-static int alloc_preproc_perm(void) {
+int alloc_preproc_perm(void) {
     exp_buf = xalloc(cap_src);
     if (!exp_buf)
         return 0;
     return 1;
 }
 
-static int alloc_preproc_tables(void) {
+int alloc_preproc_tables(void) {
     tmp_mark = xalloc_mark();
     def_names = xalloc((long)cap_defs * 32);
     def_name_len = (int *)xalloc((long)cap_defs * 4);
@@ -121,7 +121,7 @@ static int alloc_preproc_tables(void) {
 }
 
 /* 名前 (場所と長さで渡す) の define があればその番号、無ければ -1 */
-static int find_define(char *name, int len) {
+int find_define(char *name, int len) {
     for (int i = 0; i < ndef; i++) {
         if (def_name_len[i] != len)
             continue;
@@ -136,7 +136,7 @@ static int find_define(char *name, int len) {
 
 /* define を1つ登録する。重なり・上限・長さのエラーは
  * errmsg を置いて 0 を返す */
-static int add_define(char *name, int nlen, char *text, int tlen) {
+int add_define(char *name, int nlen, char *text, int tlen) {
     if (nlen > 31) {
         errmsg = "#define の名前が長すぎます";
         return 0;
@@ -178,7 +178,7 @@ static int add_define(char *name, int nlen, char *text, int tlen) {
 
 /* src の位置 p の単語が kw (長さ kwlen) と同じか。
  * 後ろに識別子の文字が続いていたら別の単語として扱う */
-static int kw_eq(char *src, int p, char *kw, int kwlen) {
+int kw_eq(char *src, int p, char *kw, int kwlen) {
     for (int k = 0; k < kwlen; k++)
         if (src[p + k] != kw[k])
             return 0;
@@ -187,18 +187,18 @@ static int kw_eq(char *src, int p, char *kw, int kwlen) {
 
 /* 条件付きコンパイル (v18) の状態。段ごとに「いまの枝が
  * 有効か」「有効な枝が既に来たか」「#else を見たか」を持つ */
-static int cond_on[32];
-static int cond_taken[32];
-static int cond_else[32];
-static int cond_n;
+int cond_on[32];
+int cond_taken[32];
+int cond_else[32];
+int cond_n;
 
 /* 全段を通して、いま有効な範囲の中にいるか */
-static int cond_active(void) {
+int cond_active(void) {
     return cond_n == 0 || cond_on[cond_n - 1];
 }
 
 /* 展開先へ1文字書く (あふれたら印だけ付ける) */
-static void exp_ch(char c) {
+void exp_ch(char c) {
     if (exp_len >= cap_src - 1) {
         exp_failed = 1;
         return;
@@ -206,7 +206,7 @@ static void exp_ch(char c) {
     exp_buf[exp_len++] = c;
 }
 
-static void exp_str(char *s, int len) {
+void exp_str(char *s, int len) {
     for (int i = 0; i < len; i++)
         exp_ch(s[i]);
 }
@@ -1034,7 +1034,7 @@ static int expand_text(char *src, char *dir, int depth) {
 /* 前処理の入口: 状態を用意し、定義済みマクロを登録
  * してから本体 (expand_text) を回す。dir は最初の
  * ファイルのあるディレクトリ (#include の解決用) */
-static int expand_defines(char *src, char *dir) {
+int expand_defines(char *src, char *dir) {
     ndef = 0;
     exp_len = 0;
     exp_failed = 0;
