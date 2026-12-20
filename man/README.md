@@ -64,3 +64,7 @@ libc の関数の仕様を、使う側から見た形で書く場所。
 
 残り: malloc 一族、stat、getopt、err/warn、
 fmt_scaled、string、ctype、open/read/write。
+- [setlocale.md](setlocale.md) — setlocale / localeconv / nl_langinfo
+- [mbrtowc.md](mbrtowc.md) — マルチバイト文字とワイド文字の変換
+- [iswspace.md](iswspace.md) — ワイド文字の分類と大小変換
+- [wc.md](wc.md) — wc コマンド

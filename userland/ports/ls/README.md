@@ -7,7 +7,7 @@ OpenBSD の `bin/ls` (ls.c rev 1.57 ほか) を
 ## ビルド
 
 ```
-./iwac -I libc -I userland/ports/ls \
+./iwac --caps big -I libc -I userland/ports/ls \
   userland/ports/ls/ls.c userland/ports/ls/print.c \
   userland/ports/ls/cmp.c userland/ports/ls/util.c \
   libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c \

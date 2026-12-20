@@ -6,6 +6,41 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.14.0 (2026-12-21)
+
+ロケールとワイド文字の実体化 (設計は
+doc/locale-design.md):
+
+- setlocale は受け口だけだった所を、C
+  (US-ASCII) と C.UTF-8 の2ロケールで実体化。
+  カテゴリ別設定、複合名の往復、別名
+  (POSIX、ja_JP.UTF-8 等)。既定は C.UTF-8
+  (ISO C の「開始時は C」からの意図的な逸脱)。
+  環境変数はまだ読まない
+- ロケール定義は表の1行で、codec / ctype /
+  collate の番号で処理を切り替える形。将来
+  EUC-JP や Shift_JIS、別言語の分類表を足す
+  ときに公開 API を変えずに済む
+- mbrtowc / wcrtomb / mbsrtowcs / wcsrtombs /
+  mbstowcs / wcstombs / mbsinit を追加し、
+  mblen / mbtowc / wctomb をロケールに従う形へ
+  移した (libc/locale.c)。不完全な列は -2 で
+  状態保持、不正な列は -1 / EILSEQ (EILSEQ を
+  errno.h に追加)。MB_CUR_MAX は現在の
+  ロケールに応じた式になった
+- isw* 分類と towlower / towupper、wctype /
+  wctrans を実体化。iswspace は全角空白
+  U+3000 を含む Unicode White_Space、
+  iswblank は空白とタブだけ。分類表は範囲表
+- localeconv と nl_langinfo(CODESET) を追加。
+  数値・通貨の書式は C の値のまま
+- wc の -m が文字数を数えるようになった
+  (今の OpenBSD 版に合わせた適応。単語区切りも
+  iswspace)。man wc / setlocale / mbrtowc /
+  iswspace を追加
+- 単体テストは test/locale-test.c (47 checks)、
+  test.sh の locale 節で QEMU 実行
+
 ## 0.13.0 (2026-12-20)
 
 多倍長計算 段0 (核自作と dc 先行):
