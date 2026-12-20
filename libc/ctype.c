@@ -53,9 +53,8 @@ int isprint(int c) {
     return c >= 32 && c < 127;
 }
 
-int iswblank(int wc) {
-    return wc == 32 || wc == 9;
-}
+/* iswblank 等のワイド文字分類は libc/locale.c
+ * (設計は doc/locale-design.md) */
 
 int isxdigit(int c) {
     return isdigit(c) || (c >= 97 && c <= 102) ||

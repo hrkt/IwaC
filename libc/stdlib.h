@@ -11,9 +11,14 @@
 #include <stddef.h>
 #include <sys/types.h>
 
-#define MB_CUR_MAX 1
+/* MB_CUR_MAX は現在の LC_CTYPE に応じた式
+ * (実体は libc/locale.c)。mbtowc / mblen の
+ * 宣言は wchar.h */
+int __mb_cur_max(void);
+#define MB_CUR_MAX __mb_cur_max()
 int mbtowc(int *pwc, char *s, size_t n);
 int mblen(char *s, size_t n);
+int wctomb(char *s, int wc);
 
 int atoi(char *s);
 long strtol(char *s, char **endptr, int base);

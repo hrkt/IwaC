@@ -29,6 +29,7 @@
 #define ELOOP 40
 #define ENAMETOOLONG 36
 #define EOPNOTSUPP 95
+#define EILSEQ 84
 
 /* extern ではなく仮定義で宣言する (iwac は
  * extern 宣言と定義が同じ TU にあると未代入

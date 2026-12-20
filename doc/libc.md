@@ -266,8 +266,10 @@ FILE と wc 移植を実装した。
   割り当てる (open 失敗は ENOENT 等)
 - getopt は POSIX の素直な形 (短い
   オプションだけ、並び替えなし、"--" で
-  終わり)。setlocale は常に "C" を返す
-  受け口だけ
+  終わり)。setlocale は当時受け口だけだったが、
+  その後 C と C.UTF-8 の2ロケールを実体化した
+  (設計は doc/locale-design.md、libc 0.14.0)。
+  既定は C.UTF-8 で、wc の -m が文字数を数える
 - wc は userland/ports/wc/wc.c。fstat の近道と -h
   (fmt_scaled) を外し、連鎖代入・(void)
   キャスト・コンマ区切りの宣言・条件の中の
