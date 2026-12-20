@@ -42,12 +42,9 @@ struct lconv {
     char n_sep_by_space;
     char p_sign_posn;
     char n_sign_posn;
-    char int_p_cs_precedes;
-    char int_p_sep_by_space;
-    char int_n_cs_precedes;
-    char int_n_sep_by_space;
-    char int_p_sign_posn;
-    char int_n_sign_posn;
+    /* int_* の6欄 (C99 追加) は、iwac の構造体
+     * メンバ合計上限に当たるため持たない。
+     * 必要になったら上限側と合わせて足す */
 };
 
 char *setlocale(int category, char *locale);
