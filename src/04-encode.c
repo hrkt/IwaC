@@ -8,7 +8,7 @@
  * ================================================================ */
 
 /* 命令列の i 番目の命令を、32ビットの機械語に変換する */
-static unsigned int encode_inst(int i) {
+unsigned int encode_inst(int i) {
     int op = asm_op[i];
     int rd = asm_rd[i];
     int rs1 = asm_rs1[i];
@@ -452,7 +452,7 @@ static unsigned int encode_inst(int i) {
 
 /* 32ビットの機械語を、リトルエンディアンで標準出力に書く
  * (小さい方のバイトから順に書くのがリトルエンディアン) */
-static void write32(unsigned int inst) {
+void write32(unsigned int inst) {
     out_byte(inst & 0xff);
     out_byte((inst >> 8) & 0xff);
     out_byte((inst >> 16) & 0xff);
@@ -466,15 +466,15 @@ static void write32(unsigned int inst) {
  * 実行されることはない。文字列の住所は第2層がこの並びに
  * 合わせて決めてある */
 /* ELF の数値をリトルエンディアンで書く道具 (v14) */
-static void out16le(unsigned int v) {
+void out16le(unsigned int v) {
     out_byte(v & 0xff);
     out_byte((v >> 8) & 0xff);
 }
-static void out32le(unsigned int v) {
+void out32le(unsigned int v) {
     out16le(v & 0xffff);
     out16le((v >> 16) & 0xffff);
 }
-static void out64le(unsigned long v) {
+void out64le(unsigned long v) {
     out32le((unsigned int)(v & 0xffffffffu));
     out32le((unsigned int)(v >> 32));
 }
@@ -482,7 +482,7 @@ static void out64le(unsigned long v) {
 /* KosabaOS 用 ELF のデータのファイル内オフセット (v24):
  * コードの後ろを 4096 境界に切り上げた位置 (p_offset と
  * p_vaddr の剰余を揃える ELF の約束のため) */
-static long elf_data_offset(void) {
+long elf_data_offset(void) {
     long end = 4096 + (long)code_insts * 4;
     return (end + 4095) & ~4095L;
 }
@@ -505,7 +505,7 @@ static long elf_data_offset(void) {
  *   v23 までは1本 (権限 RWE) で、静的データがコード領域
  *   (R+X) に載って書き込みが fault していた。2本に分けた
  *   ことで W^X を保ったまま書き込めるようになる */
-static void write_elf_header(void) {
+void write_elf_header(void) {
     unsigned long code_filesz = (unsigned long)code_insts * 4ul;
     /* データ側の実体と確保量 (v28): 2本目は文字列の
      * 実体 + 配列の確保分、3本目はグローバルの実体と
@@ -589,7 +589,7 @@ static void write_elf_header(void) {
  * 領域の先頭から end バイト目まで。初期値の書かれた
  * 範囲は要素の大きさで切り詰めた値を置き、残りは
  * 0 で埋める。配列は登録順 = 領域の並び順 */
-static void write_arr_image(long end) {
+void write_arr_image(long end) {
     long pos = 0;
     for (int a = 0; a < narr; a++) {
         if (arr_owner[a] >= 0 || arr_init_cnt[a] <= 0)
@@ -624,7 +624,7 @@ static void write_arr_image(long end) {
 /* グローバル変数の枠のイメージを書く (v24、v28 で
  * 配列分と分離): 枠の順に8バイトずつ。初期値のある
  * ものはその値を、無いものは 0 を書く */
-static void write_var_image(void) {
+void write_var_image(void) {
     for (int s = 0; s < var_nglobal; s++) {
         unsigned long val = 0;
         for (int v = 0; v < nvar; v++) {
@@ -648,7 +648,7 @@ static void write_var_image(void) {
  * 後ろにグローバルの枠を並べる (バイナリそのものが
  * メモリイメージなので、ゼロも含めて全部書く。
  * 配列の初期値は v40 でイメージに含まれる) */
-static void write_global_image(void) {
+void write_global_image(void) {
     /* 配列領域の締めも 8 境界まで 0 で埋める
      * (v63。グローバルの基底と合わせる) */
     write_arr_image((arr_used + 7) & ~7);
@@ -663,7 +663,7 @@ static void write_global_image(void) {
  * ================================================================ */
 
 /* 10進数を書く (負もあり) */
-static void obj_num(long v) {
+void obj_num(long v) {
     char buf[24];
     int n = 0;
     if (v < 0) {
@@ -680,12 +680,12 @@ static void obj_num(long v) {
         out_byte(buf[i]);
 }
 
-static void obj_str(char *s) {
+void obj_str(char *s) {
     print_str(1, s);
 }
 
 /* バイト列を16進数で書く (1行に32バイトまで) */
-static void obj_hex(unsigned char *p, long n) {
+void obj_hex(unsigned char *p, long n) {
     char *hex = "0123456789abcdef";
     for (long i = 0; i < n; i++) {
         if (i > 0 && i % 32 == 0)
@@ -701,7 +701,7 @@ static void obj_hex(unsigned char *p, long n) {
  * 書かれた要素の範囲だけを、
  * 要素の大きさで切り詰めたバイト列にする (改行の
  * 置き方は obj_hex と同じ) */
-static void obj_arr_init(int a) {
+void obj_arr_init(int a) {
     obj_str("ainit ");
     obj_str(arr_names + (a) * 32);
     obj_str(" ");
@@ -735,12 +735,12 @@ static void obj_arr_init(int a) {
  * 穴の位置をバイト数でなく命令番号で書くこと
  * ================================================================ */
 
-static long fref_byte_off(int pool_idx);  /* 本体は ELF
+long fref_byte_off(int pool_idx);  /* 本体は ELF
                              * 書き手の節 (v44) */
 
 /* op の名前。番号は iwac 内部の事情なので持ち出さず、
  * 名前を仕様の通貨にする (doc/asari.md) */
-static char *op_name(int op) {
+char *op_name(int op) {
     if (op == OP_LUI) return "lui";
     if (op == OP_ADDI) return "addi";
     if (op == OP_ADD) return "add";
@@ -818,7 +818,7 @@ static char *op_name(int op) {
     return "?";
 }
 
-static void write_asari(void) {
+void write_asari(void) {
     /* 入口の断片を持つか (ELF 書き手と同じ判定) */
     int has_entry = (prog_main >= 0 || prog_stmts != -1 ||
                      prog_has_final);
@@ -1042,41 +1042,41 @@ static void write_asari(void) {
  * 再配置は .rela.text / .rela.data。配置の規則は
  * nori が握る (このファイルは置き場所を決めない)
  * ================================================================ */
-static long elf_off;  /* ここまで書いたバイト数 */
+long elf_off;  /* ここまで書いたバイト数 */
 
-static void ebyte(int b) {
+void ebyte(int b) {
     out_byte(b);
     elf_off = elf_off + 1;
 }
 
-static void eu16(int v) {
+void eu16(int v) {
     ebyte(v & 0xff);
     ebyte((v >> 8) & 0xff);
 }
 
-static void eu32(long v) {
+void eu32(long v) {
     ebyte((int)(v & 0xff));
     ebyte((int)((v >> 8) & 0xff));
     ebyte((int)((v >> 16) & 0xff));
     ebyte((int)((v >> 24) & 0xff));
 }
 
-static void eu64(long v) {
+void eu64(long v) {
     for (int k = 0; k < 8; k++)
         ebyte((int)((v >> (k * 8)) & 0xff));
 }
 
-static void epad(long align) {
+void epad(long align) {
     while (elf_off % align != 0)
         ebyte(0);
 }
 
-static void ebytes(char *p, long n) {
+void ebytes(char *p, long n) {
     for (long i = 0; i < n; i++)
         ebyte(p[i] & 0xff);
 }
 
-static int ename_len(char *s) {
+int ename_len(char *s) {
     int n = 0;
     while (s[n] != '\0')
         n++;
@@ -1084,7 +1084,7 @@ static int ename_len(char *s) {
 }
 
 /* 変数 v の枠数 (「次の変数までの間隔」の数え方) */
-static int elf_var_slots(int v) {
+int elf_var_slots(int v) {
     int ns = var_nglobal - var_slot[v];
     for (int w = 0; w < nvar; w++) {
         if (var_owner[w] >= 0 || var_slot[w] <= var_slot[v])
@@ -1096,7 +1096,7 @@ static int elf_var_slots(int v) {
 }
 
 /* 配列 a のバイト数 (「次の配列までの間隔」の数え方) */
-static long elf_arr_bytes(int a) {
+long elf_arr_bytes(int a) {
     long bytes = (long)arr_used - (long)arr_off[a];
     for (int b = 0; b < narr; b++) {
         if (arr_owner[b] >= 0 || b == a)
@@ -1109,24 +1109,24 @@ static long elf_arr_bytes(int a) {
 }
 
 /* シンボルの素性置き場 (describe が埋める) */
-static char *elf_d_name;
-static int elf_d_info;
-static int elf_d_shndx;
-static long elf_d_value;
-static long elf_d_size;
+char *elf_d_name;
+int elf_d_info;
+int elf_d_shndx;
+long elf_d_value;
+long elf_d_size;
 
 /* セクション番号の約束 (このファイルの中だけ) */
-static int ELF_SEC_TEXT = 1;
-static int ELF_SEC_DATA = 2;
-static int ELF_SEC_BSS = 3;
-static int ELF_SEC_STRINGS = 4;
-static int ELF_SEC_ARRAYS = 5;
+int ELF_SEC_TEXT = 1;
+int ELF_SEC_DATA = 2;
+int ELF_SEC_BSS = 3;
+int ELF_SEC_STRINGS = 4;
+int ELF_SEC_ARRAYS = 5;
 
 /* ローカルシンボル i の素性。並びは [0]=空、
  * [1..5]=セクション、次に再配置の組ごとの
  * ラベル (PCREL_LO12 の相手)、最後に絶対
  * アドレスのシンボル */
-static void elf_describe_local(int i, int start) {
+void elf_describe_local(int i, int start) {
     elf_d_name = "";
     elf_d_info = 0;
     elf_d_shndx = 0;
@@ -1153,7 +1153,7 @@ static void elf_describe_local(int i, int start) {
 }
 
 /* 関数 f が kosaba_flush か (名前で正確に判定) */
-static int elf_is_flush(int f) {
+int elf_is_flush(int f) {
     char *want = "kosaba_flush";
     if (func_name_len[f] != 12)
         return 0;
@@ -1164,14 +1164,14 @@ static int elf_is_flush(int f) {
 }
 
 /* kosaba_flush が関数表にあるか */
-static int elf_flush_in_table(void) {
+int elf_flush_in_table(void) {
     for (int f = 0; f < nfunc; f++)
         if (elf_is_flush(f))
             return 1;
     return 0;
 }
 
-static int elf_nglob_var(void) {
+int elf_nglob_var(void) {
     int n = 0;
     for (int v = 0; v < nvar; v++)
         if (var_owner[v] < 0)
@@ -1179,7 +1179,7 @@ static int elf_nglob_var(void) {
     return n;
 }
 
-static int elf_nglob_arr(void) {
+int elf_nglob_arr(void) {
     int n = 0;
     for (int a = 0; a < narr; a++)
         if (arr_owner[a] < 0)
@@ -1191,7 +1191,7 @@ static int elf_nglob_arr(void) {
  * (あれば)、関数 (表の順)、変数 (表の順)、
  * 配列 (表の順)、最後に kosaba_flush の弱い
  * 未定義 (表に無いのに呼び出しがあるとき) */
-static void elf_describe_global(int g, int has_entry, int start,
+void elf_describe_global(int g, int has_entry, int start,
                                 int flush_extra) {
     int off0 = has_entry ? 1 : 0;
     elf_d_name = "";
@@ -1296,7 +1296,7 @@ static void elf_describe_global(int g, int has_entry, int start,
 
 /* シンボル番号 → 名前 (オフセット計算と .strtab
  * 書き出しで使う) */
-static char *elf_sym_name(int s, int nlocals, int has_entry,
+char *elf_sym_name(int s, int nlocals, int has_entry,
                           int start, int flush_extra) {
     if (s < nlocals) {
         elf_describe_local(s, start);
@@ -1311,7 +1311,7 @@ static char *elf_sym_name(int s, int nlocals, int has_entry,
 /* セクション名 (番号順。0 は空)。
  * 8 の .rela.iwac.arrays は v44 で追加 (関数ポインタ
  * 配列の初期化子の再配置) */
-static char *elf_sec_name(int i) {
+char *elf_sec_name(int i) {
     if (i == 1) return ".text";
     if (i == 2) return ".data";
     if (i == 3) return ".bss";
@@ -1327,7 +1327,7 @@ static char *elf_sec_name(int i) {
 }
 
 /* 変数・配列のシンボル番号 (表の順の数え直し) */
-static int elf_var_symidx(int v, int base) {
+int elf_var_symidx(int v, int base) {
     /* 変数の並びは枠の順 (elf_describe_global と同じ) */
     int rank = 0;
     for (int u = 0; u < nvar; u++)
@@ -1336,7 +1336,7 @@ static int elf_var_symidx(int v, int base) {
     return base + rank;
 }
 
-static int elf_arr_symidx(int a, int base) {
+int elf_arr_symidx(int a, int base) {
     int rank = 0;
     for (int u = 0; u < a; u++)
         if (arr_owner[u] < 0)
@@ -1346,11 +1346,11 @@ static int elf_arr_symidx(int a, int base) {
 
 /* link / info / entsize は呼び出し前に置く
  * (elf_shdr の引数を8個以内に収めるため) */
-static int elf_sh_link;
-static int elf_sh_info;
-static long elf_sh_entsize;
+int elf_sh_link;
+int elf_sh_info;
+long elf_sh_entsize;
 
-static void elf_shdr(int name, int type, long flags, long off,
+void elf_shdr(int name, int type, long flags, long off,
                      long size, long align) {
     eu32(name);
     eu32(type);
@@ -1371,7 +1371,7 @@ static void elf_shdr(int name, int type, long flags, long off,
  * ときだけ PROGBITS にして、領域全体のイメージ
  * (初期値の範囲 + 0) を置く。write_arr_image と
  * 同じ並びで、出す先が ebyte の版 */
-static void elf_arr_image(void) {
+void elf_arr_image(void) {
     long pos = 0;
     for (int a = 0; a < narr; a++) {
         if (arr_owner[a] >= 0 || arr_init_cnt[a] <= 0)
@@ -1395,7 +1395,7 @@ static void elf_arr_image(void) {
 /* 関数参照 (初期化子の中の関数名) の、.iwac.arrays
  * 節の中でのバイト位置 (v44): 池の位置から、その
  * 配列の中の要素の位置へ直す */
-static long fref_byte_off(int pool_idx) {
+long fref_byte_off(int pool_idx) {
     for (int a = 0; a < narr; a++) {
         if (arr_owner[a] >= 0 || arr_init_cnt[a] <= 0)
             continue;
@@ -1408,7 +1408,7 @@ static long fref_byte_off(int pool_idx) {
     return 0;
 }
 
-static void write_elf_object(void) {
+void write_elf_object(void) {
     int has_entry = (prog_main >= 0 || prog_stmts != -1 ||
                      prog_has_final);
     int start = has_entry ? 0 : obj_prefix_insts;
@@ -1682,7 +1682,7 @@ static void write_elf_object(void) {
     }
 }
 
-static void write_binary(void) {
+void write_binary(void) {
     if (elf_mode) {
         write_elf_object();
         return;

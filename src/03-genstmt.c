@@ -23,19 +23,19 @@
  * 繋いでおく。リストは patch_next[] で命令同士を繋ぐ
  * (命令番号がそのままリストの要素になる)。
  * ループの入れ子には、深さごとの先頭で対応する */
-static int loop_depth;
-static int loop_break_head[32];
-static int loop_cont_head[32];
-static int sw_depth;            /* switch の入れ子の深さ (v43) */
-static int sw_break_head[32];   /* switch の break の飛び先リスト */
-static int ctrl_depth;          /* 制御構造 (ループと switch) の
+int loop_depth;
+int loop_break_head[32];
+int loop_cont_head[32];
+int sw_depth;            /* switch の入れ子の深さ (v43) */
+int sw_break_head[32];   /* switch の break の飛び先リスト */
+int ctrl_depth;          /* 制御構造 (ループと switch) の
                                  * 入れ子の深さ。break が最も内側の
                                  * どちらを抜けるかを決める (v43) */
-static char ctrl_is_switch[65]; /* 深さごとの種別: 1 なら switch */
-static int *patch_next;  /* cap_insts 個 (v65) */
+char ctrl_is_switch[65]; /* 深さごとの種別: 1 なら switch */
+int *patch_next;  /* cap_insts 個 (v65) */
 
 /* 文生成層の表の確保 (v65)。main の setup_tables から */
-static int alloc_genstmt_tables(void) {
+int alloc_genstmt_tables(void) {
     patch_next = (int *)xalloc((long)cap_insts * 4);
     if (!patch_next)
         return 0;
@@ -44,13 +44,13 @@ static int alloc_genstmt_tables(void) {
 
 /* 関数の return の飛び先 (出口は関数の生成の最後まで
  * 分からない) も同じ道具で積む */
-static int return_patch_head;
-static int gen_in_func;  /* 関数の生成中なら 1 */
-static int gen_cur_func;  /* 生成中の関数の番号 (v45)。
+int return_patch_head;
+int gen_in_func;  /* 関数の生成中なら 1 */
+int gen_cur_func;  /* 生成中の関数の番号 (v45)。
                            * return の照合と sret のために使う */
 
 /* 仮の jal を置き、番号をリストの先頭に繋ぐ */
-static void emit_patch_jump(int *head) {
+void emit_patch_jump(int *head) {
     int i = nasm;
     asm_push(OP_JAL, 0, 0, 0, 0);
     if (nasm == i)
@@ -62,18 +62,18 @@ static void emit_patch_jump(int *head) {
 }
 
 /* リストに積んだ jal 全部の飛び先を target に書き直す */
-static void apply_patches(int head, int target) {
+void apply_patches(int head, int target) {
     for (int i = head; i != -1; i = patch_next[i])
         asm_imm[i] = target;
 }
 
-static int gen_switch(int node);  /* switch の生成 (本体は
+int gen_switch(int node);  /* switch の生成 (本体は
                                    * gen_stmt の後ろ、v43) */
 
 /* 条件の式を生成し、結果を t1 の 0 / 非0 に揃える
  * (v46)。double の条件は ft0 に値が残るので、整数の
  * 0/1 に直してから分岐の道具 (emit_beq_t1z) に渡す */
-static int gen_cond_expr(int node) {
+int gen_cond_expr(int node) {
     if (!gen_expr(node))
         return 0;
     if (node_etype[node] & 64)
@@ -88,7 +88,7 @@ static int gen_cond_expr(int node) {
  * 範囲外を書き、同じ番号が2回繋がると鎖が自分自身を
  * 指して apply_patches が回り続ける (v67 の検証で
  * 断片コンパイルが止まらなくなった原因) */
-static void emit_patch_branch(int op, int rs1, int rs2,
+void emit_patch_branch(int op, int rs1, int rs2,
                               int *head) {
     int i = emit_branch(op, rs1, rs2);
     if (i >= cap_insts)
@@ -106,7 +106,7 @@ static void emit_patch_branch(int op, int rs1, int rs2,
  * 直し、&& || ! は短絡のまま再帰する。それ以外
  * (double が絡むもの、呼び出し、素の値) は
  * gen_cond_expr で 0/1 を作る従来形に落とす */
-static int gen_cond_branch(int node, int *head, int sense) {
+int gen_cond_branch(int node, int *head, int sense) {
     int k = node_kind[node];
     if (k == NODE_LAND) {
         if (!sense) {
@@ -346,7 +346,7 @@ int gen_direct_update(int node) {
     return 1;
 }
 
-static int gen_elem_addr(int node) {
+int gen_elem_addr(int node) {
     /* ループ最適化 (v57): 歩くポインタで住所が
      * 作れる要素は、そちらで作る */
     if (xform_try_addr(node))
@@ -473,7 +473,7 @@ static int gen_elem_addr(int node) {
     }
 }
 
-static int gen_stmt(int node) {
+int gen_stmt(int node) {
     int kind = node_kind[node];
     if (kind == NODE_PREINC || kind == NODE_POSTINC ||
         kind == NODE_PREDEC || kind == NODE_POSTDEC ||
@@ -1160,7 +1160,7 @@ static int gen_stmt(int node) {
  * gen_load_u32 (32ビットのパターンを 0 埋めで広げる)
  * に、負なら slli / srai 32 の符号拡張を足す形で、
  * 式の中の数リテラルと同じ流儀に揃える */
-static int gen_switch(int node) {
+int gen_switch(int node) {
     if (node_etype[node_lhs[node]] & 64) {
         /* switch の制御式と case は整数の世界 (v46、
          * doc/float.md の切り捨て) */
@@ -1255,7 +1255,7 @@ static int gen_switch(int node) {
 
 /* スタックの天井の住所 (第2層が2パス間で確定させる)。
  * スタックはバイナリの後ろの空き地に置き、下へ伸ばす */
-static unsigned int stack_top_addr;
+unsigned int stack_top_addr;
 
 /* main の argc / argv (v29): KosabaOS が入口の約束で
  * a0 = argc、a1 = argv を渡すようになった (OS 側
@@ -1274,7 +1274,7 @@ static unsigned int stack_top_addr;
  * 自分の戻り先を失わない。失敗したら 0 */
 /* fp 相対の住所をレジスタに作る (v45): ずれが即値に
  * 収まらないときは定数を経由する */
-static void emit_fp_addr(int reg, int off) {
+void emit_fp_addr(int reg, int off) {
     if (off >= -2048 && off < 2048) {
         asm_push(OP_ADDI, reg, REG_FP, 0, off);
     } else {
@@ -1285,7 +1285,7 @@ static void emit_fp_addr(int reg, int off) {
 
 /* 引数領域 (fp 相対、16バイト間隔) から枠 (fp 相対、
  * 8バイト間隔) へ1スロット写す (v45) */
-static void emit_copy_fp(int dst_off, int src_off) {
+void emit_copy_fp(int dst_off, int src_off) {
     if (src_off >= -2048 && src_off < 2048) {
         asm_push(OP_LD, REG_T1, REG_FP, 0, src_off);
     } else {
@@ -1306,7 +1306,7 @@ static void emit_copy_fp_reg(int reg, int src_off) {
     }
 }
 
-static int gen_func(int f) {
+int gen_func(int f) {
     /* オブジェクト出力 (v31) では、宣言だけの関数に
      * 中身を作らない (一括では空の体ができるが、
      * オブジェクトでは「定義は別ファイル」が普通で、
@@ -1429,7 +1429,7 @@ static int gen_func(int f) {
  * ある (評価に退避が要る)」場合。その場合だけ gen_all が
  * sp の用意を出すので、要らないプログラムの出力は
  * 従来と1バイトも変わらない */
-static int stack_needed;
+int stack_needed;
 
 /* プログラムが浮動小数点を使うか (v46)。名簿と
  * ノードを先に眺めて決める (stack_needed と同じ流儀)。
@@ -1438,9 +1438,9 @@ static int stack_needed;
  * S モードでは FS が立っていないと浮動小数点命令が
  * 不正命令になる (fmv だけは通る)。KosabaOS 向けは
  * OS が有効化するので出さない */
-static int prog_uses_fp;
+int prog_uses_fp;
 
-static int scan_uses_fp(void) {
+int scan_uses_fp(void) {
     for (int v = 0; v < nvar; v++)
         if (var_etype[v] & 64)
             return 1;
@@ -1462,7 +1462,7 @@ static int scan_uses_fp(void) {
     return 0;
 }
 
-static int expr_needs_stack(int node) {
+int expr_needs_stack(int node) {
     int k = node_kind[node];
     if (k == NODE_ADD || k == NODE_SUB || k == NODE_AND ||
         k == NODE_EQ || k == NODE_NE || k == NODE_MUL ||
@@ -1529,9 +1529,9 @@ static int expr_needs_stack(int node) {
     return 0;
 }
 
-static int list_needs_stack(int head);  /* 相互に使うので先行宣言 */
+int list_needs_stack(int head);  /* 相互に使うので先行宣言 */
 
-static int stmt_needs_stack(int node) {
+int stmt_needs_stack(int node) {
     int k = node_kind[node];
     if (k == NODE_CAST)
         return expr_needs_stack(node_lhs[node]);
@@ -1628,7 +1628,7 @@ static int stmt_needs_stack(int node) {
     return 0;
 }
 
-static int list_needs_stack(int head) {
+int list_needs_stack(int head) {
     for (int s = head; s != -1; s = node_next[s]) {
         if (stmt_needs_stack(s))
             return 1;
@@ -1873,7 +1873,7 @@ static void peep_run(void) {
  * 関数の中に落ちてくることはない (関数は呼び出しでのみ入る)。
  * 最後に、呼び出しの飛び先 (負数の印) を関数の入口番号へ
  * 書き直す。失敗したら 0 */
-static int gen_all(void) {
+int gen_all(void) {
     nasm = 0;
     asm_overflow = 0;  /* あふれの印も数え直す (v65) */
     obj_nreloc = 0;    /* 穴の控えも数え直す (v31) */
@@ -2142,7 +2142,7 @@ static int gen_all(void) {
  *          0x40200000 (v24)。文字列・配列・グローバルは
  *          data_base からの並びで住所が決まる
  *   2回目: 確定した住所で作り直す。これが最終成果になる */
-static int gen_program(void) {
+int gen_program(void) {
     code_insts = 0;
     /* インライン化 (v58): 生成の前に一括で計画する
      * (複製変数でフレームが増えるため、どの関数の

@@ -19,143 +19,143 @@
  * 11,783、命令 28,118、関数 109 を使った)。
  * ================================================================ */
 
-static int OP_LUI = 0;
-static int OP_ADDI = 1;
-static int OP_ADD = 2;
-static int OP_SUB = 3;
-static int OP_SB = 4;
-static int OP_WFI = 5;
-static int OP_LBU = 6;  /* メモリから1バイト読む (符号なし) */
-static int OP_AUIPC = 7; /* 自分の住所 + 即値 (PC 相対) */
-static int OP_BEQ = 8;   /* 2つのレジスタが等しければ飛ぶ。
+int OP_LUI = 0;
+int OP_ADDI = 1;
+int OP_ADD = 2;
+int OP_SUB = 3;
+int OP_SB = 4;
+int OP_WFI = 5;
+int OP_LBU = 6;  /* メモリから1バイト読む (符号なし) */
+int OP_AUIPC = 7; /* 自分の住所 + 即値 (PC 相対) */
+int OP_BEQ = 8;   /* 2つのレジスタが等しければ飛ぶ。
                           * asm_imm には「飛び先の命令番号」を
                           * 入れる (バイト数ではない)。
                           * バイト単位の距離への変換は第3層 */
-static int OP_JAL = 9;   /* 無条件に飛ぶ。asm_imm は同上、
+int OP_JAL = 9;   /* 無条件に飛ぶ。asm_imm は同上、
                           * asm_rd は 0 (戻り先は保存しない)。
                           * 関数呼び出しでは asm_rd を ra (1) にし、
                           * asm_imm には関数番号を負数で入れる
                           * (-(関数番号+1))。生成の最後に、
                           * 関数の入口番号へ書き直す */
-static int OP_SD = 10;   /* メモリへ8バイト書く (ra の退避用) */
-static int OP_LD = 11;   /* メモリから8バイト読む (ra の復帰用) */
-static int OP_JALR = 12; /* レジスタの指す住所へ飛ぶ (関数からの
+int OP_SD = 10;   /* メモリへ8バイト書く (ra の退避用) */
+int OP_LD = 11;   /* メモリから8バイト読む (ra の復帰用) */
+int OP_JALR = 12; /* レジスタの指す住所へ飛ぶ (関数からの
                           * 戻り。rd=0, rs1=ra, imm=0) */
-static int OP_SLTU = 13; /* 符号なし比較: rs1 < rs2 なら 1
+int OP_SLTU = 13; /* 符号なし比較: rs1 < rs2 なら 1
                           * (0 と比べれば「0 でないか」になる) */
-static int OP_SLTIU = 14;/* 即値との符号なし比較
+int OP_SLTIU = 14;/* 即値との符号なし比較
                           * (1 と比べれば「0 かどうか」になる) */
-static int OP_AND = 15;  /* ビットごとの AND (両方 1 の桁だけ 1) */
-static int OP_MUL = 16;  /* 掛け算 (M 拡張。RV64G 前提) */
-static int OP_DIV = 17;  /* 割り算 (符号付き、M 拡張) */
-static int OP_SLT = 18;  /* 符号付き比較: rs1 < rs2 なら 1
+int OP_AND = 15;  /* ビットごとの AND (両方 1 の桁だけ 1) */
+int OP_MUL = 16;  /* 掛け算 (M 拡張。RV64G 前提) */
+int OP_DIV = 17;  /* 割り算 (符号付き、M 拡張) */
+int OP_SLT = 18;  /* 符号付き比較: rs1 < rs2 なら 1
                           * (関係演算子用。SLTU と funct3 だけ違う) */
-static int OP_XORI = 19; /* 即値との XOR。1 との XOR は
+int OP_XORI = 19; /* 即値との XOR。1 との XOR は
                           * 「1か0の反転」に使える */
-static int OP_SLL = 21;  /* 左シフト (v19)。R 形式 funct3=1 */
-static int OP_SRA = 22;  /* 算術右シフト (v19)。funct3=5、
+int OP_SLL = 21;  /* 左シフト (v19)。R 形式 funct3=1 */
+int OP_SRA = 22;  /* 算術右シフト (v19)。funct3=5、
                           * funct7=0x20 (符号を保つ) */
-static int OP_OR = 23;   /* ビット OR (v19)。funct3=6 */
-static int OP_XOR = 24;  /* ビット XOR (v19)。funct3=4 */
-static int OP_REM = 25;  /* 剰余 (v19、M 拡張)。funct7=1、
+int OP_OR = 23;   /* ビット OR (v19)。funct3=6 */
+int OP_XOR = 24;  /* ビット XOR (v19)。funct3=4 */
+int OP_REM = 25;  /* 剰余 (v19、M 拡張)。funct7=1、
                           * funct3=6。除数が 0 なら被除数が残る */
-static int OP_SLLI = 26; /* 左シフト即値 (v23)。I 形式、
+int OP_SLLI = 26; /* 左シフト即値 (v23)。I 形式、
                           * funct3=1、imm はシフト量。
                           * 添字の ×8 (要素の大きさ) に使う */
-static int OP_ECALL = 20; /* ecall (環境呼び出し)。KosabaOS
+int OP_ECALL = 20; /* ecall (環境呼び出し)。KosabaOS
                            * ターゲットで OS のシステムコールを
                            * 呼ぶ命令。符号化は固定の1語 (v14) */
-static int OP_BNE = 27;  /* 2つのレジスタが等しくなければ飛ぶ
+int OP_BNE = 27;  /* 2つのレジスタが等しくなければ飛ぶ
                           * (v27)。beq と funct3 だけが違う。
                           * 届かない条件分岐を「反転 + jal」の
                           * 形に伸ばすときに使う (emit_beq_t1z) */
-static int OP_ADDIW = 28; /* addiw (v27): 32ビットで加えて
+int OP_ADDIW = 28; /* addiw (v27): 32ビットで加えて
                           * 符号拡張する。大きな定数を作る
                           * (lui + addiw) とき専用 */
-static int OP_SRLI = 29; /* 論理右シフト即値 (v27)。I 形式、
+int OP_SRLI = 29; /* 論理右シフト即値 (v27)。I 形式、
                           * funct3=5、imm はシフト量。
                           * 32ビット定数を 0 埋めで 64 ビットに
                           * 広げる (gen_load_u32) ときに使う */
-static int OP_LH = 30;   /* 2バイト読み (符号拡張、v35) */
-static int OP_LHU = 31;  /* 2バイト読み (ゼロ拡張、v35) */
-static int OP_LW = 32;   /* 4バイト読み (符号拡張、v35) */
-static int OP_LWU = 33;  /* 4バイト読み (ゼロ拡張、v35) */
-static int OP_SH = 34;   /* 2バイト書き (v35) */
-static int OP_SW = 35;   /* 4バイト書き (v35) */
-static int OP_DIVU = 36; /* 符号なし割り算 (v35、M 拡張) */
-static int OP_REMU = 37; /* 符号なし剰余 (v35、M 拡張) */
-static int OP_SRL = 38;  /* 論理右シフト (v35) */
-static int OP_SRAI = 39; /* 算術右シフト即値 (v35) */
-static int OP_FLD = 40;     /* fld (v46): メモリから double を
+int OP_LH = 30;   /* 2バイト読み (符号拡張、v35) */
+int OP_LHU = 31;  /* 2バイト読み (ゼロ拡張、v35) */
+int OP_LW = 32;   /* 4バイト読み (符号拡張、v35) */
+int OP_LWU = 33;  /* 4バイト読み (ゼロ拡張、v35) */
+int OP_SH = 34;   /* 2バイト書き (v35) */
+int OP_SW = 35;   /* 4バイト書き (v35) */
+int OP_DIVU = 36; /* 符号なし割り算 (v35、M 拡張) */
+int OP_REMU = 37; /* 符号なし剰余 (v35、M 拡張) */
+int OP_SRL = 38;  /* 論理右シフト (v35) */
+int OP_SRAI = 39; /* 算術右シフト即値 (v35) */
+int OP_FLD = 40;     /* fld (v46): メモリから double を
                              * 浮動小数点レジスタへ読む。I 形式、
                              * opcode 0x07、funct3 が 3 */
-static int OP_FSD = 41;     /* fsd (v46): S 形式、opcode 0x27、
+int OP_FSD = 41;     /* fsd (v46): S 形式、opcode 0x27、
                              * funct3 が 3 */
-static int OP_FADD_D = 42;  /* fadd.d (v46): R 形式、opcode
+int OP_FADD_D = 42;  /* fadd.d (v46): R 形式、opcode
                              * 0x53、funct7 が 0x01 */
-static int OP_FSUB_D = 43;  /* fsub.d (v46): funct7 が 0x05 */
-static int OP_FMUL_D = 44;  /* fmul.d (v46): funct7 が 0x09 */
-static int OP_FDIV_D = 45;  /* fdiv.d (v46): funct7 が 0x0D */
-static int OP_FEQ_D = 46;   /* feq.d (v46): funct7 が 0x51、
+int OP_FSUB_D = 43;  /* fsub.d (v46): funct7 が 0x05 */
+int OP_FMUL_D = 44;  /* fmul.d (v46): funct7 が 0x09 */
+int OP_FDIV_D = 45;  /* fdiv.d (v46): funct7 が 0x0D */
+int OP_FEQ_D = 46;   /* feq.d (v46): funct7 が 0x51、
                              * funct3 が 2。結果は整数レジスタ */
-static int OP_FLT_D = 47;   /* flt.d (v46): funct7 が 0x51、
+int OP_FLT_D = 47;   /* flt.d (v46): funct7 が 0x51、
                              * funct3 が 1 */
-static int OP_FLE_D = 48;   /* fle.d (v46): funct7 が 0x51、
+int OP_FLE_D = 48;   /* fle.d (v46): funct7 が 0x51、
                              * funct3 が 0 */
-static int OP_FMV_D_X = 49; /* fmv.d.x (v46): 整数レジスタの
+int OP_FMV_D_X = 49; /* fmv.d.x (v46): 整数レジスタの
                              * ビットを浮動小数点レジスタへ。
                              * funct7 が 0x79 */
-static int OP_FMV_X_D = 50; /* fmv.x.d (v46): 逆向き。
+int OP_FMV_X_D = 50; /* fmv.x.d (v46): 逆向き。
                              * funct7 が 0x71 */
-static int OP_FCVT_D_L = 51;  /* fcvt.d.l (v46): 整数 → double。
+int OP_FCVT_D_L = 51;  /* fcvt.d.l (v46): 整数 → double。
                                * funct7 が 0x69、rs2 の欄が
                                * 変換元の幅と符号 (l = 2) */
-static int OP_FCVT_D_LU = 52; /* fcvt.d.lu (v46): rs2 の欄が 3 */
-static int OP_FCVT_L_D = 53;  /* fcvt.l.d (v46): double → 整数
+int OP_FCVT_D_LU = 52; /* fcvt.d.lu (v46): rs2 の欄が 3 */
+int OP_FCVT_L_D = 53;  /* fcvt.l.d (v46): double → 整数
                                * (切り捨て)。funct7 が 0x61、
                                * rs2 の欄が 2、funct3 は丸め
                                * (切り捨て = 1) */
-static int OP_FCVT_LU_D = 54; /* fcvt.lu.d (v46): rs2 の欄が 3 */
-static int OP_FNEG_D = 55;    /* fneg.d (v46): fsgnj.d
+int OP_FCVT_LU_D = 54; /* fcvt.lu.d (v46): rs2 の欄が 3 */
+int OP_FNEG_D = 55;    /* fneg.d (v46): fsgnj.d
                                * (funct7 が 0x11) の funct3 が
                                * 1 の形 (符号の反転) */
-static int OP_FMV_D = 56;     /* fmv.d (v46): fsgnj.d の
+int OP_FMV_D = 56;     /* fmv.d (v46): fsgnj.d の
                                * funct3 が 0 の形 (レジスタ間の
                                * 写し) */
-static int OP_CSRS = 57;      /* csrs (v46): CSR にビットを
+int OP_CSRS = 57;      /* csrs (v46): CSR にビットを
                                * 立てる (csrrs)。asm_imm が
                                * CSR 番号。ベアメタルの入口で
                                * sstatus の FS (FPU 有効) を
                                * 立てるためだけに使う */
-static int OP_BLT = 58;       /* blt (v53): rs1 < rs2 (符号付き)
+int OP_BLT = 58;       /* blt (v53): rs1 < rs2 (符号付き)
                                * なら飛ぶ。B 形式、funct3 は 4 */
-static int OP_BGE = 59;       /* bge (v53): rs1 >= rs2 (符号
+int OP_BGE = 59;       /* bge (v53): rs1 >= rs2 (符号
                                * 付き) なら飛ぶ。funct3 は 5 */
-static int OP_BLTU = 60;      /* bltu (v53): 符号なしの < 。
+int OP_BLTU = 60;      /* bltu (v53): 符号なしの < 。
                                * funct3 は 6 */
-static int OP_BGEU = 61;      /* bgeu (v53): 符号なしの >= 。
+int OP_BGEU = 61;      /* bgeu (v53): 符号なしの >= 。
                                * funct3 は 7 */
-static int OP_ANDI = 62;      /* andi (v55): 即値との AND。
+int OP_ANDI = 62;      /* andi (v55): 即値との AND。
                                * I 形式、funct3 は 7 */
-static int OP_ORI = 63;       /* ori (v55): 即値との OR。
+int OP_ORI = 63;       /* ori (v55): 即値との OR。
                                * funct3 は 6 */
-static int OP_SLTI = 64;      /* slti (v55): 即値との符号付き
+int OP_SLTI = 64;      /* slti (v55): 即値との符号付き
                                * 比較。funct3 は 2 */
-static int OP_ADDW = 65;      /* addw (v60): 32ビット加算。
+int OP_ADDW = 65;      /* addw (v60): 32ビット加算。
                                * R 形式、opcode 0x3B、funct3 は 0。
                                * 結果は符号拡張される */
-static int OP_SUBW = 66;      /* subw (v60): funct7 が 0x20 */
-static int OP_MULW = 67;      /* mulw (v60): M 拡張、funct7 が
+int OP_SUBW = 66;      /* subw (v60): funct7 が 0x20 */
+int OP_MULW = 67;      /* mulw (v60): M 拡張、funct7 が
                                * 1、funct3 は 0 */
-static int OP_DIVW = 68;      /* divw (v60): funct3 は 4 */
-static int OP_REMW = 69;      /* remw (v60): funct3 は 6 */
-static int OP_SLLW = 70;      /* sllw (v60): funct3 は 1。
+int OP_DIVW = 68;      /* divw (v60): funct3 は 4 */
+int OP_REMW = 69;      /* remw (v60): funct3 は 6 */
+int OP_SLLW = 70;      /* sllw (v60): funct3 は 1。
                                * シフト量は下位5ビット */
-static int OP_SRAW = 71;      /* sraw (v60): funct7 が 0x20、
+int OP_SRAW = 71;      /* sraw (v60): funct7 が 0x20、
                                * funct3 は 5 */
-static int OP_SLLIW = 72;     /* slliw (v60): I 形式、opcode
+int OP_SLLIW = 72;     /* slliw (v60): I 形式、opcode
                                * 0x1B、funct3 は 1 */
-static int OP_SRAIW = 73;     /* sraiw (v60): funct3 は 5、
+int OP_SRAIW = 73;     /* sraiw (v60): funct3 は 5、
                                * 即値の上位に funct7 (0x20) */
 
 /* 命令表の上限は 24576 (v39 で 40960 → 49152、
@@ -175,21 +175,21 @@ static int OP_SRAIW = 73;     /* sraiw (v60): funct3 は 5、
  * ゲスト iwac が消したはずの命令を wfi として
  * 残し、生成物が fault して発覚)。op の実値
  * (最大 73) と重ならない 127 を使う */
-static int OP_DELETED = 127;
-static char *asm_op;
-static char *asm_rd;
-static char *asm_rs1;
-static char *asm_rs2;
-static int *asm_imm;
-static int nasm;  /* 並べた命令の数 */
+int OP_DELETED = 127;
+char *asm_op;
+char *asm_rd;
+char *asm_rs1;
+char *asm_rs2;
+int *asm_imm;
+int nasm;  /* 並べた命令の数 */
 /* asm_push が上限で命令を落としたら立つ印 (v65)。
  * nasm は上限で止まるため、peephole で命令が減ると
  * あふれが見えなくなる。gen_program がこの印を見て
  * 失敗にする (落としたまま出力を出さない) */
-static int asm_overflow;
+int asm_overflow;
 
 /* 命令を1つ、命令列の末尾に積む */
-static void asm_push(int op, int rd, int rs1, int rs2, int imm) {
+void asm_push(int op, int rd, int rs1, int rs2, int imm) {
     if (nasm >= cap_insts) {
         /* 上限あふれ: 表の外へは書かない (v39)。
          * 生成は最後まで回るが、gen_program が
@@ -221,17 +221,17 @@ static void asm_push(int op, int rd, int rs1, int rs2, int imm) {
  * 生成は決定的なので、通し番号は生成のたびに同じ分岐を
  * 指す。届く分岐は従来どおり beq 1命令のままなので、
  * 今まで正しく作れていたプログラムの出力は変わらない */
-static int branch_ord;         /* 条件分岐の通し番号 */
-static char *branch_long; /* 伸ばす分岐の印 */
+int branch_ord;         /* 条件分岐の通し番号 */
+char *branch_long; /* 伸ばす分岐の印 */
 
 /* 条件分岐の命令か (飛び先は asm_imm の命令番号) */
-static int is_cbranch(int op) {
+int is_cbranch(int op) {
     return op == OP_BEQ || op == OP_BNE || op == OP_BLT ||
            op == OP_BGE || op == OP_BLTU || op == OP_BGEU;
 }
 
 /* 分岐の反対 (長い形で jal を飛び越える側に使う) */
-static int branch_inv(int op) {
+int branch_inv(int op) {
     if (op == OP_BEQ)
         return OP_BNE;
     if (op == OP_BNE)
@@ -248,7 +248,7 @@ static int branch_inv(int op) {
 /* 条件分岐を置く。戻り値は、飛び先 (命令番号) を
  * asm_imm に書き込むべき命令の番号: 短い形なら
  * 分岐自身、長い形なら後ろの jal の方 */
-static int emit_branch(int op, int rs1, int rs2) {
+int emit_branch(int op, int rs1, int rs2) {
     int ord = branch_ord++;
     if (branch_long[ord]) {
         asm_push(branch_inv(op), 0, rs1, rs2, nasm + 2);
@@ -263,7 +263,7 @@ static int emit_branch(int op, int rs1, int rs2) {
 
 /* 「t1 が 0 なら飛ぶ」条件分岐を置く (emit_branch の
  * 特殊形。戻り値の意味は同じ) */
-static int emit_beq_t1z(void) {
+int emit_beq_t1z(void) {
     return emit_branch(OP_BEQ, REG_T1, REG_ZERO);
 }
 
@@ -272,7 +272,7 @@ static int emit_beq_t1z(void) {
  * 新しい印が付いたら 1 を返す。長い形かどうかは
  * branch_long の印で知る (v53 で一般化: 以前は
  * 「OP_BNE なら長い形の相方」という決め打ちだった) */
-static int relax_scan(void) {
+int relax_scan(void) {
     int ord = 0;
     int changed = 0;
     for (int i = 0; i < nasm; i++) {
@@ -306,9 +306,9 @@ static int relax_scan(void) {
  * + ローカル配列の合計」を16バイト単位に切り上げたもの。
  * s の退避場所は fp-24 から下向きで、枠のずれは全部
  * フレーム長から計算されるので自動で揃う */
-static unsigned int globals_base;  /* gen_program が確定させる */
+unsigned int globals_base;  /* gen_program が確定させる */
 
-static int var_value_etype(int var);  /* 定義は下 (v56 の
+int var_value_etype(int var);  /* 定義は下 (v56 の
                                        * 計画が先に使う) */
 
 /* レジスタ割り付けとループ最適化の計画
@@ -317,28 +317,28 @@ static int var_value_etype(int var);  /* 定義は下 (v56 の
  * 断片プロファイルの上限を超えたため)。
  * 共有の表の定義はここに残す。 */
 
-static char *var_reg;       /* 変数 → レジスタ番号。
+char *var_reg;       /* 変数 → レジスタ番号。
                                   * 0 は割り付けなし。
                                   * 番号は 27 までなので
                                   * char に収まる (置き場の
                                   * 節約。断片プロファイルの
                                   * 1MB 枠が逼迫している) */
-static char *func_saved_regs; /* 関数 → 割り付けた数
+char *func_saved_regs; /* 関数 → 割り付けた数
                                   * (= 退避する s の本数。
                                   * 最大11なので char) */
-static char *reg_plan_done;  /* 計画済みの印 */
-static char *var_refcount;  /* 計画専用の数え置き場。
+char *reg_plan_done;  /* 計画済みの印 */
+char *var_refcount;  /* 計画専用の数え置き場。
                                   * 127 で飽和させる (順位付け
                                   * に要るのは大きな方の
                                   * 桁だけなので、char で足りる) */
-static char *var_addrtaken; /* 計画専用: & を取られた印 */
+char *var_addrtaken; /* 計画専用: & を取られた印 */
 
 /* 割り付け順 i に対応するレジスタ番号:
  * 0〜10 は s1 (x9)、s2〜s11 (x18〜x27)。
  * 11〜16 は a2〜a7 (x12〜x17) で、呼び出しの
  * 無い葉関数だけが使う (最適化ステップ3、
  * doc/regalloc2.md)。退避が要るのは s 分だけ */
-static int saved_reg_no(int i) {
+int saved_reg_no(int i) {
     if (i == 0)
         return REG_S1;
     if (i < 11)
@@ -348,56 +348,56 @@ static int saved_reg_no(int i) {
 
 
 /* 共有の表 (03c-regplan.c から使う。decls.c にも宣言がある) */
-static int *xform_loop_node;  /* ループのノード */
-static int *xform_loop_first; /* ポインタ表の先頭 */
-static char *xform_loop_cnt;  /* ポインタの数 */
-static int xform_nloops;
-static int *xform_ptr_base;   /* 基底 (配列番号か
+int *xform_loop_node;  /* ループのノード */
+int *xform_loop_first; /* ポインタ表の先頭 */
+char *xform_loop_cnt;  /* ポインタの数 */
+int xform_nloops;
+int *xform_ptr_base;   /* 基底 (配列番号か
                                    * ポインタ変数の番号) */
-static char *xform_ptr_kind;  /* 0 = 配列、1 = 変数 */
-static int *xform_ptr_ind;    /* 帰納変数 */
-static char *xform_ptr_esz;   /* 要素の大きさ */
-static char *xform_ptr_coef;  /* アフィン形の係数 A
+char *xform_ptr_kind;  /* 0 = 配列、1 = 変数 */
+int *xform_ptr_ind;    /* 帰納変数 */
+char *xform_ptr_esz;   /* 要素の大きさ */
+char *xform_ptr_coef;  /* アフィン形の係数 A
                                    * (最適化ステップ2)。
                                    * 従来形と基底席は 1 */
-static int *xform_ptr_rem;    /* 残りのノード。mode 1 は
+int *xform_ptr_rem;    /* 残りのノード。mode 1 は
                                    * 添字全体、mode 2 は残り */
-static char *xform_ptr_mode;  /* 0 = 従来形/基底席、
+char *xform_ptr_mode;  /* 0 = 従来形/基底席、
                                    * 1 = 不変の残りを畳む、
                                    * 2 = 残りを毎回計算 */
-static int *xform_ptr_mem;    /* kind 4 (メンバ配列の
+int *xform_ptr_mem;    /* kind 4 (メンバ配列の
                                    * 歩くポインタ) の
                                    * メンバ番号。それ以外 -1 */
-static char *xform_ptr_slot;  /* ポインタの割り付け順
+char *xform_ptr_slot;  /* ポインタの割り付け順
                                    * (v62: 末尾の空き席と
                                    * 貸し出し席が混ざる
                                    * ので、ポインタごとに
                                    * 持つ) */
-static int xform_nptrs;
+int xform_nptrs;
 /* レジスタ圧の緩和 (v62、設計は doc/reg-pressure.md):
  * 割り付けが 11 本を使い切っているループでは、
  * 本体で使われていない割り付け済み変数を入口で
  * 自分の置き場所へ退避し、その席をポインタに貸す。
  * 被害変数はループごとに貯める */
-static int *xform_loop_vfirst; /* 被害変数表の先頭 */
-static char *xform_loop_vcnt;  /* 被害変数の数 */
-static int *xform_vict_var;    /* 被害変数の番号 */
-static int xform_nvict;
-static int *xform_mod_node;  /* 変更箇所のノード */
-static int *xform_mod_var;   /* 帰納変数 */
-static int *xform_mod_delta; /* 値の変化量 */
-static int xform_nmods;
+int *xform_loop_vfirst; /* 被害変数表の先頭 */
+char *xform_loop_vcnt;  /* 被害変数の数 */
+int *xform_vict_var;    /* 被害変数の番号 */
+int xform_nvict;
+int *xform_mod_node;  /* 変更箇所のノード */
+int *xform_mod_var;   /* 帰納変数 */
+int *xform_mod_delta; /* 値の変化量 */
+int xform_nmods;
 
 /* 要素の大きさ (本体は後ろにある) */
-static int elem_esize(int node);
+int elem_esize(int node);
 
 
 /* インライン化 (v58): 本体は 03-geninl.c。
  * func_reg_plan の頭で計画し、gen_expr の呼び出しで
  * 展開する (設計は doc/inline.md) */
-static void inline_plan(int f);
-static int inline_find(int node);
-static int gen_inline_call(int node, int ie);
+void inline_plan(int f);
+int inline_find(int node);
+int gen_inline_call(int node, int ie);
 
 void func_reg_plan(int f);  /* 定義は 03c-regplan.c */
 
@@ -407,18 +407,18 @@ void func_reg_plan(int f);  /* 定義は 03c-regplan.c */
 int affine_decomp(int idx, int ind, int *coef, int *rem);
 int node_equal(int a, int b);
 
-static int func_frame_size(int f) {
+int func_frame_size(int f) {
     func_reg_plan(f);
     int size = 16 + func_saved_regs[f] * 8 +
                func_nlocals[f] * 8 + func_arr_bytes[f];
     return (size + 15) & ~15;
 }
 
-static int var_frame_off(int var) {
+int var_frame_off(int var) {
     return var_slot[var] * 8 - func_frame_size(var_owner[var]);
 }
 
-static unsigned int var_global_addr(int var) {
+unsigned int var_global_addr(int var) {
     return globals_base + (unsigned int)var_slot[var] * 8u;
 }
 
@@ -427,7 +427,7 @@ static unsigned int var_global_addr(int var) {
  * ポインタ読みは、相手 (住所) が材料そのもののときだけ
  * 葉扱いする。相手が計算式の場合は、住所の計算に t1 を
  * 使うので、葉としては扱えない (gen_expr で別に処理する) */
-static int is_leaf(int node) {
+int is_leaf(int node) {
     int k = node_kind[node];
     if (k == NODE_NUM || k == NODE_NUMFP || k == NODE_VAR ||
         k == NODE_STR || k == NODE_ARRAY)
@@ -456,8 +456,8 @@ static int is_leaf(int node) {
  *   addi  reg, reg, lo
  * 差分の分け方は addi の符号付き即値に合わせる定石:
  * hi = (差分 + 0x800) >> 12、lo = 差分 - (hi << 12) */
-static unsigned int LOAD_BASE = 0x80200000u;  /* 配置先頭 (下記) */
-static int code_insts;  /* 1回目の生成で数えた命令の総数 */
+unsigned int LOAD_BASE = 0x80200000u;  /* 配置先頭 (下記) */
+int code_insts;  /* 1回目の生成で数えた命令の総数 */
 
 /* 出力ターゲット (v14): 0 = ベアメタル (QEMU の -kernel 用。
  * 配置 0x80200000、出力は UART 直書き、終わりは wfi)、
@@ -465,7 +465,7 @@ static int code_insts;  /* 1回目の生成で数えた命令の総数 */
  * 出力は putc システムコール、終わりは exit システムコール。
  * スタックは OS が用意するので自分では用意しない)。
  * main が --kosaba の指定で切り替える */
-static int target_kosaba;
+int target_kosaba;
 
 /* オブジェクト出力 (v31、分割コンパイルの段2。
  * 設計は doc/object-format.md) のための控え。
@@ -473,16 +473,16 @@ static int target_kosaba;
  * やり方は一括と同じだが、ファイルの外のことは
  * 決めず、穴の場所をここへ控えて encode の
  * オブジェクト書き出しに渡す */
-static int obj_mode;
-static int asari_mode;  /* Asari 形式で出す (v38、doc/asari.md)。
+int obj_mode;
+int asari_mode;  /* Asari 形式で出す (v38、doc/asari.md)。
                          * 立て方は obj_mode と同じで、出口だけ
                          * write_asari に替わる */
-static int elf_mode;    /* ELF オブジェクトで出す (v39、
+int elf_mode;    /* ELF オブジェクトで出す (v39、
                          * doc/elf-object.md)。立て方は同じで
                          * 出口が write_elf_object に替わる */
-static int obj_prefix_insts;  /* 入口の断片の命令数
+int obj_prefix_insts;  /* 入口の断片の命令数
                                * (最終パスの値が残る) */
-static int obj_flush_site;    /* 入口の kosaba_flush
+int obj_flush_site;    /* 入口の kosaba_flush
                                * 呼び出しの命令番号。
                                * 無ければ -1 */
 /* 住所作りの穴 (auipc + addi の組) の控え。
@@ -491,36 +491,36 @@ static int obj_flush_site;    /* 入口の kosaba_flush
  *   3 = グローバル配列、4 = 関数 (v44)。
  * 絶対アドレス (デバイスの窓口) は数が少ないので
  * 別の小さな表に分ける (値そのものを持つ) */
-static int RLOC_STR = 1;
-static int RLOC_VAR = 2;
-static int RLOC_ARR = 3;
-static int RLOC_FUNC = 4;  /* 関数 (添字 = 関数番号、v44) */
-static int *obj_reloc_site;
-static int *obj_reloc_kind;
-static int *obj_reloc_idx;
-static int obj_nreloc;
-static int obj_abs_site[256];
-static int obj_abs_val[256];
-static int obj_nabs;
+int RLOC_STR = 1;
+int RLOC_VAR = 2;
+int RLOC_ARR = 3;
+int RLOC_FUNC = 4;  /* 関数 (添字 = 関数番号、v44) */
+int *obj_reloc_site;
+int *obj_reloc_kind;
+int *obj_reloc_idx;
+int obj_nreloc;
+int obj_abs_site[256];
+int obj_abs_val[256];
+int obj_nabs;
 /* 一括出力で関数の住所を作った場所の控え (v44):
  * 関数の住所は分岐緩和が落ち着くまで決まらないので、
  * auipc + addi の組だけ置いておき、命令列の最後に
  * (JAL の飛び先と同じ段階で) 即値を埋める。
  * dfaddr_site[i] = auipc の命令番号、dfaddr_func[i]
  * = 関数番号。溢れたら dfaddr_n が -1 になる */
-static int *dfaddr_site;
-static int *dfaddr_func;
+int *dfaddr_site;
+int *dfaddr_func;
 
 /* ラベルの生成側の表 (v68、設計は doc/goto.md):
  * label_pos[i] = 定義された命令番号 (未定義は -1)、
  * label_chain[i] = 前方ジャンプのパッチ鎖の先頭。
  * gen_func の頭で初期化し、03-genstmt.c の文の生成が
  * 使う。宣言は decls.c */
-static int *label_pos;
-static int *label_chain;
+int *label_pos;
+int *label_chain;
 
 /* 生成層の表の確保 (v65)。main の setup_tables から */
-static int alloc_gen_tables(void) {
+int alloc_gen_tables(void) {
     asm_op = xalloc(cap_insts);
     asm_rd = xalloc(cap_insts);
     asm_rs1 = xalloc(cap_insts);
@@ -572,9 +572,9 @@ static int alloc_gen_tables(void) {
         return 0;
     return 1;
 }
-static int dfaddr_n;
+int dfaddr_n;
 
-static void gen_load_addr(int reg, unsigned int addr) {
+void gen_load_addr(int reg, unsigned int addr) {
     /* この auipc 命令自身が置かれる住所 (命令列の今の末尾) */
     unsigned int pc = LOAD_BASE + (unsigned int)nasm * 4u;
     long diff = (long)addr - (long)pc;
@@ -604,7 +604,7 @@ static unsigned int daddr_resolve(int kind, int idx) {
  * 出し、穴として控える (埋めるのはリンカ)。
  * kind は RLOC_*、idx は対象の番号。絶対アドレス
  * (kind の代わりに 0) は idx が住所そのもの */
-static void gen_load_addr_sym(int reg, int kind, int idx) {
+void gen_load_addr_sym(int reg, int kind, int idx) {
     if (!obj_mode) {
         if (kind == RLOC_FUNC) {
             /* 関数の住所 (v44): コード側の住所は分岐
@@ -705,7 +705,7 @@ void bake_daddr(void) {
  *     (0x7FFFF800 以上) では addi だと上位が全部1に
  *     なってしまう。addiw は32ビットで計算し直して
  *     から符号拡張するので、意図した値になる */
-static void gen_load_const(int reg, int v) {
+void gen_load_const(int reg, int v) {
     if (v <= 2047) {
         asm_push(OP_ADDI, reg, REG_ZERO, 0, v);
         return;
@@ -731,7 +731,7 @@ static void gen_load_const(int reg, int v) {
  * セルフコンパイルで発覚した昔の不具合: 以前はこの
  * 場合を住所作り (auipc 相対) で代用しており、配置
  * 0x40000000 から遠い 0xFFFFFFFF が作れなかった */
-static void gen_load_u32(int reg, int v) {
+void gen_load_u32(int reg, int v) {
     long uv = v & 0xFFFFFFFFL;
     long hi = (uv + 0x800) >> 12;
     long lo = uv - (hi << 12);
@@ -745,13 +745,13 @@ static void gen_load_u32(int reg, int v) {
  * 新断片 src/03b-genfp.c (v46 の浮動小数点生成を集めた
  * 断片) にある。ここには前方宣言だけを元の位置に残す
  * (名前の登録順を変えないため。02c-fpconv.c の節と同様) */
-static void emit_load_i64(int reg, long v);
+void emit_load_i64(int reg, long v);
 /* 要素ノード (INDEX / INDEX2 / PINDEX / INDEX_STORE) が
  * 指す要素の大きさ (v23)。配列なら宣言で決めた要素の
  * 大きさ、ポインタなら「指す先の大きさ」: ポインタの
  * ポインタ (段数 2 以上) が指す先はポインタなので 8、
  * 段数 1 なら宣言の基本の大きさ (char* は 1、int* は 8) */
-static int elem_esize(int node) {
+int elem_esize(int node) {
     if (node_kind[node] == NODE_PINDEX) {
         int var = node_val[node];
         if (var_plevel[var] >= 2)
@@ -771,7 +771,7 @@ static int elem_esize(int node) {
  * 符号なしはゼロ拡張した 64ビット) で保持する */
 
 /* 要素ノードが指す要素の型タグ */
-static int elem_etype(int node) {
+int elem_etype(int node) {
     if (node_kind[node] == NODE_MEMBER ||
         node_kind[node] == NODE_MELEM) {
         /* メンバの型タグ (v37): ポインタ・構造体・配列の
@@ -813,7 +813,7 @@ static int elem_etype(int node) {
  *     歩幅は要素の大きさ (member_elem_size と同じ
  *     規則。登録順を変えないため呼び出しでなく
  *     ここに写す) */
-static int ptr_elem_size(int node) {
+int ptr_elem_size(int node) {
     int k = node_kind[node];
     if (k == NODE_ROWADDR) {
         int a = node_val[node];
@@ -847,7 +847,7 @@ static int ptr_elem_size(int node) {
  * 1 バイトに落としていた)。ポインタの配列の要素は、
  * 宣言で基底の型が残るようになったので (02b-decl)
  * ここでも辿れる */
-static int deref_etype(int addr) {
+int deref_etype(int addr) {
     if (node_kind[addr] == NODE_VAR) {
         int var = node_val[addr];
         if (var_plevel[var] >= 2)
@@ -897,7 +897,7 @@ static int deref_etype(int addr) {
 
 /* メモリ読みの命令: 幅つきは幅の命令、要素の
  * 1バイトは lbu、それ以外は ld */
-static int mem_load_op(int et) {
+int mem_load_op(int et) {
     if (et & 32) {
         if ((et & 15) == 2)
             return (et & 16) ? OP_LHU : OP_LH;
@@ -910,7 +910,7 @@ static int mem_load_op(int et) {
 }
 
 /* メモリ書きの命令 (mem_load_op と対) */
-static int mem_store_op(int et) {
+int mem_store_op(int et) {
     if (et & 32) {
         if ((et & 15) == 2)
             return OP_SH;
@@ -1006,7 +1006,7 @@ int check_const_ptr(int node) {
 
 /* 変数の「値」の型タグ: ポインタ変数の値は住所
  * なので 8、そうでなければ宣言のタグ */
-static int var_value_etype(int var) {
+int var_value_etype(int var) {
     return var_plevel[var] > 0 ? 8 : var_etype[var];
 }
 
@@ -1028,7 +1028,7 @@ void emit_canon_r(int et, int reg) {
         asm_push(OP_SRAI, reg, reg, 0, sh);
 }
 
-static void emit_canon(int et) {
+void emit_canon(int et) {
     emit_canon_r(et, REG_T1);
 }
 
@@ -1038,16 +1038,16 @@ static void emit_canon(int et) {
  * 64ビット演算 + emit_canon のペアを 1 命令にできる。
  * W 形式は相手の下位32ビットしか見ないため、相手の
  * 正規形の形 (符号拡張か 0 埋めか) は問わない */
-static int et_is_s32(int et) {
+int et_is_s32(int et) {
     return (et & 48) == 32 && (et & 15) == 4;
 }
 
 /* 整数と double の変換 (fcvt) と、double の真偽化の
  * 本体は src/03b-genfp.c にある (前方宣言だけを元の
  * 位置に残す) */
-static void emit_cvt_d(int freg, int greg, int src_et);
-static void emit_cvt_l(int dst_et);
-static void emit_fp_bool(void);
+void emit_cvt_d(int freg, int greg, int src_et);
+void emit_cvt_l(int dst_et);
+void emit_fp_bool(void);
 
 /* 配列の先頭アドレスをレジスタに作る (v26)。
  * グローバル配列は静的領域の住所 (gen_load_addr)。
@@ -1056,7 +1056,7 @@ static void emit_fp_bool(void);
  * 位置 − フレーム長」を足した所になる。
  * オフセットが addi の範囲 (±2048) を超えたら、
  * 定数を作って足す形に分ける */
-static void gen_load_arr_base(int reg, int a) {
+void gen_load_arr_base(int reg, int a) {
     if (arr_owner[a] < 0) {
         gen_load_addr_sym(reg, RLOC_ARR, a);
         return;
@@ -1075,7 +1075,7 @@ static void gen_load_arr_base(int reg, int a) {
 }
 
 /* 変数の住所をレジスタに作る (v21) */
-static void gen_var_addr(int reg, int var) {
+void gen_var_addr(int reg, int var) {
     if (var_owner[var] < 0)
         gen_load_addr_sym(reg, RLOC_VAR, var);
     else
@@ -1084,7 +1084,7 @@ static void gen_var_addr(int reg, int var) {
 
 /* 変数の値をレジスタに読む (v21)。読み先のレジスタだけを
  * 使うので、葉の読み出しから呼べる */
-static void gen_load_var(int reg, int var) {
+void gen_load_var(int reg, int var) {
     /* レジスタ割り付け (v56): 値はいつも正規形で
      * レジスタに保たれるので、そのまま移すだけ */
     if (var_owner[var] >= 0 && var_reg[var] != 0) {
@@ -1106,7 +1106,7 @@ static void gen_load_var(int reg, int var) {
 
 /* レジスタの値を変数に書く (v21)。グローバルの場合は
  * 住所作りに t2 を使う */
-static void gen_store_var(int var, int reg, int value_et) {
+void gen_store_var(int var, int reg, int value_et) {
     /* レジスタ割り付け (v56): メモリ版の切り捨て
      * (sb / sw 等) が無くなるので、幅つき型は移す前に
      * 正規形へ直す。ただし値が既に変数と同じ型の
@@ -1151,7 +1151,7 @@ static void gen_store_var(int var, int reg, int value_et) {
 /* *式 の相手が関数ポインタそのものか (v44): 関数
  * ポインタの * は関数そのものを指す (C と同じ) ので、
  * メモリの読み出しは起きず、住所がそのまま値になる */
-static int deref_is_funcptr(int node) {
+int deref_is_funcptr(int node) {
     int o = node_lhs[node];
     int k = node_kind[o];
     if (k == NODE_FADDR)
@@ -1171,7 +1171,7 @@ static int deref_is_funcptr(int node) {
     return 0;
 }
 
-static void gen_load_leaf(int reg, int leaf) {
+void gen_load_leaf(int reg, int leaf) {
     int k = node_kind[leaf];
     if (k == NODE_NUMFP) {
         /* 浮動小数点リテラル (v46): ビットパターンを
@@ -1241,56 +1241,56 @@ static void gen_load_leaf(int reg, int leaf) {
  * v46 で引数の型に合わせた変換が要るため、関数の番号
  * (f、無ければ -1) と署名の番号 (sig、無ければ -1) も
  * 渡すようになった */
-static int gen_call_args(int arg, int f, int sig);
+int gen_call_args(int arg, int f, int sig);
 
 /* 式を、受け側の型タグに合わせた置き場 (整数は t1、
  * double は ft0) へ生成する道具 (v46)。gen_expr と
  * 相互に使う */
-static int gen_value_as(int node, int dst);
+int gen_value_as(int node, int dst);
 int gen_expr_dst(int node, int dst);
 
 /* 浮動小数点の二項演算の生成 (v46)。gen_expr と相互に使う */
-static int gen_fp_binop(int node);
+int gen_fp_binop(int node);
 
 /* 二項演算の両辺を t1 / t2 に揃える道具 (v53)。
  * gen_expr と相互に使う */
-static int gen_binop_operands(int node);
+int gen_binop_operands(int node);
 static int gen_imm_binop(int node);
 
 /* 条件を分岐として生成する道具 (v53)。本体は
  * src/03-genstmt.c の gen_cond_expr の隣にある */
-static int gen_cond_branch(int node, int *head, int sense);
+int gen_cond_branch(int node, int *head, int sense);
 
 /* 飛び先のパッチリストを確定させる道具。本体は
  * src/03-genstmt.c (v53 で三項演算子からも使う) */
-static void apply_patches(int head, int target);
-static void emit_patch_branch(int op, int rs1, int rs2,
+void apply_patches(int head, int target);
+void emit_patch_branch(int op, int rs1, int rs2,
                               int *head);
 
 /* 要素の住所を作る道具 (v23)。gen_expr と相互に使う */
-static int gen_elem_addr(int node);
-static int xform_try_addr(int node);
+int gen_elem_addr(int node);
+int xform_try_addr(int node);
 
 /* ループ最適化 (v57): 帰納変数の変更の直後に
  * ポインタを進める道具。本体は gen_elem_addr の前 */
-static void loop_xform_on_mod(int node);
+void loop_xform_on_mod(int node);
 
 /* ポインタ演算のスケールの道具 (v49)。本体は
  * emit_scale の近くに置く (名前の登録順を変えない
  * ため、ここには前方宣言だけ) */
-static void emit_scale_r(int reg, int esize);
-static void emit_add_step(int dst, int src, int step);
+void emit_scale_r(int reg, int esize);
+void emit_add_step(int dst, int src, int step);
 
 /* B 方式の呼び出しの道具 (v45)。gen_expr と相互に使う */
-static int gen_push_args_b(int arg, int sig, int ai);
-static int gen_b_call(int node, int mode);
+int gen_push_args_b(int arg, int sig, int ai);
+int gen_b_call(int node, int mode);
 
 /* gen_call_args が今どの引数を処理しているか (左から
  * 数えた番号)。呼び出し側が引数の数 - 1 を入れてから
  * 呼ぶ。再帰が右の引数から戻るたびに減っていく。
  * 引数の式の中の入れ子の呼び出しが上書きするので、
  * 値を取るたびに控え直す (gen_call_args の中身参照) */
-static int call_args_idx;
+int call_args_idx;
 
 /* 式の AST から命令列を作る。結果は t1 に残る約束。
  * 失敗したら 0 を返す (理由は errmsg)。
@@ -1313,12 +1313,12 @@ static int call_args_idx;
  * 子への歩き方はノードの種類ごとに決める (使わない
  * 欄に 0 が入っているノードがあるため、一律には
  * 歩けない) */
-static void type_node(int node);
-static void type_list(int head) {
+void type_node(int node);
+void type_list(int head) {
     for (int n = head; n != -1; n = node_next[n])
         type_node(n);
 }
-static void type_node(int node) {
+void type_node(int node) {
     if (node < 0)
         return;
     int k = node_kind[node];
@@ -1465,7 +1465,7 @@ static void type_node(int node) {
  * 関数ポインタ、または関数ポインタへのポインタのとき、
  * その署名番号 + 1 を返す。関係なければ 0。代入や
  * 引数の受け渡しの照合に使う */
-static int value_fsig(int node) {
+int value_fsig(int node) {
     int k = node_kind[node];
     if (k == NODE_VAR)
         return var_fsig[node_val[node]];
@@ -1494,7 +1494,7 @@ static int value_fsig(int node) {
 
 /* 要素を表すノード (要素への書き込みの住所側) に
  * 結び付く関数ポインタの署名 (v44)。無ければ 0 */
-static int elem_fsig_of(int node) {
+int elem_fsig_of(int node) {
     int k = node_kind[node];
     if (k == NODE_INDEX || k == NODE_INDEX2)
         return arr_fsig[node_val[node]];
@@ -1510,7 +1510,7 @@ static int elem_fsig_of(int node) {
  * 分かっているのに食い違うときだけ止める。渡す側が
  * 数や素のポインタなど署名の分からない値なら、
  * 今の緩い型の流儀どおり通す */
-static int check_fsig(int want, int expr) {
+int check_fsig(int want, int expr) {
     if (want == 0)
         return 1;
     int got = value_fsig(expr);
@@ -1524,7 +1524,7 @@ static int check_fsig(int want, int expr) {
 /* 式の値に結び付く構造体のタグ (v45): 値そのものが
  * 構造体のとき、そのタグ番号 + 1 を返す。関係なければ
  * 0。代入や引数の受け渡しの照合に使う */
-static int value_struct(int node) {
+int value_struct(int node) {
     int k = node_kind[node];
     if (k == NODE_VAR) {
         if (var_plevel[node_val[node]] == 0)
@@ -1573,7 +1573,7 @@ static int value_struct(int node) {
  * +1 符号化) が分かっていて、渡す側のタグも分かって
  * いるのに食い違うときだけ止める (check_fsig と同じ
  * 方針) */
-static int check_struct(int want, int expr) {
+int check_struct(int want, int expr) {
     if (want == 0)
         return 1;
     int got = value_struct(expr);
@@ -1585,14 +1585,14 @@ static int check_struct(int want, int expr) {
 }
 
 /* 構造体のタグ (+1 符号化) が占めるスロット数 (v45) */
-static int struct_slots(int tag) {
+int struct_slots(int tag) {
     return (stag_size[tag - 1] + 7) / 8;
 }
 
 /* 呼び出しが B 方式かどうか (v45): 構造体の引数か
  * 構造体の戻り値が1つでもあれば B 方式。署名だけから
  * 決まるので、定義側と呼び出し側で必ず一致する */
-static int call_b_mode(int sig) {
+int call_b_mode(int sig) {
     if (sig_variadic[sig])
         return 1;  /* 可変長 (v66) も引数領域で呼ぶ */
     if (sig_ret_struct[sig] > 0 && sig_ret_plevel[sig] == 0)
@@ -1604,14 +1604,14 @@ static int call_b_mode(int sig) {
 }
 
 /* 引数 i が引数領域に占めるスロット数 (v45) */
-static int arg_slots(int sig, int i) {
+int arg_slots(int sig, int i) {
     if (sig_pstruct[sig * 8 + i] > 0 && sig_pplevel[sig * 8 + i] == 0)
         return struct_slots(sig_pstruct[sig * 8 + i]);
     return 1;
 }
 
 /* 引数領域の全スロット数 (sret のスロットを含む、v45) */
-static int call_total_slots(int sig) {
+int call_total_slots(int sig) {
     int n = sig_ret_struct[sig] > 0 &&
             sig_ret_plevel[sig] == 0 ? 1 : 0;
     for (int i = 0; i < sig_nparams[sig]; i++)
@@ -1621,10 +1621,10 @@ static int call_total_slots(int sig) {
 
 /* 式としての代入 (v75) の生成中かどうか。
  * gen_stmt の直接更新を抑止するために使う */
-static int gen_assign_expr;
-static int gen_stmt(int node);  /* 本体は 03-genstmt.c */
+int gen_assign_expr;
+int gen_stmt(int node);  /* 本体は 03-genstmt.c */
 
-static int gen_expr(int node);
+int gen_expr(int node);
 
 /* 式評価の行き先指定 (最適化ステップ4、設計は
  * doc/dest-target.md): 結果を dst に入れる。
@@ -1788,7 +1788,7 @@ fallback:
     return 1;
 }
 
-static int gen_expr(int node) {
+int gen_expr(int node) {
     if (node_kind[node] == NODE_ASSIGN ||
         node_kind[node] == NODE_STORE ||
         node_kind[node] == NODE_ELEM_STORE) {
@@ -2638,7 +2638,7 @@ static int gen_expr(int node) {
  * (子は自分より前に作られる作法なので、0 番が
  * 呼び出しや式の親になることはない) なので、
  * 0 以下は「ここまで」として安全に止まれる */
-static int subtree_has_call(int node) {
+int subtree_has_call(int node) {
     if (node <= 0)
         return 0;
     int k = node_kind[node];
@@ -2688,7 +2688,7 @@ static int hold_reg(int i) {
     return REG_T6;
 }
 
-static int gen_binop_operands(int node) {
+int gen_binop_operands(int node) {
     if (!gen_expr(node_lhs[node]))
         return 0;
     int rhs = node_rhs[node];
@@ -2902,7 +2902,7 @@ static int gen_imm_binop(int node) {
  * の前方宣言は上の「関数の前方宣言」の節に既にある)。
  * fp_operand_is_ptr の前方宣言だけここに置く (名前の
  * 登録順を変えないため) */
-static int fp_operand_is_ptr(int node);
+int fp_operand_is_ptr(int node);
 
 /* 呼び出しの引数をスタックに積む (v22): リストの後ろ
  * (右の引数) から先に評価して積む。再帰で「残りを先に」
@@ -2915,7 +2915,7 @@ static int fp_operand_is_ptr(int node);
  * そのものは変えない)。f は関数の番号 (本体のある
  * 関数だけ引数の型が分かる)、sig は署名の番号。
  * どちらも無ければ変換しない */
-static int gen_call_args(int arg, int f, int sig) {
+int gen_call_args(int arg, int f, int sig) {
     if (arg < 0)
         return 1;  /* 積み終わり */
     if (!gen_call_args(node_next[arg], f, sig))
@@ -2957,7 +2957,7 @@ static int gen_call_args(int arg, int f, int sig) {
  * 定数との乗算 (v45 で一般化: 以前は 2 / 4 / 8 しか
  * 扱っておらず、16バイトの構造体の配列などで
  * 添字が倍にならなかった)。乗算の下書きは a0 */
-static void emit_scale_r(int reg, int esize) {
+void emit_scale_r(int reg, int esize) {
     if (esize <= 1)
         return;
     int shift = 0;
@@ -2976,7 +2976,7 @@ static void emit_scale_r(int reg, int esize) {
 
 /* 添字を要素の大きさ倍に伸ばす (t1 版の呼び名は
  * 従来どおり残す) */
-static void emit_scale(int esize) {
+void emit_scale(int esize) {
     emit_scale_r(REG_T1, esize);
 }
 
@@ -2984,7 +2984,7 @@ static void emit_scale(int esize) {
  * の歩幅用)。即値に収まれば addi、収まらなければ
  * 定数を a0 に作って加減する。dst が a0 のときは
  * 定数を a0 に作ってから src と合わせるので壊れない */
-static void emit_add_step(int dst, int src, int step) {
+void emit_add_step(int dst, int src, int step) {
     if (step >= -2048 && step <= 2047) {
         asm_push(OP_ADDI, dst, src, 0, step);
     } else if (step > 0) {
@@ -2997,7 +2997,7 @@ static void emit_add_step(int dst, int src, int step) {
 }
 
 /* 構造体のメンバ1つの大きさ (バイト、v37) */
-static int member_elem_size(int mi) {
+int member_elem_size(int mi) {
     if (smem_plevel[mi] >= 1)
         return 8;
     if (smem_struct[mi] > 0)
@@ -3036,7 +3036,7 @@ static int xact_mem[24];
 
 /* 帰納変数の変更 (node) の生成直後に呼ばれ、
  * 生きているポインタを歩幅ぶん進める */
-static void loop_xform_on_mod(int node) {
+void loop_xform_on_mod(int node) {
     if (xact_n == 0)
         return;
     for (int m = 0; m < xform_nmods; m++) {
@@ -3185,7 +3185,7 @@ void loop_cd_exit(int node) {
         asm_imm[skip] = nasm;
 }
 
-static int loop_xform_begin(int node) {
+int loop_xform_begin(int node) {
     int mark = xact_n;
     int li = xform_find_loop(node);
     if (li < 0) {
@@ -3266,7 +3266,7 @@ static int loop_xform_begin(int node) {
 }
 
 /* ループの生成の末尾: 生きている表を戻す */
-static void loop_xform_end(int mark) {
+void loop_xform_end(int mark) {
     xact_n = mark;
 }
 
@@ -3275,7 +3275,7 @@ static void loop_xform_end(int mark) {
  * 被害変数が無ければ -1 を返す。呼び側は条件の偽と
  * break の飛び先を、戻り値があればそちらへ、
  * 無ければ現在の末尾へ合わせる */
-static int loop_xform_restore(int node) {
+int loop_xform_restore(int node) {
     int li = xform_find_loop(node);
     if (li < 0 || xform_loop_vcnt[li] == 0)
         return -1;
@@ -3292,7 +3292,7 @@ static int loop_xform_restore(int node) {
  * 作れるか試す。作れたら t2 に入れて 1 を返す。
  * 添字の形が合わない・オフセットが即値に収まら
  * ない要素は 0 を返し、従来の住所作りに任せる */
-static int xform_try_addr(int node) {
+int xform_try_addr(int node) {
     int k = node_kind[node];
     if (xact_n == 0)
         return 0;
@@ -3432,7 +3432,7 @@ static int xform_try_addr(int node) {
  * 要素が対象。基底の組み立てとスタック退避が消え、
  * 添字の計算 + 拡大 + 基底との加算だけになる。
  * 作れたら t2 に入れて 1 を返す */
-static int xform_try_base(int node) {
+int xform_try_base(int node) {
     if (xact_n == 0)
         return 0;
     int k = node_kind[node];
@@ -3479,7 +3479,7 @@ static int xform_try_base(int node) {
  * 送り先・送り元に使う。変数は gen_var_addr、メンバと
  * 要素は gen_elem_addr、ポインタ越し (DEREF) は相手の
  * 式の値そのものが住所 */
-static int gen_lvalue_addr(int node) {
+int gen_lvalue_addr(int node) {
     int k = node_kind[node];
     if (k == NODE_VAR) {
         gen_var_addr(REG_T2, node_val[node]);
@@ -3502,7 +3502,7 @@ static int gen_lvalue_addr(int node) {
 /* スロットの複写 (v45): 送り元 (t2) から送り先 (a0)
  * へ n スロットを順に写す。カウンタのためのレジスタ
  * 契約を増やさないよう、ループにせず展開する */
-static void gen_copy_slots(int n) {
+void gen_copy_slots(int n) {
     for (int j = 0; j < n; j++) {
         asm_push(OP_LD, REG_T1, REG_T2, 0, 0);
         asm_push(OP_SD, 0, REG_A0, REG_T1, 0);
@@ -3558,7 +3558,7 @@ int gen_arr_init(int node) {
  * が t2 にある状態で呼ばれる。右辺の構造体の値を
  * 送り先へ複写する。右辺が構造体を返す呼び出しの
  * ときは B 方式 (段2) で扱う */
-static int gen_struct_copy_rhs(int rhs, int tag) {
+int gen_struct_copy_rhs(int rhs, int tag) {
     int got = value_struct(rhs);
     if (got == 0) {
         errmsg = "構造体には構造体の値だけが代入できます";
@@ -3590,7 +3590,7 @@ static int gen_struct_copy_rhs(int rhs, int tag) {
 /* 構造体の値渡しの引数を積む (v45): 住所を作り、
  * スロットを逆順に積む (積み終わるとスロット0が
  * 一番下、つまり受け側の fp から見て先頭に来る) */
-static int gen_push_struct_arg(int node) {
+int gen_push_struct_arg(int node) {
     if (!gen_lvalue_addr(node))
         return 0;
     int n = struct_slots(value_struct(node));
@@ -3613,7 +3613,7 @@ static int gen_push_struct_arg(int node) {
 /* B 方式の引数の並びを積む (v45): gen_call_args と
  * 同じく右の引数から積む。構造体の引数はスロット
  * ごとに、スカラは値そのものを積む */
-static int gen_push_args_b(int arg, int sig, int ai) {
+int gen_push_args_b(int arg, int sig, int ai) {
     if (arg < 0)
         return 1;
     if (!gen_push_args_b(node_next[arg], sig, ai + 1))
@@ -3699,7 +3699,7 @@ static int gen_push_args_b(int arg, int sig, int ai) {
  * 戻るとき sp は入口と同じに戻る。戻り値がスカラなら
  * t1 に入る (A 方式と同じ)。構造体なら値は置き場に
  * あり、a0 = sret のまま */
-static int gen_b_call(int node, int mode) {
+int gen_b_call(int node, int mode) {
     int is_call = node_kind[node] == NODE_CALL;
     int sig = is_call ? func_sig[node_val[node]] : node_val[node];
     int args = is_call ? node_lhs[node] : node_rhs[node];

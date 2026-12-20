@@ -3138,3 +3138,19 @@ libdashi.c を足し、分割では .iwo をつなぐ。
   論理まで (cp -R と実行ビット、mv の
   ファイル/ディレクトリ、rm -r、mkdir -p/-m、
   rmdir -p)。OS 実機での実挙動は未確認。
+
+## 2026-12-20 decls.c の #include 化 段0a
+
+- 設計メモ doc/decls-include.md を書いた。
+  decls.c (共有宣言804行) を src/iwac.h
+  (guard + extern) にして各断片が include
+  する形で、extern を入れて gcc でも通る
+  形にする (ユーザー決定)。
+- 段0a として、共有名前712名前・792か所の
+  宣言・定義から static を外した。断片私用
+  の static は残した。
+- 分割ビルドの全オブジェクトと iwac2.elf が
+  変更前とバイト一致。gcc 一括も通り、
+  test.sh 部分実行 (v31/v32/v33/容量) は
+  PARTIAL PASS。容量は src の縮小のみ。
+- 段0b (ヘッダ化) はまだ。
