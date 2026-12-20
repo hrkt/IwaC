@@ -57,6 +57,9 @@ libc の関数の仕様を、使う側から見た形で書く場所。
 - [patch.md](patch.md) — patch コマンド (自前実装)
 - [tarcore.md](tarcore.md) — tar 形式の読み書きの核
 - [tar.md](tar.md) — tar コマンド (自前実装)
+- [bignum.md](bignum.md) — 多倍長整数の核
+- [decnum.md](decnum.md) — 10進小数の層
+- [dc.md](dc.md) — dc コマンド (自前実装)
 
 残り: malloc 一族、stat、getopt、err/warn、
 fmt_scaled、string、ctype、open/read/write。

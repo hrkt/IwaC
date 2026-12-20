@@ -8072,4 +8072,24 @@ echo "ok: tar: 相互運用 ($(tail -1 "$TMP/tar_host.log"))"
 [ "$(head -c 4 "$TMP/tar.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "tar: tar の出力が ELF ではない"
 echo "ok: tar: tar の KosabaOS 向け ELF"
 
+# --- bignum 段0: 多倍長計算の核と dc ---
+# 主成果物は核 (libc/bignum.c + libc/decnum.c)。
+# 核単体テストを QEMU で回し、相互運用は
+# test/bignum-host.py で見る (ホストに dc が
+# 無いため Python 多倍長を相手にする)。dc
+# コマンドは核の副産物として薄く、ELF が
+# 組めることだけここで確かめる (実挙動は
+# KosabaOS 側)。リンクする libc は必要な
+# ものだけに絞る (userland/own/dc/README.md)。
+echo "== bignum: 多倍長計算の核 =="
+"$IWAC" --bare --caps big -I libc test/bignum-test.c libc/bignum.c libc/decnum.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c "$TMP/diff_memio.c" > "$TMP/bignum_test.bin" || fail "bignum: 核テストが訳せない"
+run_qemu "$TMP/bignum_test.bin" "$TMP/bignum_test.log" grep 'ALL OK' 10
+grep -q 'ALL OK' "$TMP/bignum_test.log" || fail "bignum: 核テストが失敗 ($(grep -a FAIL "$TMP/bignum_test.log" | head -1))"
+echo "ok: bignum: 核単体テスト ($(grep -a 'ALL OK' "$TMP/bignum_test.log" | head -1))"
+python3 test/bignum-host.py > "$TMP/bignum_host.log" 2>&1 || fail "bignum: 相互運用が失敗 ($(cat "$TMP/bignum_host.log"))"
+echo "ok: bignum: 相互運用 ($(tail -1 "$TMP/bignum_host.log"))"
+"$IWAC" --caps big -I libc userland/own/dc/dc.c libc/bignum.c libc/decnum.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/malloc.c libc/file.c libc/kosaba_io.c > "$TMP/dc.elf" || fail "bignum: dc が訳せない"
+[ "$(head -c 4 "$TMP/dc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "bignum: dc の出力が ELF ではない"
+echo "ok: bignum: dc の KosabaOS 向け ELF"
+
 echo "PASS"

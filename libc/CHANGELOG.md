@@ -6,6 +6,37 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.13.0 (2026-12-20)
+
+多倍長計算 段0 (核自作と dc 先行):
+
+- 主成果物は核そのもの。二層で、下層
+  libc/bignum.h / libc/bignum.c は符号付き
+  多倍長整数 (基数10^9リム、符号・絶対値、
+  リトルエンディアン、正規化あり)、上層
+  libc/decnum.h / libc/decnum.c は「整数 +
+  scale」の10進小数で、POSIX bc Operations
+  の scale 規則を一度だけ書く。どちらも
+  FILE・malloc・errno・グローバル状態に
+  依存せず、置き場と作業領域は呼び出し側
+  供給。容量不足は必要量を書き戻して
+  出力先を壊さず返し、重なりを許す
+- dc コマンドは副産物として
+  userland/own/dc へ薄く置いた。名前は素の
+  dc (言語互換の自作例外)。段0は四則・
+  剰余・べき乗・平方根、スタック、レジスタと
+  配列、文字列マクロと条件分岐、入力/出力
+  基数と scale。! シェル実行は入れず、
+  暴走計算への上限を決めた (man dc)。
+  bc は段1、Karatsuba 法・最大公約数・
+  fmt_float.c の核への寄せは段2候補
+- 設計・実装はクリーンルーム
+  (doc/clean-room.md)。参照仕様とテスト
+  ケースは doc/bignum-inventory.md、核単体
+  テストは test/bignum-test.c、相互運用は
+  test/bignum-host.py (Python 多倍長を
+  ブラックボックスの相手にする)
+
 ## 0.12.0 (2026-12-20)
 
 tar 段0 (核自作と薄いコマンド):
