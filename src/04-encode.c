@@ -1,3 +1,5 @@
+#include "iwac.h"
+
 /* ================================================================
  * 第3層 encode: 命令列 → 機械語 → ファイル出力
  *
@@ -947,7 +949,11 @@ void write_asari(void) {
                 if (var_slot[w] - s < ns)
                     ns = var_slot[w] - s;
             }
-            if (var_qual[v] & 1)
+            if (var_qual[v] & 64)
+                /* extern 宣言のみ (v79): 未定義シンボル。
+                 * Asari 側も vare で同じ形に出す */
+                obj_str("vare ");
+            else if (var_qual[v] & 1)
                 obj_str(var_init_kind[v] != 0 ? "varl " : "varcl ");
             else
                 obj_str(var_init_kind[v] != 0 ? "var " : "varc ");

@@ -56,7 +56,7 @@ mkdir -p "$WORK"
 
 # ホスト版 iwac を1つ作る (上限は実行時に選ぶ)
 cat ../src/0*.c > "$WORK/iwac_all.c"
-"$HOSTCC" -std=c11 -Wall -Wextra -O2 -o "$WORK/iwac" "$WORK/iwac_all.c"
+"$HOSTCC" -std=c11 -Wall -Wextra -O2 -I ../src -o "$WORK/iwac" "$WORK/iwac_all.c"
 
 # 容量だけが違うことの確認: 同じ入力からは同じ出力
 "$WORK/iwac" --kosaba ../examples/hello-kosaba.c > "$WORK/hello-std.elf"
@@ -71,5 +71,5 @@ echo "build-shirasu: 標準と shirasu で hello-kosaba.c の出力が一致"
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding \
     -nostdlib -no-pie -Wl,--build-id=none -O2 \
     -DARENA_BYTES=389120 \
-    -T kosaba.ld -o iwac-shirasu.elf "$WORK/iwac_all.c" kosaba_lib.c kosaba_crt.S
+    -I ../src -T kosaba.ld -o iwac-shirasu.elf "$WORK/iwac_all.c" kosaba_lib.c kosaba_crt.S
 echo "build-shirasu: iwac-shirasu.elf を作りました"

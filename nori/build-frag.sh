@@ -141,11 +141,11 @@ apply nori.c 'name_used >= 65536' 'name_used >= 12288' 1
 
 # 標準の iwac (ホスト版) でオブジェクト一式を用意する
 cat ../src/0*.c > "$WORK/iwac_all.c"
-"$HOSTCC" -std=c11 -Wall -Wextra -O2 -o "$WORK/iwac-std" "$WORK/iwac_all.c"
+"$HOSTCC" -std=c11 -Wall -Wextra -O2 -I ../src -o "$WORK/iwac-std" "$WORK/iwac_all.c"
 mkdir -p "$WORK/objs"
 OBJS=""
 for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
-    "$WORK/iwac-std" --kosaba --elf ../src/decls.c ../src/$f.c > "$WORK/objs/$f.eo"
+    "$WORK/iwac-std" --kosaba --elf ../src/$f.c > "$WORK/objs/$f.eo"
     OBJS="$OBJS objs/$f.eo"
 done
 "$WORK/iwac-std" --kosaba --elf ../kosaba/kosaba_rt.c > "$WORK/objs/rt.eo"

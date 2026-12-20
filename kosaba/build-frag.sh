@@ -26,7 +26,7 @@
 # アリーナが frag 用の大きさなので、実機では
 # 自動適合で frag に落ちて動く。
 #
-# 実測のピーク (TU = decls.c + 断片、std での
+# 実測のピーク (TU = 断片 (iwac.h 込み)、std での
 # --stats、v65):
 #   ノード 9,719 (02-parse) / 変数 736 (03-gen) /
 #   命令 21,653 (03-gen、peephole 後。生成の瞬間
@@ -61,14 +61,14 @@ mkdir -p "$WORK"
 
 # ホスト版 iwac を1つ作る (上限は実行時に選ぶ)
 cat ../src/0*.c > "$WORK/iwac_all.c"
-"$HOSTCC" -std=c11 -Wall -Wextra -O2 -o "$WORK/iwac" "$WORK/iwac_all.c"
+"$HOSTCC" -std=c11 -Wall -Wextra -O2 -I ../src -o "$WORK/iwac" "$WORK/iwac_all.c"
 
 # 容量だけが違うことの確認: 全断片のオブジェクトが
 # std と frag で一致すること (断片プロファイルの本分)
 mkdir -p "$WORK/objs"
 for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
-    "$WORK/iwac" --kosaba --elf ../src/decls.c ../src/$f.c > "$WORK/objs/$f-std.eo"
-    "$WORK/iwac" --kosaba --elf --caps frag ../src/decls.c ../src/$f.c > "$WORK/objs/$f-frag.eo"
+    "$WORK/iwac" --kosaba --elf ../src/$f.c > "$WORK/objs/$f-std.eo"
+    "$WORK/iwac" --kosaba --elf --caps frag ../src/$f.c > "$WORK/objs/$f-frag.eo"
     if ! cmp -s "$WORK/objs/$f-std.eo" "$WORK/objs/$f-frag.eo"; then
         echo "build-frag: $f のオブジェクトが std と frag で違います。止まります" >&2
         exit 1
@@ -86,7 +86,7 @@ echo "build-frag: 全断片のオブジェクトが std と frag で一致"
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding \
     -nostdlib -no-pie -Wl,--build-id=none -O2 \
     -DARENA_BYTES=917504 \
-    -T kosaba.ld -o iwac-frag.elf "$WORK/iwac_all.c" kosaba_lib.c kosaba_crt.S
+    -I ../src -T kosaba.ld -o iwac-frag.elf "$WORK/iwac_all.c" kosaba_lib.c kosaba_crt.S
 echo "build-frag: iwac-frag.elf を作りました"
 
 # 段6 の判定: データセグメントが 1MB 未満か

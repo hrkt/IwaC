@@ -1,3 +1,5 @@
+#include "iwac.h"
+
 /* レジスタ割り付けとループ最適化の計画
  * (v56/v57/v59/v62、設計は doc/regalloc.md・
  * doc/loop-opt.md・doc/reg-pressure.md)。

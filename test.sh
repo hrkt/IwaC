@@ -63,18 +63,32 @@ trap 'rm -rf "$TMP"' EXIT
 
 echo "build: CC=$CC"
 cat src/0*.c > "$TMP/iwac_all.c"
-"$CC" -std=c11 -Wall -Wextra -O2 -o "$TMP/iwac" "$TMP/iwac_all.c"
+"$CC" -std=c11 -Wall -Wextra -O2 -I src -o "$TMP/iwac" "$TMP/iwac_all.c"
 IWAC="$TMP/iwac"
 
-# 約束の確認: iwac 本体 (src/ の断片) にプリプロセッサ行
-# (#include や #define など、行頭の #) が無いこと。
-# 「まだ作っていないものを使って作らない」という決まり
-# (doc/design.md 6章)
-if grep -q '^[[:space:]]*#' src/0*.c; then
-    echo "FAIL: iwac 本体 (src/) にプリプロセッサ行がある" >&2
+# 約束の確認: iwac 本体 (src/ の断片) のプリプロセッサ行は
+# 各断片先頭の #include "iwac.h" だけであること。
+# #define は iwac.h の include guard 以外は使わない
+# (doc/decls-include.md。include が育ったので、
+# 自分のソースでも使う形に移した)
+if grep -h '^[[:space:]]*#' src/0*.c | grep -qv '^#include "iwac\.h"$'; then
+    echo "FAIL: iwac 本体 (src/) に #include \"iwac.h\" 以外のプリプロセッサ行がある" >&2
     exit 1
 fi
-echo "ok: iwac 本体 (src/) にプリプロセッサ行が無い"
+if grep -h '^[[:space:]]*#' src/iwac.h | grep -qvE '^#(ifndef IWAC_H|define IWAC_H|endif /\* IWAC_H \*/)$'; then
+    echo "FAIL: src/iwac.h に include guard 以外のプリプロセッサ行がある" >&2
+    exit 1
+fi
+echo "ok: iwac 本体 (src/) のプリプロセッサ行は #include \"iwac.h\" と guard だけ"
+
+# gcc でも断片ごとに通ること (extern と定義の食い違いを
+# iwac の合併規則に隠れずに捕まえる。リンクは rt の実体が
+# ホストに無いためコンパイルのみ。doc/decls-include.md)
+for f in src/0*.c; do
+    "$CC" -std=c11 -fno-common -c -o "$TMP/frag-check.o" "$f" 2>"$TMP/frag-check.log" \
+        || { cat "$TMP/frag-check.log" >&2; echo "FAIL: gcc で断片 $f がコンパイルできない" >&2; exit 1; }
+done
+echo "ok: gcc で全断片が個別にコンパイルできる"
 
 # バージョンの一致: iwac は VERSION、libc は
 # libc/VERSION が正本で、表示とヘッダはその写し
@@ -897,7 +911,7 @@ echo "ok: v33: 再宣言は合併し、初期値の二重は止まる"
 # ため引退した
 if [ -x "$TMP/nori" ]; then
     for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
-        "$IWAC" --kosaba --elf "src/decls.c" "src/$f.c" > "$TMP/v33-$f.eo" || fail "v33: 断片 $f のオブジェクト化に失敗"
+        "$IWAC" --kosaba --elf "src/$f.c" > "$TMP/v33-$f.eo" || fail "v33: 断片 $f のオブジェクト化に失敗"
     done
     "$IWAC" --kosaba --elf kosaba/kosaba_rt.c > "$TMP/v33-rt.eo" || fail "v33: rt のオブジェクト化に失敗"
     "$IWAC" --kosaba --elf kosaba/kosaba_malloc.c > "$TMP/v33-malloc.eo" || fail "v33: malloc のオブジェクト化に失敗"
@@ -1032,7 +1046,7 @@ asari_check() {
 }
 asari_check hello examples/hello-kosaba.c
 for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
-    asari_check "断片 $f" src/decls.c "src/$f.c"
+    asari_check "断片 $f" "src/$f.c"
 done
 echo "ok: v38: Asari が全断片で内部 encode とバイト一致"
 asari_check nori nori/nori.c libdashi/libdashi.c
@@ -1061,7 +1075,7 @@ elf_check() {
     # ファイルを足す: 入口の接頭辞の形 (flush を呼ぶか)
     # を宣言の有無で揃え、一括とリンクで同じ形にする
     # (宣言の無い TU は接頭辞が短く、rt と組にすると
-    # 一括と形が違う。decls.c の約束と同じ)
+    # 一括と形が違う。iwac.h の約束と同じ)
     label=$1; shift
     printf 'void kosaba_flush();\n' > "$TMP/v39pre.c"
     "$IWAC" --kosaba --elf "$TMP/v39pre.c" "$@" > "$TMP/v39.eo" || fail "v39: ELF オブジェクト出力に失敗 ($label)"
@@ -1074,7 +1088,7 @@ elf_check hello examples/hello-kosaba.c
 # 全断片 (rt と組でリンクし、一括版と比べる)
 V39_OBJS_EO=""
 for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
-    "$IWAC" --kosaba --elf src/decls.c "src/$f.c" > "$TMP/v39-$f.eo" || fail "v39: 断片 $f の ELF 出力に失敗"
+    "$IWAC" --kosaba --elf "src/$f.c" > "$TMP/v39-$f.eo" || fail "v39: 断片 $f の ELF 出力に失敗"
     V39_OBJS_EO="$V39_OBJS_EO $TMP/v39-$f.eo"
 done
 "$IWAC" --kosaba --elf kosaba/kosaba_rt.c > "$TMP/v39-rt.eo" || fail "v39: rt の ELF 出力に失敗"
@@ -4024,13 +4038,13 @@ check_tail "$TMP/indelim2.bin" '5459' "indelim: 更新の後の読みがある�
 
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と
-# 断片 TU (decls.c + 各断片) の両方を測り、項目ごとに
+# 断片 TU (各断片、iwac.h 込み) の両方を測り、項目ごとに
 # 大きい方を採る (関数や再配置は断片側が縛る)。
 # (段3で上限が TU 基準になり、iwac 自身の一括は上限
 # 超えになったため、一括側は nori 本体で代表する)
 "$IWAC" --kosaba --stats nori/nori.c libdashi/libdashi.c kosaba/kosaba_rt.c > /dev/null 2> "$TMP/cap-all.txt"
 for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
-    "$IWAC" --kosaba --elf --stats src/decls.c "src/$f.c" > /dev/null 2> "$TMP/cap-$f.txt"
+    "$IWAC" --kosaba --elf --stats "src/$f.c" > /dev/null 2> "$TMP/cap-$f.txt"
 done
 capmax() {
     awk -v k="$1" '$1 == "stats" && $2 == k { if ($3 > m) m = $3 } END { print m + 0 }' "$TMP"/cap-*.txt "$TMP/cap-all.txt"

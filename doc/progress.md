@@ -3154,3 +3154,21 @@ libdashi.c を足し、分割では .iwo をつなぐ。
   test.sh 部分実行 (v31/v32/v33/容量) は
   PARTIAL PASS。容量は src の縮小のみ。
 - 段0b (ヘッダ化) はまだ。
+
+## 2026-12-20 decls.c の #include 化 段0b
+
+- src/decls.c を src/iwac.h (guard + extern
+  479名前) にし、各断片が先頭で include
+  する形へ移した。decls.c は削除。
+  frag の cap_inc は 32,768 へ引き上げ、
+  cap_src は据え置き (exp の余り6,750)。
+- test.sh / misoni.txt / build-frag 系の
+  入力は断片だけになり、連結ビルドには
+  -I src を足した。プリプロセッサ行検査は
+  #include "iwac.h" と guard のみを許す形へ。
+  gcc の断片ごとコンパイル確認も入れた。
+- Asari 形式に vare (extern 変数) を足し、
+  内部 ELF とのバイト一致を保った。
+- 検証: gcc 一括・断片ごと、分割ビルド、
+  test.sh 部分実行 (v33/v38/v39/容量)
+  PARTIAL PASS、次元ずれで止まること。

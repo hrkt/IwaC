@@ -1,7 +1,7 @@
 # decls.c を #include 方式へ移す設計メモ
 
-状態: 段0a (static 外し) 実施済み (2026-12-20、
-branch decls-static)。段0b (ヘッダ化) はまだ。
+状態: 段0a (static 外し) と段0b (ヘッダ化)
+実施済み (2026-12-20)。
 きっかけは「decls.c って、必要ないようにして
 いけるんだっけ？」という問いと、#include が
 育ってきたので include の実地テストも兼ねて
@@ -401,3 +401,62 @@ xform_nel) は static でなかったため触って
   02-parse.c) は 205,336 → 203,110バイト
   (frag の cap_src 212,992 に対して余り
   9,882バイト)。他の項目は不変。
+
+### 段0b (済み、2026-12-20)
+
+src/decls.c を src/iwac.h (include guard +
+extern 479名前、22,891バイト) にし、各断片の
+先頭で #include "iwac.h" する形へ移した。
+decls.c は削除。プロトタイプの重複
+(saved_reg_no) は1つに寄せた。定数176名前は
+extern int のまま。ヘッダは1枚。
+
+付け替え:
+
+- frag の cap_inc を 2,048 → 32,768 へ
+  引き上げた。cap_src は据え置き (下の実測)。
+- test.sh (v33 / v38 / v39 / 容量レポート)、
+  misoni.txt、kosaba/build-frag.sh、
+  nori/build-frag.sh の入力は断片だけになった。
+- 連結ビルド (build.sh、test.sh、
+  kosaba/build-*.sh、nori/build-frag.sh) は
+  iwac_all.c から iwac.h が見つかるよう
+  -I src (または -I ../src) を足した。
+- test.sh 冒頭の検査は「断片のプリプロセッサ
+  行は #include "iwac.h" だけ、#define は
+  iwac.h の guard のみ」へ書き換えた。
+- gcc の断片ごとコンパイル確認
+  (gcc -std=c11 -fno-common -c、コンパイル
+  のみ) を test.sh に入れた。リンクは rt の
+  実体がホストに無いためやらない。決めること
+  4 はこれで確定。
+- Asari 形式に vare レコードを足した。
+  extern 宣言のみの変数は内部 ELF では
+  未定義シンボルになるが、Asari は従来
+  varc (SHN_COMMON) として出していたため、
+  全断片でバイト一致が崩れた。encode 側が
+  var_qual の extern ビットで vare を出し、
+  Asari が未定義シンボルとして出す形に揃えた。
+
+検証:
+
+- gcc 一括 (build.sh) と断片ごとの
+  gcc -fno-common -c が全断片で通る。
+- 分割ビルド (断片単体 → nori) で iwac2 が
+  できた (499,040バイト)。test.sh の段5
+  (Misoni 駆動でも iwac2 がバイト一致) と
+  段6 (断片プロファイルで全断片のオブジェクト
+  一致) も PARTIAL PASS。固定点そのもの
+  (iwac2 == iwac3) は統合検証として別途の
+  位置づけで、ここでは未実施。
+- test.sh 部分実行 (v33 / v38 / v39 /
+  容量レポート) が PARTIAL PASS。
+- ヘッダと定義の配列次元を故意にずらすと
+  コンパイルで止まることを確認した
+  (「配列の大きさが宣言ごとに違います」)。
+- 容量実測: 最大断片 (02-parse) の exp は
+  206,242 / cap_src 212,992 (余り6,750、
+  96%)。cap_src は引き上げずに済んだ
+  (決めること5 は据え置きで確定)。
+  cap_inc はヘッダ22,891バイトに対して
+  32,768 (余り9,877)。

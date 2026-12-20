@@ -258,6 +258,7 @@ static int nabs;
 
 /* データ側のレコード (来た順)。
  * 種類: f = func、d = decl、v = var、c = varc、
+ * e = vare (extern 宣言のみ、未定義シンボル)、
  * a = arr、A = ainit (v40)、i = init、p = iptr、
  * F = fptr (v44、n1 は関数名の置き場) */
 static char rec_kind[8192];
@@ -535,9 +536,11 @@ static int read_input(char *path) {
         } else if (ds_streq(tok_buf, "var") ||
                    ds_streq(tok_buf, "varc") ||
                    ds_streq(tok_buf, "varl") ||
-                   ds_streq(tok_buf, "varcl")) {
+                   ds_streq(tok_buf, "varcl") ||
+                   ds_streq(tok_buf, "vare")) {
             int kind = (ds_streq(tok_buf, "var") ||
-                        ds_streq(tok_buf, "varl")) ? 'v' : 'c';
+                        ds_streq(tok_buf, "varl")) ? 'v' :
+                       ds_streq(tok_buf, "vare") ? 'e' : 'c';
             rec_local_flag = (ds_streq(tok_buf, "varl") ||
                               ds_streq(tok_buf, "varcl"));
             read_tok();
@@ -908,7 +911,8 @@ static int cnt_func(void) {
 static int cnt_var(void) {
     int n = 0;
     for (int r = 0; r < nrec; r++)
-        if (rec_kind[r] == 'v' || rec_kind[r] == 'c')
+        if (rec_kind[r] == 'v' || rec_kind[r] == 'c' ||
+            rec_kind[r] == 'e')
             n++;
     return n;
 }
@@ -957,7 +961,8 @@ static int has_callopt(void) {
 static long total_var_slots(void) {
     long n = 0;
     for (int r = 0; r < nrec; r++)
-        if (rec_kind[r] == 'v' || rec_kind[r] == 'c')
+        if (rec_kind[r] == 'v' || rec_kind[r] == 'c' ||
+            rec_kind[r] == 'e')
             n += rec_n1[r];
     return n;
 }
@@ -967,7 +972,8 @@ static long img_slots(void) {
     long best = 0;
     long pos = 0;
     for (int r = 0; r < nrec; r++) {
-        if (rec_kind[r] != 'v' && rec_kind[r] != 'c')
+        if (rec_kind[r] != 'v' && rec_kind[r] != 'c' &&
+            rec_kind[r] != 'e')
             continue;
         if (rec_kind[r] == 'v' && pos + rec_n1[r] > best)
             best = pos + rec_n1[r];
@@ -992,7 +998,8 @@ static int func_rank(char *name) {
 static int var_rank(char *name) {
     int seen = -1;
     for (int r = 0; r < nrec; r++) {
-        if (rec_kind[r] != 'v' && rec_kind[r] != 'c')
+        if (rec_kind[r] != 'v' && rec_kind[r] != 'c' &&
+            rec_kind[r] != 'e')
             continue;
         seen++;
         if (ds_streq(name_pool + rec_name[r], name))
@@ -1017,7 +1024,8 @@ static int arr_rank(char *name) {
 static long var_slotpos(char *name) {
     long pos = 0;
     for (int r = 0; r < nrec; r++) {
-        if (rec_kind[r] != 'v' && rec_kind[r] != 'c')
+        if (rec_kind[r] != 'v' && rec_kind[r] != 'c' &&
+            rec_kind[r] != 'e')
             continue;
         if (ds_streq(name_pool + rec_name[r], name))
             return pos;
@@ -1165,7 +1173,8 @@ static void edescribe_global(int g, int has_entry, int start) {
         int seen = -1;
         long slotpos = 0;
         for (int r = 0; r < nrec; r++) {
-            if (rec_kind[r] != 'v' && rec_kind[r] != 'c')
+            if (rec_kind[r] != 'v' && rec_kind[r] != 'c' &&
+            rec_kind[r] != 'e')
                 continue;
             seen++;
             if (seen == want) {
@@ -1174,6 +1183,9 @@ static void edescribe_global(int g, int has_entry, int start) {
                 if (rec_kind[r] == 'v') {
                     ed_shndx = 2;  /* .data */
                     ed_value = slotpos * 8;
+                } else if (rec_kind[r] == 'e') {
+                    ed_shndx = 0;  /* extern: 未定義 */
+                    ed_value = 0;
                 } else {
                     ed_shndx = 0xfff2;  /* SHN_COMMON */
                     ed_value = 8;
@@ -1380,7 +1392,8 @@ static void elf_part2(void) {
         long val = 0;
         long pos = 0;
         for (int r = 0; r < nrec; r++) {
-            if (rec_kind[r] != 'v' && rec_kind[r] != 'c')
+            if (rec_kind[r] != 'v' && rec_kind[r] != 'c' &&
+            rec_kind[r] != 'e')
                 continue;
             if (pos == slot && rec_kind[r] == 'v') {
                 val = var_init_val(name_pool + rec_name[r]);

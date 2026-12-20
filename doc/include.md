@@ -78,10 +78,12 @@ v51 として実装済み (2026-11-22、branch
   ずれる (現行でも #define 展開で行は
   ずれるので、目安という位置づけは同じ)
 - #pragma once は作らない。guard で書く
-- iwac 自身のソースでは #include を使わない
-  (test.sh の検査は従来どおり。言語機能と
-  自分のソースの流儀は別、という v50 まで
-  と同じ線)
+- iwac 自身のソースでも #include を使う
+  (2026-12-20、decls.c の #include 化 段0b。
+  各断片が src/iwac.h を取り込む形で、
+  test.sh の検査は「断片のプリプロセッサ行は
+  #include "iwac.h" だけ、#define は guard
+  のみ」に書き換えた。doc/decls-include.md)
 
 ## 検証の形 (test.sh)
 

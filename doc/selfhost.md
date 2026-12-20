@@ -9,8 +9,8 @@ doc/roadmap.md の「セルフホストへの階段」にあり、ここには
 
 1. gcc でビルドした iwac（ホスト版、または kosaba 版
    iwac.elf）が、iwac を分割ビルドして iwac2.elf を
-   作る。分割ビルドとは、共有宣言の src/decls.c を
-   各断片の前に置いて断片ごとにオブジェクトを作り、
+   作る。分割ビルドとは、各断片が共有宣言の
+   src/iwac.h を #include して断片ごとにオブジェクトを作り、
    nori でリンクする形で、駆動は Misoni が担う
 2. KosabaOS 上で iwac2.elf が同じ分割ビルドで
    iwac3.elf を作る

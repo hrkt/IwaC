@@ -45,5 +45,5 @@ cat ../src/0*.c > iwac_all.c
 # ユーザープログラムと同じ決め事 (0x40000000 に置かれるため)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding \
     -nostdlib -no-pie -Wl,--build-id=none -O2 \
-    -T kosaba.ld -o iwac.elf iwac_all.c kosaba_lib.c kosaba_crt.S
+    -I ../src -T kosaba.ld -o iwac.elf iwac_all.c kosaba_lib.c kosaba_crt.S
 echo "build-kosaba: iwac.elf を作りました"
