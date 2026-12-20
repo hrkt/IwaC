@@ -8020,4 +8020,42 @@ echo "ok: diff: ホスト diff 相互運用 ($(tail -1 "$TMP/diff_host.log"))"
 [ "$(head -c 4 "$TMP/diff.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "diff: diff の出力が ELF ではない"
 echo "ok: diff: diff の KosabaOS 向け ELF"
 
+# --- patch 段0: 解析と適用の核と薄いコマンド ---
+# 主成果物は核 (libc/patchcore.c)。核単体テストを
+# QEMU で回し、ホスト diff / git diff との
+# 相互運用は test/patch-host.py で見る。patch
+# コマンドは核の副産物として薄く、ELF が組める
+# ことだけここで確かめる (実挙動は KosabaOS 側)。
+echo "== patch: 解析と適用の核 =="
+"$IWAC" --bare --caps big -I libc test/patchcore-test.c libc/patchcore.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c "$TMP/diff_memio.c" > "$TMP/patchcore_test.bin" || fail "patch: 核テストが訳せない"
+run_qemu "$TMP/patchcore_test.bin" "$TMP/patchcore_test.log" grep 'ALL OK' 10
+grep -q 'ALL OK' "$TMP/patchcore_test.log" || fail "patch: 核テストが失敗 ($(grep -a FAIL "$TMP/patchcore_test.log" | head -1))"
+echo "ok: patch: 核単体テスト ($(grep -a 'ALL OK' "$TMP/patchcore_test.log" | head -1))"
+python3 test/patch-host.py > "$TMP/patch_host.log" 2>&1 || fail "patch: 相互運用が失敗 ($(cat "$TMP/patch_host.log"))"
+echo "ok: patch: 相互運用 ($(tail -1 "$TMP/patch_host.log"))"
+"$IWAC" --caps big -I libc userland/own/patch/patch.c libc/patchcore.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/file.c libc/kosaba_io.c > "$TMP/patch.elf" || fail "patch: patch が訳せない"
+[ "$(head -c 4 "$TMP/patch.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "patch: patch の出力が ELF ではない"
+echo "ok: patch: patch の KosabaOS 向け ELF"
+
+# --- tar 段0: 読み書きの核と薄いコマンド ---
+# 主成果物は核 (libc/tarcore.c)。核単体テストを
+# QEMU で回し、ホスト tar との相互運用は
+# test/tar-host.py で見る。tar コマンドは核の
+# 副産物として薄く、ELF が組めることだけ
+# ここで確かめる (実挙動は KosabaOS 側)。
+# リンクする libc は構造体メンバの合計上限に
+# 当たらないよう必要なものだけに絞る
+# (err / getopt / locale / stat 等を足すと
+# 上限を超える。userland/own/tar/README.md)。
+echo "== tar: 読み書きの核 =="
+"$IWAC" --bare --caps big -I libc test/tarcore-test.c libc/tarcore.c libc/deflate.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c "$TMP/diff_memio.c" > "$TMP/tarcore_test.bin" || fail "tar: 核テストが訳せない"
+run_qemu "$TMP/tarcore_test.bin" "$TMP/tarcore_test.log" grep 'ALL OK' 10
+grep -q 'ALL OK' "$TMP/tarcore_test.log" || fail "tar: 核テストが失敗 ($(grep -a FAIL "$TMP/tarcore_test.log" | head -1))"
+echo "ok: tar: 核単体テスト ($(grep -a 'ALL OK' "$TMP/tarcore_test.log" | head -1))"
+python3 test/tar-host.py > "$TMP/tar_host.log" 2>&1 || fail "tar: 相互運用が失敗 ($(cat "$TMP/tar_host.log"))"
+echo "ok: tar: 相互運用 ($(tail -1 "$TMP/tar_host.log"))"
+"$IWAC" --caps big -I libc userland/own/tar/tar.c libc/tarcore.c libc/deflate.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/malloc.c libc/file.c libc/kosaba_io.c libc/dirent.c > "$TMP/tar.elf" || fail "tar: tar が訳せない"
+[ "$(head -c 4 "$TMP/tar.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "tar: tar の出力が ELF ではない"
+echo "ok: tar: tar の KosabaOS 向け ELF"
+
 echo "PASS"
