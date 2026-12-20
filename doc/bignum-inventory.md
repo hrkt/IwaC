@@ -1,10 +1,10 @@
-# 多倍長計算の核 棚卸し (2026-12-20、構想のみ)
+# 多倍長計算の核 棚卸し (2026-12-20、段0実装済み)
 
 KosabaOS / IwaC に bc を持ち込むための
 棚卸し。ただし今回の主眼は bc コマンド
 そのものではなく、その下にある多倍長計算
 (bignum) を核として切り出せるかである。
-実装はまだしない。前提は IwaC main
+棚卸し時点では実装はまだで、前提は IwaC main
 5315129 (libc 0.12.0、圧縮・diff・patch・
 tar の核が実装済み) と KosabaOS main
 032b920。開始時に IwaC origin/main を
@@ -525,3 +525,51 @@ bc/dc と Python の多倍長整数は
    置くか (桁数・scale の上限)。
 10. printf 浮動小数点の素地 (fmt_float.c) を
     核へ寄せる整理をいつやるか。
+
+## 段0の実装記録 (2026-12-20)
+
+案A (核自作＋dc先行) の段0を実装した。
+libc 0.13.0。決まった事項は推奨どおり:
+
+- 基数 10^9 リム、符号・絶対値、
+  リトルエンディアン、正規化あり
+- 核は二層で libc に置く。下層
+  `libc/bignum.h` / `libc/bignum.c` (符号付き
+  多倍長整数)、上層 `libc/decnum.h` /
+  `libc/decnum.c` (整数 + scale の10進小数。
+  POSIX bc Operations の scale 規則はここに
+  一度だけ書く)。man bignum / decnum
+- API は FILE・malloc・errno・グローバル
+  可変状態に依存せず、置き場と作業領域は
+  呼び出し側供給。容量不足は必要量 (上限) を
+  書き戻して出力先を壊さず返し、出力先と
+  入力の重なりを許す
+- dc は副産物として `userland/own/dc` へ
+  薄く置き、名前は素の dc (言語互換の自作
+  例外。man dc)。範囲は BSD 系 man の基本
+  範囲で、`!` シェル実行は入れない。
+  暴走計算への上限はコマンド側で決め
+  man dc に書いた
+- bc は段1。Karatsuba 法、最大公約数、
+  dc/bc 拡張、`libc/fmt_float.c` の核への
+  寄せは段2候補・論点として残す
+
+検証:
+
+- 核単体 `test/bignum-test.c` (BN-01〜BN-24、
+  DN-01〜DN-18)。ホスト実行と iwac
+  ベアメタル QEMU 実行で ALL OK
+- 相互運用 `test/bignum-host.py`
+  (BH-01〜BH-07)。ホストに dc が無いため
+  Python 多倍長整数をブラックボックスの
+  相手にし、固定シードのランダムな大きい数
+  (数百〜数千桁) の四則と scale 規則、
+  既知の値 (100!、2^1000、円周率の桁)、
+  dc のスタック・レジスタ・配列・文字列
+  実行・基数・scale・エラー回復を確認
+- KosabaOS 向け dc ELF が組めることまで
+  確認した (レシピは
+  `userland/own/dc/README.md`)。KosabaOS
+  追随と実機確認は別担当で、ここでは未確認
+- ホスト dc との直接比較は未実施
+  (ホストに dc が無いため)
