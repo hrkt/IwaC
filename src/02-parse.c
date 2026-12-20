@@ -813,7 +813,10 @@ static void scope_exit(void) {
  * 大きさは末尾パディング込み (C 互換レイアウト)。
  * メンバ表: 全タグのメンバを並べた1枚の表で、各メンバは
  * 名前・オフセット・型タグ・ポインタ段数・構造体番号
- * (-1 = 構造体でない)・配列の個数 (0 = 配列でない) を持つ */
+ * (-1 = 構造体でない)・配列の個数 (0 = 配列でない) を持つ。
+ * メンバ合計の上限は当初160だったが、locale (lconv) と
+ * deflate の構造体が同居する gunzip の TU で173個に
+ * 達したため224へ引き上げた (2026-12-21) */
 char stag_names[32][32];
 int stag_name_len[32];
 int stag_size[32];
@@ -823,18 +826,18 @@ int stag_mcount[32];
 int stag_complete[32];  /* 定義が閉じたか (定義中は 0) */
 char stag_union[32];    /* union のタグなら 1 (v47) */
 int nstag;
-char smem_names[160][32];
-int smem_name_len[160];
-int smem_off[160];
-int smem_etype[160];
-int smem_plevel[160];
-char smem_struct[160];  /* 構造体番号 + 1 (0 = なし) */
-int smem_count[160];
-char smem_fsig[160];   /* メンバが関数ポインタなら
+char smem_names[224][32];
+int smem_name_len[224];
+int smem_off[224];
+int smem_etype[224];
+int smem_plevel[224];
+char smem_struct[224];  /* 構造体番号 + 1 (0 = なし) */
+int smem_count[224];
+char smem_fsig[224];   /* メンバが関数ポインタなら
                              * 署名番号 + 1 (v44、0 = なし) */
-int smem_bitoff[160];  /* ビットフィールドのユニット
+int smem_bitoff[224];  /* ビットフィールドのユニット
                              * 内のビット位置 (v67) */
-int smem_bitw[160];    /* ビットフィールドの幅
+int smem_bitw[224];    /* ビットフィールドの幅
                              * (0 = 通常のメンバ、v67) */
 int nsmem;
 

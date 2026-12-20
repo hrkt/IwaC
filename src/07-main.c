@@ -124,6 +124,7 @@ static void print_stats(int src_len) {
     print_str(2, "\n");
     stats_line("typedefs", ntdef);
     stats_line("structs", nstag);
+    stats_line("smem", nsmem);
     stats_line("insts", nasm);
     stats_line("relocs", obj_nreloc);
     stats_line("dfaddr", dfaddr_n);

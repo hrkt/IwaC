@@ -3196,3 +3196,22 @@ test.sh 部分実行 (v33 / 段5 / v38 / v39 /
 固定点そのものは統合検証で未実施。
 static 化で未使用と分かった ELF_SEC_BSS /
 ELF_SEC_STRINGS / node_maybe_fp も削除した。
+
+## 2026-12-21 構造体メンバ合計の上限引き上げ
+
+- iwac-h-private の CI が deflate 節で失敗
+  (gunzip が訳せない)。原因は locale
+  (lconv) と deflate の構造体が同居する
+  gunzip の TU で構造体メンバ合計が
+  173個に達し、上限160を超えたこと。
+  iwac.h 縮小とは無関係で、main 側でも
+  同じ所で落ちていた。
+- メンバ表 (smem_*) の上限を160から224へ
+  引き上げ、--stats と容量レポートに
+  smem を足した。あわせて locale 節の
+  wc ELF に不足していた libc/getline.c を
+  追加した (wc 最新版差し替えの追随漏れ)。
+- 検証: test.sh 部分実行 (容量レポート /
+  圧縮 / diff / patch / tar / bignum / bc /
+  locale、依存で libc 節含む) PARTIAL PASS。
+  全体は CI で確認する。

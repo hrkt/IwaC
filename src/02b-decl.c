@@ -939,8 +939,8 @@ int parse_struct_def(void) {
                 }
             }
         }
-        if (nsmem >= 160) {
-            errmsg = "構造体のメンバが多すぎます (合計160まで)";
+        if (nsmem >= 224) {
+            errmsg = "構造体のメンバが多すぎます (合計224まで)";
             return -1;
         }
         int mi = nsmem++;

@@ -4092,6 +4092,7 @@ capline strings "$(capmax strings)" "$(capof cap_strs)"
 capline strbytes "$(capmax2 strings)" "$(capof cap_strpool)"
 capline typedefs "$(capmax typedefs)" "64"
 capline structs "$(capmax structs)" "32"
+capline smem "$(capmax smem)" "224"
 capline insts "$(capmax insts)" "$(capof cap_insts)"
 capline relocs "$(capmax relocs)" "$(capof cap_relocs)"
 capline dfaddr "$(capmax dfaddr)" "$(capof cap_dfaddr)"
@@ -8344,7 +8345,7 @@ LOCEOF
 run_qemu "$TMP/locale_test.bin" "$TMP/locale_test.log" grep 'ALL OK' 10
 grep -q 'ALL OK' "$TMP/locale_test.log" || fail "locale: 単体テストが失敗 ($(grep -a FAIL "$TMP/locale_test.log" | head -1))"
 echo "ok: locale: 単体テスト ($(grep -a 'ALL OK' "$TMP/locale_test.log" | head -1))"
-"$IWAC" -I libc userland/ports/wc/wc.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/wchar.c libc/stat.c libc/fmt_scaled.c libc/malloc.c libc/kosaba_io.c > "$TMP/locale_wc.elf" || fail "locale: wc が訳せない"
+"$IWAC" -I libc userland/ports/wc/wc.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/wchar.c libc/getline.c libc/stat.c libc/fmt_scaled.c libc/malloc.c libc/kosaba_io.c > "$TMP/locale_wc.elf" || fail "locale: wc が訳せない"
 [ "$(head -c 4 "$TMP/locale_wc.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "locale: wc の出力が ELF ではない"
 echo "ok: locale: wc の KosabaOS 向け ELF"
 
