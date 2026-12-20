@@ -108,12 +108,6 @@ static void ensure_init(void) {
     c_lconv.n_sep_by_space = CHAR_MAX;
     c_lconv.p_sign_posn = CHAR_MAX;
     c_lconv.n_sign_posn = CHAR_MAX;
-    c_lconv.int_p_cs_precedes = CHAR_MAX;
-    c_lconv.int_p_sep_by_space = CHAR_MAX;
-    c_lconv.int_n_cs_precedes = CHAR_MAX;
-    c_lconv.int_n_sep_by_space = CHAR_MAX;
-    c_lconv.int_p_sign_posn = CHAR_MAX;
-    c_lconv.int_n_sign_posn = CHAR_MAX;
     fill_def(&locale_defs[LOCALE_C], "C", "POSIX",
              0, 0, "US-ASCII", 1);
     locale_defs[LOCALE_C].codec = CODEC_ASCII;
