@@ -149,6 +149,41 @@ FILE *fopen(char *path, char *mode) {
     return NULL;
 }
 
+/* fdopen -- 既に開いている fd を FILE で包む (POSIX)。
+ * mode は fopen と同じ読み方で、fd の開き方とは
+ * 照合しない (割り切り)。失敗したら fd は閉じない。
+ * fclose で fd も閉じる。wc 最新版 (OpenBSD v1.32) の
+ * 移植で追加した。 */
+FILE *fdopen(int fd, char *mode) {
+    int i;
+    int flags;
+    file_init();
+    flags = 0;
+    if (mode[0] == 'r') {
+        flags = FILE_READ;
+    } else if (mode[0] == 'w' || mode[0] == 'a') {
+        flags = FILE_WRITE;
+    } else {
+        errno = EINVAL;
+        return NULL;
+    }
+    for (i = 1; mode[i] != 0; i++) {
+        if (mode[i] == '+')
+            flags = flags | FILE_READ | FILE_WRITE;
+    }
+    for (i = 0; i < NFILE; i++) {
+        if (!(__file_table[i].flags & FILE_OPEN)) {
+            __file_table[i].fd = fd;
+            __file_table[i].flags = FILE_OPEN | flags;
+            __file_table[i].pos = 0;
+            __file_table[i].len = 0;
+            return &__file_table[i];
+        }
+    }
+    errno = ENOMEM;
+    return NULL;
+}
+
 /* freopen -- fp を閉じて path で開き直す。
  * head が stdin をファイルに付け替える形。
  * 開けなければ fp は閉じたまま NULL を返す。 */

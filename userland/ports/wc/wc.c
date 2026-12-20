@@ -1,29 +1,29 @@
-/* wc.c -- OpenBSD wc の移植 (libc 段2/段3 の受け入れ確認)
+/* wc.c -- OpenBSD wc の移植
  *
- * 元は OpenBSD 4.6 の usr.bin/wc/wc.c
- * ($OpenBSD: wc.c,v 1.12 2008/06/19 18:29:06 otto Exp $)。
- * 下の著作権表示の条件で再配布する。
+ * 元は OpenBSD の usr.bin/wc/wc.c 最新版
+ * ($OpenBSD: wc.c,v 1.32 2024/09/11 03:57:14 guenther Exp $)。
+ * 取得元は OpenBSD 公式 cvsweb
+ * (https://cvsweb.openbsd.org/checkout/src/usr.bin/wc/wc.c?rev=1.32)、
+ * 取得日 2026-12-21。下の著作権表示の条件で再配布する。
+ * 以前は OpenBSD 4.6 (v1.12) の移植だったが、libc の
+ * ロケールが実体化したため最新版へ差し替えた。
  *
  * KosabaOS + IwaC libc への適応:
- *   - fstat は KosabaOS の syscall 64 の写し
- *   - sys/param.h / sys/file.h / util.h は
- *     libc の互換ヘッダで受ける
- *   - 連鎖代入、(void) キャスト、コンマ区切りの
- *     宣言、条件の中の代入は v75 で読めるように
- *     なったので、元の形に戻した
- *   - -m は今の OpenBSD 版に合わせて文字数を
- *     数える (libc のロケール、doc/locale-design.md)。
- *     元の版は -c と -m が同じバイト数だった。
- *     差分は dochar の区別と -m 専用の読み取り
- *     経路だけで、他は元の形のまま
+ *   - 本体は元の形のまま。不足していた fdopen は
+ *     libc (stdio.c) へ足した
+ *   - pledge は libc の受け口 (実体なし) で受ける
+ *   - fstat は KosabaOS の syscall 64 の写し。
+ *     sys/stat.h / util.h は libc の互換ヘッダで受ける
  *
  * ビルド例 (KosabaOS 用 ELF):
  *   iwac -I libc userland/ports/wc/wc.c libc/stdio.c libc/fmt_float.c libc/string.c
  *        libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c
- *        libc/getopt.c libc/locale.c libc/stat.c
- *        libc/fmt_scaled.c
+ *        libc/getopt.c libc/locale.c libc/wchar.c libc/getline.c
+ *        libc/stat.c libc/fmt_scaled.c libc/malloc.c
  *        libc/kosaba_io.c > wc.elf
  */
+
+/*	$OpenBSD: wc.c,v 1.32 2024/09/11 03:57:14 guenther Exp $	*/
 
 /*
  * Copyright (c) 1980, 1987, 1991, 1993
@@ -54,64 +54,64 @@
  * SUCH DAMAGE.
  */
 
-#include <sys/param.h>
 #include <sys/stat.h>
-#include <sys/file.h>
 
-#include <ctype.h>
-#include <err.h>
 #include <fcntl.h>
-#include <locale.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
+#include <locale.h>
+#include <ctype.h>
+#include <err.h>
 #include <unistd.h>
 #include <util.h>
 #include <wchar.h>
 #include <wctype.h>
 
-int64_t tlinect, twordct, tcharct;
+#define	_MAXBSIZE (64 * 1024)
 
-int doline, doword, dochar, dohuman;
+int64_t	tlinect, twordct, tcharct;
+int	doline, doword, dochar, humanchar, multibyte;
+int	rval;
+extern char *__progname;
 
-int rval;
+static void print_counts(int64_t, int64_t, int64_t, const char *);
+static void format_and_print(int64_t);
+static void cnt(const char *);
 
-void print_counts(int64_t, int64_t, int64_t, char *);
-
-void cnt(char *);
-
-int main(int argc, char *argv[])
+int
+main(int argc, char *argv[])
 {
 	int ch;
 
-	(void)setlocale(LC_ALL, "");
+	setlocale(LC_CTYPE, "");
 
-	while ((ch = getopt(argc, argv, "lhwcm")) != -1) {
-		switch ((char)ch) {
+	if (pledge("stdio rpath", NULL) == -1)
+		err(1, "pledge");
+
+	while ((ch = getopt(argc, argv, "lwchm")) != -1)
+		switch(ch) {
 		case 'l':
 			doline = 1;
-			break;
-		case 'h':
-			dohuman = 1;
 			break;
 		case 'w':
 			doword = 1;
 			break;
+		case 'm':
+			if (MB_CUR_MAX > 1)
+				multibyte = 1;
+			/* FALLTHROUGH */
 		case 'c':
 			dochar = 1;
 			break;
-		case 'm':
-			dochar = 2;
+		case 'h':
+			humanchar = 1;
 			break;
-		case '?':
 		default:
 			fprintf(stderr,
 			    "usage: %s [-c | -m] [-hlw] [file ...]\n",
 			    __progname);
-			exit(1);
+			return 1;
 		}
-	}
 	argv += optind;
 	argc -= optind;
 
@@ -124,105 +124,89 @@ int main(int argc, char *argv[])
 		doline = doword = dochar = 1;
 
 	if (!*argv) {
-		cnt((char *)NULL);
+		cnt(NULL);
 	} else {
 		int dototal = (argc > 1);
 
 		do {
 			cnt(*argv);
-		} while (*++argv);
+		} while(*++argv);
 
 		if (dototal)
 			print_counts(tlinect, twordct, tcharct, "total");
 	}
-	exit(rval);
+
+	return rval;
 }
 
-void cnt(char *file)
+static void
+cnt(const char *path)
 {
-	u_char *C;
+	static char *buf;
+	static size_t bufsz;
+	FILE *stream;
+	const char *file;
+	char *C;
+	wchar_t wc;
 	short gotsp;
-	int len;
+	ssize_t len;
 	int64_t linect, wordct, charct;
+	struct stat sbuf;
 	int fd;
-	u_char buf[MAXBSIZE];
 
 	linect = wordct = charct = 0;
+	stream = NULL;
 
-	if (file) {
-		fd = open(file, O_RDONLY, 0);
-		if (fd < 0) {
+	if (path != NULL) {
+		file = path;
+		if ((fd = open(file, O_RDONLY)) == -1) {
 			warn("%s", file);
 			rval = 1;
 			return;
 		}
-	} else {
+	} else  {
+		file = "(stdin)";
 		fd = STDIN_FILENO;
 	}
 
-	if (dochar == 2) {
-		/*
-		 * -m: count characters, not bytes, and
-		 * use iswspace for word boundaries (as
-		 * in current OpenBSD wc).  Invalid bytes
-		 * count as one character each so that
-		 * nothing is dropped.
-		 */
-		static u_char wbuf[MAXBSIZE + 4];
-		mbstate_t ps;
-		int carrylen = 0;
+	if (!multibyte) {
+		if (bufsz < _MAXBSIZE &&
+		    (buf = realloc(buf, _MAXBSIZE)) == NULL)
+			err(1, NULL);
 
-		memset(&ps, 0, sizeof(ps));
-		gotsp = 1;
-		while ((len = read(fd, buf, MAXBSIZE)) > 0) {
-			int total = carrylen + len;
-			int i = 0;
-			memcpy(wbuf, wbuf + MAXBSIZE + 4 - carrylen,
-			    carrylen);
-			memcpy(wbuf + carrylen, buf, len);
-			while (i < total) {
-				wchar_t wc;
-				size_t r = mbrtowc(&wc,
-				    (char *)wbuf + i, total - i, &ps);
-				if (r == (size_t)-2)
-					break;
-				if (r == (size_t)-1) {
-					wc = wbuf[i];
-					r = 1;
-				} else if (r == 0) {
-					r = 1;
+		/*
+		 * According to POSIX, a word is a "maximal string of
+		 * characters delimited by whitespace."  Nothing is said
+		 * about a character being printing or non-printing.
+		 */
+		if (doword) {
+			gotsp = 1;
+			while ((len = read(fd, buf, _MAXBSIZE)) > 0) {
+				charct += len;
+				for (C = buf; len--; ++C) {
+					if (isspace((unsigned char)*C)) {
+						gotsp = 1;
+						if (*C == '\n')
+							++linect;
+					} else if (gotsp) {
+						gotsp = 0;
+						++wordct;
+					}
 				}
-				++charct;
-				if (wc == '\n')
-					++linect;
-				if (iswspace(wc)) {
-					gotsp = 1;
-				} else if (gotsp) {
-					gotsp = 0;
-					++wordct;
-				}
-				i += (int)r;
 			}
-			carrylen = total - i;
-			memcpy(wbuf + MAXBSIZE + 4 - carrylen,
-			    wbuf + i, carrylen);
-			memset(&ps, 0, sizeof(ps));
+			if (len == -1) {
+				warn("%s", file);
+				rval = 1;
+			}
 		}
-		if (len == -1) {
-			warn("%s", file);
-			rval = 1;
-		}
-		/* incomplete sequence at EOF counts
-		 * as one character per byte */
-		charct += carrylen;
-	} else if (!doword) {
+
 		/*
 		 * Line counting is split out because it's a lot
 		 * faster to get lines than to get words, since
 		 * the word count requires some logic.
 		 */
-		if (doline) {
-			while ((len = read(fd, buf, MAXBSIZE)) > 0) {
+		else if (doline) {
+			while ((len = read(fd, buf, _MAXBSIZE)) > 0) {
 				charct += len;
 				for (C = buf; len--; ++C)
 					if (*C == '\n')
@@ -235,67 +219,71 @@ void cnt(char *file)
 		}
 
 		/*
-		 * If all we need is the number of characters,
-		 * and the file is a regular file, just stat
-		 * it.
+		 * If all we need is the number of characters and
+		 * it's a directory or a regular file, just stat
+		 * our handle.  We avoid testing for it not being
+		 * a special device in case someone adds a new type
+		 * of inode.
 		 */
 		else if (dochar) {
-			struct stat sb;
-
-			if (fstat(fd, &sb) == -1) {
+			if (fstat(fd, &sbuf)) {
 				warn("%s", file);
 				rval = 1;
-			} else if (S_ISREG(sb.st_mode)) {
-				charct = sb.st_size;
 			} else {
-				while ((len = read(fd, buf,
-				    MAXBSIZE)) > 0)
-					charct += len;
-				if (len == -1) {
-					warn("%s", file);
-					rval = 1;
-				}
-			}
-		}
-	} else {
-		/* Do it the hard way... */
-		gotsp = 1;
-		while ((len = read(fd, buf, MAXBSIZE)) > 0) {
-			/*
-			 * This loses in the presence of multi-byte
-			 * characters.  To do it right would require
-			 * a function to return a character while
-			 * knowing how many bytes it consumed.
-			 */
-			charct += len;
-			for (C = buf; len--; ++C) {
-				if (isspace(*C)) {
-					gotsp = 1;
-					if (*C == '\n')
-						++linect;
-				} else {
-					/*
-					 * This line implements the POSIX
-					 * spec, i.e. a word is a "maximal
-					 * string of characters delimited by
-					 * whitespace."  Notice nothing was
-					 * said about a character being
-					 * printing or non-printing.
-					 */
-					if (gotsp) {
-						gotsp = 0;
-						++wordct;
+				if (S_ISREG(sbuf.st_mode) || S_ISDIR(sbuf.st_mode))
+					charct = sbuf.st_size;
+				else {
+					while ((len = read(fd, buf, _MAXBSIZE)) > 0)
+						charct += len;
+					if (len == -1) {
+						warn("%s", file);
+						rval = 1;
 					}
 				}
 			}
 		}
-		if (len == -1) {
+	} else {
+		if (path == NULL)
+			stream = stdin;
+		else if ((stream = fdopen(fd, "r")) == NULL) {
+			warn("%s", file);
+			close(fd);
+			rval = 1;
+			return;
+		}
+
+		gotsp = 1;
+		while ((len = getline(&buf, &bufsz, stream)) > 0) {
+			const char *end = buf + len;
+
+			for (C = buf; C < end; C += len) {
+				++charct;
+				len = mbtowc(&wc, C, MB_CUR_MAX);
+				if (len == -1) {
+					mbtowc(NULL, NULL,
+					    MB_CUR_MAX);
+					len = 1;
+					wc = L'?';
+				} else if (len == 0)
+					len = 1;
+
+				if (iswspace(wc)) {
+					gotsp = 1;
+					if (wc == L'\n')
+						++linect;
+				} else if (gotsp) {
+					gotsp = 0;
+					++wordct;
+				}
+			}
+		}
+		if (ferror(stream)) {
 			warn("%s", file);
 			rval = 1;
 		}
 	}
 
-	print_counts(linect, wordct, charct, file);
+	print_counts(linect, wordct, charct, path);
 
 	/*
 	 * Don't bother checking doline, doword, or dochar -- speeds
@@ -305,30 +293,35 @@ void cnt(char *file)
 	twordct += wordct;
 	tcharct += charct;
 
-	if (close(fd) != 0) {
+	if ((stream == NULL ? close(fd) : fclose(stream)) != 0) {
 		warn("%s", file);
 		rval = 1;
 	}
 }
 
-void format_and_print(long long v)
+static void
+format_and_print(int64_t v)
 {
-	if (dohuman) {
-		char buf[FMT_SCALED_STRSIZE];
-		fmt_scaled(v, buf);
-		printf(" %7s", buf);
-	} else
+	if (humanchar) {
+		char result[FMT_SCALED_STRSIZE];
+
+		fmt_scaled((long long)v, result);
+		printf("%7s", result);
+	} else {
 		printf(" %7lld", v);
+	}
 }
 
-void print_counts(int64_t lines, int64_t words, int64_t chars, char *name)
+static void
+print_counts(int64_t lines, int64_t words, int64_t chars, const char *name)
 {
 	if (doline)
-		format_and_print((long long)lines);
+		format_and_print(lines);
 	if (doword)
-		format_and_print((long long)words);
+		format_and_print(words);
 	if (dochar)
-		format_and_print((long long)chars);
+		format_and_print(chars);
+
 	if (name)
 		printf(" %s\n", name);
 	else

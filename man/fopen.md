@@ -6,6 +6,7 @@
 #include <stdio.h>
 
 FILE *fopen(char *path, char *mode);
+FILE *fdopen(int fd, char *mode);
 int fclose(FILE *fp);
 size_t fread(void *ptr, size_t size, size_t nmemb, FILE *fp);
 size_t fwrite(void *ptr, size_t size, size_t nmemb, FILE *fp);
@@ -33,6 +34,9 @@ extern FILE *stdin, *stdout, *stderr;
 ## Description
 
 fopen は path のファイルを開いて FILE を返す。
+fdopen は既に開いている fd を FILE で包む。
+fclose で fd も閉じる。失敗したら fd は閉じない。
+mode と fd の開き方は照合しない (割り切り)。
 mode は "r" (読む)、"w" (作って書く。あれば
 空にする)、"a" (追記) のどれかで、末尾の "b" は
 受け付けて無視する。開ける FILE の数は同時に
