@@ -1,20 +1,29 @@
-/* cat.c -- OpenBSD cat の移植 (libc の受け入れ確認)
+/* cat.c -- OpenBSD cat の移植
  *
- * 元は OpenBSD 4.6 の bin/cat/cat.c
- * ($OpenBSD: cat.c,v 1.19 2007/07/17 jmc Exp $)。
- * 下の著作権表示の条件で再配布する。
+ * 元は OpenBSD の bin/cat/cat.c 最新版
+ * ($OpenBSD: cat.c,v 1.34 2022/02/09 01:58:57 cheloha Exp $)。
+ * 取得元は OpenBSD 公式 cvsweb
+ * (https://cvsweb.openbsd.org/checkout/src/bin/cat/cat.c?rev=1.34)、
+ * 取得日 2026-12-21。下の著作権表示の条件で再配布する。
+ * 以前は OpenBSD 4.6 (v1.19) の移植だったが、libc の
+ * ロケール・getline・fdopen 等が揃ったため最新版へ
+ * 差し替えた。
  *
  * KosabaOS + IwaC libc への適応:
- *   - sys/param.h は libc の互換ヘッダで受ける
- *     (MAX は関数マクロの代わりに同名の関数)
+ *   - 本体は元の形のまま
+ *   - pledge は libc の受け口 (実体なし) で受ける
+ *   - fstat は KosabaOS の syscall 64 の写し。
+ *     sys/stat.h は libc の互換ヘッダで受ける
  *
  * ビルド例 (KosabaOS 用 ELF):
  *   iwac -I libc userland/ports/cat/cat.c libc/stdio.c libc/fmt_float.c
- *        libc/string.c libc/stdlib.c libc/ctype.c
- *        libc/errno.c libc/err.c libc/getopt.c
- *        libc/locale.c libc/stat.c libc/malloc.c
- *        libc/kosaba_io.c > cat.elf
+ *        libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c
+ *        libc/err.c libc/getopt.c libc/locale.c libc/stat.c
+ *        libc/malloc.c libc/kosaba_io.c > cat.elf
  */
+
+/*	$OpenBSD: cat.c,v 1.34 2022/02/09 01:58:57 cheloha Exp $	*/
+/*	$NetBSD: cat.c,v 1.11 1995/09/07 06:12:54 jtc Exp $	*/
 
 /*
  * Copyright (c) 1989, 1993
@@ -48,40 +57,36 @@
  * SUCH DAMAGE.
  */
 
-#include <sys/param.h>
+#include <sys/types.h>
 #include <sys/stat.h>
 
 #include <ctype.h>
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-extern char *__progname;
+#define MAXIMUM(a, b)	(((a) > (b)) ? (a) : (b))
 
 int bflag, eflag, nflag, sflag, tflag, vflag;
-
 int rval;
 
-char *filename;
-
-void cook_args(char *argv[]);
-void cook_buf(FILE *);
-void raw_args(char *argv[]);
-void raw_cat(int);
+void cat_file(const char *);
+void cook_buf(FILE *, const char *);
+void raw_cat(int, const char *);
 
 int
 main(int argc, char *argv[])
 {
 	int ch;
 
-	setlocale(LC_ALL, "");
+	if (pledge("stdio rpath", NULL) == -1)
+		err(1, "pledge");
 
-	while ((ch = getopt(argc, argv, "benstuv")) != -1)
+	while ((ch = getopt(argc, argv, "benstuv")) != -1) {
 		switch (ch) {
 		case 'b':
 			bflag = nflag = 1;	/* -b implies -n */
@@ -99,61 +104,73 @@ main(int argc, char *argv[])
 			tflag = vflag = 1;	/* -t implies -v */
 			break;
 		case 'u':
-			setbuf(stdout, NULL);
+			setvbuf(stdout, NULL, _IONBF, 0);
 			break;
 		case 'v':
 			vflag = 1;
 			break;
 		default:
-			(void)fprintf(stderr,
-			    "usage: %s [-benstuv] [file ...]\n", __progname);
-			exit(1);
-			/* NOTREACHED */
+			fprintf(stderr, "usage: %s [-benstuv] [file ...]\n",
+			    getprogname());
+			return 1;
 		}
+	}
+	argc -= optind;
 	argv += optind;
 
-	if (bflag || eflag || nflag || sflag || tflag || vflag)
-		cook_args(argv);
-	else
-		raw_args(argv);
+	if (argc == 0) {
+		if (pledge("stdio", NULL) == -1)
+			err(1, "pledge");
 
+		cat_file(NULL);
+	} else {
+		for (; *argv != NULL; argv++)
+			cat_file(*argv);
+	}
 	if (fclose(stdout))
 		err(1, "stdout");
-	exit(rval);
-	/* NOTREACHED */
+	return rval;
 }
 
 void
-cook_args(char **argv)
+cat_file(const char *path)
 {
 	FILE *fp;
+	int fd;
 
-	fp = stdin;
-	filename = "stdin";
-	do {
-		if (*argv) {
-			if (!strcmp(*argv, "-"))
-				fp = stdin;
-			else if ((fp = fopen(*argv, "r")) == NULL) {
-				warn("%s", *argv);
+	if (bflag || eflag || nflag || sflag || tflag || vflag) {
+		if (path == NULL || strcmp(path, "-") == 0) {
+			cook_buf(stdin, "stdin");
+			clearerr(stdin);
+		} else {
+			if ((fp = fopen(path, "r")) == NULL) {
+				warn("%s", path);
 				rval = 1;
-				++argv;
-				continue;
+				return;
 			}
-			filename = *argv++;
+			cook_buf(fp, path);
+			fclose(fp);
 		}
-		cook_buf(fp);
-		if (fp == stdin)
-			clearerr(fp);
-		else
-			(void)fclose(fp);
-	} while (*argv);
+	} else {
+		if (path == NULL || strcmp(path, "-") == 0) {
+			raw_cat(STDIN_FILENO, "stdin");
+		} else {
+			if ((fd = open(path, O_RDONLY)) == -1) {
+				warn("%s", path);
+				rval = 1;
+				return;
+			}
+			raw_cat(fd, path);
+			close(fd);
+		}
+	}
 }
 
 void
-cook_buf(FILE *fp)
+cook_buf(FILE *fp, const char *filename)
 {
-	int ch, gobble, line, prev;
+	unsigned long long line;
+	int ch, gobble, prev;
 
 	line = gobble = 0;
 	for (prev = '\n'; (ch = getc(fp)) != EOF; prev = ch) {
@@ -166,10 +183,16 @@ cook_buf(FILE *fp)
 				} else
 					gobble = 0;
 			}
-			if (nflag && (!bflag || ch != '\n')) {
-				(void)fprintf(stdout, "%6d\t", ++line);
-				if (ferror(stdout))
-					break;
+			if (nflag) {
+				if (!bflag || ch != '\n') {
+					fprintf(stdout, "%6llu\t", ++line);
+					if (ferror(stdout))
+						break;
+				} else if (eflag) {
+					(void)fprintf(stdout, "%6s\t", "");
+					if (ferror(stdout))
+						break;
+				}
 			}
 		}
 		if (ch == '\n') {
@@ -208,32 +231,7 @@ cook_buf(FILE *fp)
 }
 
 void
-raw_args(char **argv)
-{
-	int fd;
-
-	fd = fileno(stdin);
-	filename = "stdin";
-	do {
-		if (*argv) {
-			if (!strcmp(*argv, "-"))
-				fd = fileno(stdin);
-			else if ((fd = open(*argv, O_RDONLY, 0)) < 0) {
-				warn("%s", *argv);
-				rval = 1;
-				++argv;
-				continue;
-			}
-			filename = *argv++;
-		}
-		raw_cat(fd);
-		if (fd != fileno(stdin))
-			(void)close(fd);
-	} while (*argv);
-}
-
-void
-raw_cat(int rfd)
+raw_cat(int rfd, const char *filename)
 {
 	int wfd;
 	ssize_t nr, nw, off;
@@ -243,18 +241,19 @@ raw_cat(int rfd)
 
 	wfd = fileno(stdout);
 	if (buf == NULL) {
-		if (fstat(wfd, &sbuf))
+		if (fstat(wfd, &sbuf) == -1)
 			err(1, "stdout");
-		bsize = MAX(sbuf.st_blksize, BUFSIZ);
+		bsize = MAXIMUM(sbuf.st_blksize, BUFSIZ);
 		if ((buf = malloc(bsize)) == NULL)
-			err(1, "malloc");
+			err(1, NULL);
 	}
-	while ((nr = read(rfd, buf, bsize)) != -1 && nr != 0)
-		for (off = 0; nr; nr -= nw, off += nw)
-			if ((nw = write(wfd, buf + off, (size_t)nr)) == 0 ||
-			     nw == -1)
+	while ((nr = read(rfd, buf, bsize)) != -1 && nr != 0) {
+		for (off = 0; nr; nr -= nw, off += nw) {
+			if ((nw = write(wfd, buf + off, nr)) == -1 || nw == 0)
 				err(1, "stdout");
-	if (nr < 0) {
+		}
+	}
+	if (nr == -1) {
 		warn("%s", filename);
 		rval = 1;
 	}

@@ -43,3 +43,9 @@ Nish=4)。Nish 内蔵の方は nikill で、素の
 raise、sig_take_pending、sys_signame、
 EINTR / ESRCH)。
 libc 0.5.0。
+
+## 版選択の記録
+
+対象は bin/kill の kill.c v1.15 (2025-04-24)
+。選んだ理由の明示的な記録は無い (推測: シグナル実装に合わせて当時取得した版)
+。シグナル 3 種のみは OS 側の制約。方針と棚卸しは doc/ports.md。

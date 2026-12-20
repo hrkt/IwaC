@@ -25,3 +25,8 @@ BSD ライセンスのまま。本体差分は無い。
 access / arc4random_buf 等の file.c、
 warnc / errc、sys/mount.h)。
 libc 0.7.0。
+
+## 版選択の記録
+
+対象は bin/rm の rm.c v1.45 (2025-04-20)。選んだ理由の明示的な記録は無い (推測: cp 束として当時取得した版)
+。-P の statfs の口は未解消。方針と棚卸しは doc/ports.md。

@@ -15,3 +15,8 @@ OpenBSD の true を元の形のまま持ってきたもの。
   libc/malloc.c libc/getline.c \
   libc/kosaba_io.c > true.elf
 ```
+
+## 版選択の記録
+
+対象は true.c v1.1 (2015-11-11)。選んだ理由の明示的な記録は無い。
+方針と棚卸しは doc/ports.md。

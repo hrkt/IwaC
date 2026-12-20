@@ -1,3 +1,11 @@
+## 2026-12-21: cat / head を最新版へ差し替え
+
+cat は OpenBSD bin/cat/cat.c v1.34、head は
+usr.bin/head/head.c v1.25 へ差し替えた。どちらも
+本体は無改変で、libc への追加は無かった。
+以前の head は v1.10 で、進捗記録等の rev 1.11 は
+誤りだった。版選択の記録は doc/ports.md。
+
 ## 2026-12-17: 終了ステータスが printf の戻り文字数になる不具合
 
 入口が kosaba_flush の前後で式評価の残り t1 を
@@ -91,7 +99,8 @@ MAX / MIN を関数マクロにした。
 
 ## 2026-12-15: head 移植
 
-OpenBSD の usr.bin/head/head.c (rev 1.11) を
+OpenBSD の usr.bin/head/head.c (v1.10。当時の記録の
+rev 1.11 は誤り) を
 userland/ports/head/head.c へ移植した。足りなかったのは
 libc の limits.h / strtol・strtoll / freopen /
 ERANGE と、言語の2点で、どちらも足して

@@ -53,3 +53,9 @@ iwac -I libc userland/ports/tail/tail.c \
   libc/getopt.c libc/locale.c libc/stat.c \
   libc/malloc.c libc/kosaba_io.c > tail.elf
 ```
+
+## 版選択の記録
+
+対象は usr.bin/tail 一式、tail.c v1.16 (2008)
+ ほか。新しい版 (rev 1.24、2022) は kqueue で複数ファイルを追う形で重いため時代の版を選んだ (記録あり)
+。kqueue の実体は無く、最新版への上げ直しはまだ重い。方針と棚卸しは doc/ports.md。
