@@ -7969,4 +7969,55 @@ echo "ok: deflate: ホスト gzip 相互運用 ($(tail -1 "$TMP/deflate_host.log
 [ "$(head -c 4 "$TMP/gunzip.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "deflate: gunzip の出力が ELF ではない"
 echo "ok: deflate: gzip / gunzip / zcat の KosabaOS 向け ELF"
 
+
+# --- diff 段0: 差分の核と薄いコマンド ---
+# 主成果物は核 (libc/diffseq.c)。核単体テストを
+# QEMU で回し、ホスト diff との相互運用は
+# test/diff-host.py で見る。diff コマンドは
+# 核の副産物として薄く、ELF が組めることだけ
+# ここで確かめる (実挙動は KosabaOS 側)。
+echo "== diff: 差分の核 =="
+cat > "$TMP/diff_memio.c" <<'DIFFEOF'
+static void uart_putc(int c) {
+    while ((*0x10000005 & 32) == 0) {
+    }
+    *0x10000000 = c;
+}
+long write(int fd, void *buf, unsigned long count) {
+    char *src;
+    long i;
+    src = buf;
+    if (fd == 1 || fd == 2) {
+        for (i = 0; i < count; i++)
+            uart_putc(src[i]);
+    }
+    return count;
+}
+long read(int fd, void *buf, unsigned long count) { return 0; }
+int open(char *path, int flags, ...) { return -1; }
+int close(int fd) { return 0; }
+long lseek(int fd, long offset, int whence) { return -1; }
+void _exit(int status) {
+    char *msg;
+    int i;
+    msg = "[exit ";
+    for (i = 0; msg[i] != 0; i++)
+        uart_putc(msg[i]);
+    uart_putc('0' + status);
+    uart_putc(']');
+    uart_putc(10);
+    while (1) {
+    }
+}
+DIFFEOF
+"$IWAC" --bare --caps big -I libc test/diffseq-test.c libc/diffseq.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c "$TMP/diff_memio.c" > "$TMP/diffseq_test.bin" || fail "diff: 核テストが訳せない"
+run_qemu "$TMP/diffseq_test.bin" "$TMP/diffseq_test.log" grep 'ALL OK' 10
+grep -q 'ALL OK' "$TMP/diffseq_test.log" || fail "diff: 核テストが失敗 ($(grep -a FAIL "$TMP/diffseq_test.log" | head -1))"
+echo "ok: diff: 核単体テスト ($(grep -a 'ALL OK' "$TMP/diffseq_test.log" | head -1))"
+python3 test/diff-host.py > "$TMP/diff_host.log" 2>&1 || fail "diff: ホスト diff 相互運用が失敗 ($(cat "$TMP/diff_host.log"))"
+echo "ok: diff: ホスト diff 相互運用 ($(tail -1 "$TMP/diff_host.log"))"
+"$IWAC" --caps big -I libc userland/own/diff/diff.c libc/diffseq.c libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/locale.c libc/stat.c libc/malloc.c libc/file.c libc/kosaba_io.c > "$TMP/diff.elf" || fail "diff: diff が訳せない"
+[ "$(head -c 4 "$TMP/diff.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "diff: diff の出力が ELF ではない"
+echo "ok: diff: diff の KosabaOS 向け ELF"
+
 echo "PASS"

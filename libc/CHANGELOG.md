@@ -6,6 +6,30 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.10.0 (2026-12-20)
+
+diff 段0 (核自作と薄いコマンド):
+
+- 主成果物は核そのもの。libc/diffseq.h /
+  libc/diffseq.c に Myers の線形空間版
+  (中央の蛇で分割) を置いた。ID 列2本を受けて
+  範囲演算の編集列を返し、FILE・malloc・errno・
+  グローバル状態に依存せず、作業領域は
+  呼び出し側供給。決定的で、編集列は最小
+- diff コマンドは副産物として
+  userland/own/diff へ薄く置いた。段0は
+  2ファイル比較、normal 既定、-u / -U、-q、
+  -a、-L、stdin、片方ディレクトリ、バイナリ
+  判定、末尾改行なし、終了ステータス 0/1/2。
+  再帰や context 形式は段1以降、厚い拡張は
+  BSD 系移植で試す対象とし、自作コマンドは
+  太らせない
+- 設計・実装はクリーンルーム
+  (doc/clean-room.md)。参照仕様とテスト
+  ケースは doc/diff-inventory.md、核単体
+  テストは test/diffseq-test.c、ホスト diff
+  との相互運用は test/diff-host.py
+
 ## 0.9.0 (2026-12-20)
 
 圧縮・伸長の段1 (固定 Huffman の圧縮):
