@@ -8424,4 +8424,131 @@ echo "ok: env: 単体テスト ($(grep -a 'ALL OK' "$TMP/env_test.log" | head -1
 [ "$(head -c 4 "$TMP/env.elf" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || fail "env: env コマンドの出力が ELF ではない"
 echo "ok: env: env / printenv の KosabaOS 向け ELF"
 
+# --- プリプロセッサ段0: 式の #if / #elif / #undef / 名前63文字 ---
+# 設計は doc/preproc-design.md。基準は C17 6.10.1 (条件付き
+# 取り込み) と 6.10.3.5 (#undef)。以下は仕様の節から導いた
+# ケースで、旧ビルド (単純形の #if のみ) では落ちる
+# BDB 1.85 の冒頭行の形 (30ファイルがここで止まっていた)
+"$IWAC" --bare '#if defined(LIBC_SCCS) && !defined(lint)
+putc(65);
+#else
+putc(66);
+#endif' > "$TMP/pp0a.bin"
+check_run "$TMP/pp0a.bin" B "pp段0: BDB冒頭行 (未定義側は else)"
+"$IWAC" --bare '#define LIBC_SCCS 1
+#if defined(LIBC_SCCS) && !defined(lint)
+putc(65);
+#else
+putc(66);
+#endif' > "$TMP/pp0b.bin"
+check_run "$TMP/pp0b.bin" A "pp段0: BDB冒頭行 (定義側は if)"
+# 式の各形: 演算と優先順位、defined、マクロ展開 (関数マクロ
+# 含む)、残った識別子は0、文字定数と各進数、unsigned 比較、
+# 三項と評価されない側の0除算
+"$IWAC" --bare '#define X 3
+#define V(x) ((x) + 1)
+#if X * 2 + 1 == 7 && (1 << 4) == 16
+putc(65);
+#else
+putc(88);
+#endif
+#if V(2) == 3 && defined X && !defined(Y)
+putc(66);
+#else
+putc(88);
+#endif
+#if UNDEF_NAME >= 4
+putc(88);
+#else
+putc(67);
+#endif
+#if 010 == 8 && 0x10 == 16 && 0b101 == 5
+putc(68);
+#else
+putc(88);
+#endif
+#if -1 < 1U
+putc(88);
+#else
+putc(69);
+#endif
+#if (1 ? 0 : 1 / 0) == 0 && !(0 && 1 / 0)
+putc(70);
+#else
+putc(88);
+#endif' > "$TMP/pp0c.bin"
+check_tail "$TMP/pp0c.bin" ABCDEF "pp段0: 式の #if の各形"
+# #elif の枝選びと、評価しない枝の式を読まないこと
+"$IWAC" --bare '#if 0
+putc(88);
+#elif 2 > 1
+putc(65);
+#else
+putc(88);
+#endif
+#if 1
+putc(66);
+#elif 1 / 0 +
+putc(88);
+#else
+putc(88);
+#endif
+#if 0
+#if 1 / 0 +
+putc(88);
+#endif
+#else
+putc(67);
+#endif' > "$TMP/pp0d.bin"
+check_tail "$TMP/pp0d.bin" ABC "pp段0: #elif と評価しない枝"
+# #undef: 再定義、未定義の #undef、定義済みマクロの取り消し
+"$IWAC" --bare '#define A 65
+#undef A
+#define A 66
+putc(A);
+#undef NOPE
+#undef __IWAC__
+#ifdef __IWAC__
+putc(88);
+#else
+putc(67);
+#endif' > "$TMP/pp0e.bin"
+check_tail "$TMP/pp0e.bin" BC "pp段0: #undef 後の再定義"
+# define / undef の繰り返しで枠が尽きない (上限256を超える回数)
+{ i=0; while [ $i -lt 300 ]; do echo "#define R $i"; echo "#undef R"; i=$((i + 1)); done;
+  echo "#define R 65"; echo "putc(R);"; } > "$TMP/pp0f.c"
+"$IWAC" --bare "$TMP/pp0f.c" > "$TMP/pp0f.bin"
+check_run "$TMP/pp0f.bin" A "pp段0: define/undef 300回 (枠の再利用)"
+# マクロ名63文字 (C17 5.2.4.1)。64文字はエラー
+LONG63=""; i=0; while [ $i -lt 63 ]; do LONG63="${LONG63}A"; i=$((i + 1)); done
+printf '#define %s 65\n#if defined(%s)\nputc(%s);\n#else\nputc(88);\n#endif\n' \
+    "$LONG63" "$LONG63" "$LONG63" > "$TMP/pp0g.c"
+"$IWAC" --bare "$TMP/pp0g.c" > "$TMP/pp0g.bin"
+check_run "$TMP/pp0g.bin" A "pp段0: マクロ名63文字"
+check_error "#define ${LONG63}A 65
+putc(65);" "pp段0: マクロ名64文字"
+# 同じ定義の再定義は字句の並びで見る (空白の違いは同じ)
+"$IWAC" --bare '#define F(x)  x + 1
+#define F(x) x+1
+putc(F(64));' > "$TMP/pp0h.bin"
+check_run "$TMP/pp0h.bin" A "pp段0: 同じ定義の再定義 (空白違い)"
+check_error '#define F(x) x + 1
+#define F(y) x + 1
+putc(65);' "pp段0: 引数が違う再定義"
+check_error '#if 1 / 0
+putc(65);
+#endif' "pp段0: 評価される側の0除算"
+check_error '#elif 1
+putc(65);' "pp段0: 対応の無い #elif"
+check_error '#if 0
+putc(88);
+#else
+putc(65);
+#elif 1
+putc(66);
+#endif' "pp段0: #else の後ろの #elif"
+check_error '#if sizeof(int)
+putc(65);
+#endif' "pp段0: #if の sizeof"
+
 echo "PASS"

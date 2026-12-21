@@ -128,7 +128,7 @@ static void print_stats(int src_len) {
     stats_line("insts", nasm);
     stats_line("relocs", obj_nreloc);
     stats_line("dfaddr", dfaddr_n);
-    stats_line("defs", ndef - ndef_base);
+    stats_line("defs", ndef_user);
     stats_line("labels", nlabels);
     stats_line("econ", necon);
     stats_line("sl", nsl);

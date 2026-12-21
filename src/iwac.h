@@ -592,6 +592,7 @@ int load_text(char *text);
 int load_include(char *path, char *buf, int cap);
 extern int ndef;
 extern int ndef_base;
+extern int ndef_user;
 extern char *exp_buf;
 extern int exp_len;
 int alloc_preproc_perm(void);

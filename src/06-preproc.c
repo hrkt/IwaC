@@ -1,54 +1,69 @@
 #include "iwac.h"
 
 /* ================================================================
- * 前処理 (v13 で #define、v18 で条件付きコンパイル)
+ * 前処理 (v13 で #define、v18 で条件付きコンパイル、
+ * プリプロセッサ段0で式の #if / #elif / #undef / 名前63文字)
  *
- * 行頭 (空白の後ろでもよい) の「#define 名前 置き換え」の行を
- * 読み取り、以降の文に出てくる「名前」を単語単位で置き換えた
- * 新しいソースを作る。parse は展開後のソースだけを見る。
- * 決め事 (計画で「実装するときに決める」と置いた点):
- *   - 置き換えは単語 (識別子) 単位。文字列の中と // コメントの
- *     中は置き換えない (C と同じ)
- *   - 置き換えた結果はもう一度走査しない (入れ子は展開しない)
- *   - 再定義はエラー。define は最大256個 (v50 で 16 から 64、v72 で 256 へ緩和)、
- *   置き換えは127文字まで
- *   - # で始まる行は #define / #ifdef / #ifndef / #else /
- *     #endif と #include (v51) だけ。それ以外はエラー
- * 条件付きコンパイル (v18):
- *   - #ifdef 名前 / #ifndef 名前 / #else / #endif。入れ子は
- *     32段まで。無効になった範囲の行は出力されず、その中の
- *     #define も登録されない (条件の指令だけは数える)
- *   - コンパイラが用意する定義済みマクロ: __IWAC__ は常に、
- *     __KOSABA__ は --kosaba のときに、どちらも 1 として
- *     定義済み。ターゲットでソースを切り替えるのに使う
+ * 行頭 (空白の後ろでもよい) の指令行を読み取り、マクロを
+ * 展開した新しいソースを作る。parse は展開後のソース
+ * だけを見る。設計は doc/preproc-design.md、基準は
+ * C17 6.10 系 (条件付き取り込み 6.10.1、マクロ置換
+ * 6.10.3、#undef 6.10.3.5)。
+ *   - 置き換えは単語 (識別子) 単位。文字列・文字・
+ *     コメントの中は置き換えない (C と同じ)
+ *   - 実引数は事前に展開し、置き換えた結果も再走査する
+ *     (関数マクロ。自己参照は印で止める)
+ *   - 同じ定義の再定義は許し、違う定義はエラー。
+ *     define は生きている利用者マクロで最大256個
+ *     (プロファイルによる)、名前は63文字まで
+ *     (C17 5.2.4.1)、置き換えは511文字まで
+ *   - # で始まる行は #define / #undef / #if / #ifdef /
+ *     #ifndef / #elif / #else / #endif / #include だけ。
+ *     それ以外は有効な範囲ではエラー、無効な範囲では
+ *     読み飛ばす
+ * 条件付きコンパイル:
+ *   - 入れ子は32段まで。無効になった範囲の行は出力
+ *     されず、その中の #define / #undef / #include も
+ *     効かない。無効範囲の #if / #elif の式は評価しない
+ *   - #if / #elif の式は defined の置き換え → マクロ
+ *     展開 → 残った識別子は0 → 整数の定数式の順で
+ *     評価する (下の評価器)
+ *   - 定義済みマクロ: __IWAC__ は常に、__KOSABA__ は
+ *     --kosaba のときに、どちらも 1。#undef もできる
  * #include (v51、設計は doc/include.md):
  *   - 行ループが #include に当たったら、ファイルを
  *     読んで同じ行ループを再帰で回し、出力をその場へ
  *     差し込む。#define の表は大域に1つなので境界を
  *     越えて共有され、#ifndef の guard がそのまま効く
  *   - 解決: "..." は取り込む側のファイルのディレクトリ
- *     を先に探し、無ければカレント。<...> はカレント
- *     のみ。入れ子は深さ8まで。取り込んだテキストの
- *     置き場 (inc_arena) は入れ子の深さぶん重ねて使う
- *   - ファイルの中で #ifdef の対応が閉じていない、
+ *     を先に探し、無ければカレント。<...> はカレントと
+ *     -I の経路。入れ子は深さ8まで
+ *   - ファイルの中で条件の対応が閉じていない、
  *     ブロックコメントが閉じていない場合はエラー
- * なお iwac 自身のソースは今もプリプロセッサ無しのままで、
- * これは「コンパイルされる側のプログラム」のための機能。
+ * なお iwac 自身のソースのプリプロセッサ行は
+ * #include "iwac.h" と guard のみで、これは移植コードを
+ * 受けるための機能 (doc/preproc-design.md の位置づけ)。
  * ================================================================ */
 
-static char *def_names;    /* cap_defs 行 x 32 (平らに確保、v65) */
+static char *def_names;    /* cap_defs 行 x 64 (平らに確保、v65。
+                            * 名前は63文字まで。C17 5.2.4.1 の
+                            * 翻訳限界に合わせた。段0) */
 static int *def_name_len;
 static char *def_text;     /* cap_defs 行 x 512 (平らに確保、v65) */
 static int *def_text_len;
 static int *def_nparams;   /* -1 = オブジェクト形式、0 以上 = 関数マクロの引数数 */
-static char *def_params;   /* cap_defs 行 x 8 引数 x 32 */
+static char *def_params;   /* cap_defs 行 x 8 引数 x 64 */
 static int *def_param_len; /* cap_defs 行 x 8 */
 static int *def_expanding; /* 再走査中の印 (自己参照を止める) */
+static int *def_alive;     /* 0 = #undef 済み、1 = 利用者、
+                            * 2 = 定義済みマクロ (段0) */
 static char *macro_args;     /* 深さ16 x 引数8 x 512 */
 static int *macro_arg_len;   /* 深さ16 x 引数8 */
 static char *macro_sub;      /* 深さ16 x 4096 */
-int ndef;
-int ndef_base;  /* 定義済みマクロの分 (上限の数え方から外す) */
+int ndef;       /* 使った枠の数 (死んだ枠を含む) */
+int ndef_base;  /* 定義済みマクロの分 */
+int ndef_user;  /* 生きている利用者マクロの数 (上限と
+                 * --stats の defs はこの数。段0) */
 
 char *exp_buf;  /* cap_src バイト (v65) */
 static char *inc_arena;  /* cap_inc バイト (v65)。宣言は
@@ -74,21 +89,23 @@ int alloc_preproc_perm(void) {
 
 int alloc_preproc_tables(void) {
     tmp_mark = xalloc_mark();
-    def_names = xalloc((long)cap_defs * 32);
+    def_names = xalloc((long)cap_defs * 64);
     def_name_len = (int *)xalloc((long)cap_defs * 4);
     def_text = xalloc((long)cap_defs * 512);
     def_text_len = (int *)xalloc((long)cap_defs * 4);
     def_nparams = (int *)xalloc((long)cap_defs * 4);
-    def_params = xalloc((long)cap_defs * 8 * 32);
+    def_params = xalloc((long)cap_defs * 8 * 64);
     def_param_len = (int *)xalloc((long)cap_defs * 8 * 4);
     def_expanding = (int *)xalloc((long)cap_defs * 4);
+    def_alive = (int *)xalloc((long)cap_defs * 4);
     inc_arena = xalloc(cap_inc);
     macro_args = xalloc(16 * 8 * 512);
     macro_arg_len = (int *)xalloc(16 * 8 * 4);
     macro_sub = xalloc(16 * 4096);
     if (!def_names || !def_name_len || !def_text ||
         !def_text_len || !def_nparams || !def_params ||
-        !def_param_len || !def_expanding || !inc_arena ||
+        !def_param_len || !def_expanding || !def_alive ||
+        !inc_arena ||
         !macro_args || !macro_arg_len || !macro_sub)
         return 0;
     int n = cap_defs - 2;
@@ -122,13 +139,14 @@ int alloc_preproc_tables(void) {
     return 1;
 }
 
-/* 名前 (場所と長さで渡す) の define があればその番号、無ければ -1 */
+/* 名前 (場所と長さで渡す) の define があればその番号、
+ * 無ければ -1。#undef 済みの枠は飛ばす (段0) */
 static int find_define(char *name, int len) {
     for (int i = 0; i < ndef; i++) {
-        if (def_name_len[i] != len)
+        if (!def_alive[i] || def_name_len[i] != len)
             continue;
         int j = 0;
-        while (j < len && def_names[i * 32 + j] == name[j])
+        while (j < len && def_names[i * 64 + j] == name[j])
             j++;
         if (j == len)
             return i;
@@ -136,46 +154,181 @@ static int find_define(char *name, int len) {
     return -1;
 }
 
-/* define を1つ登録する。重なり・上限・長さのエラーは
- * errmsg を置いて 0 を返す */
-static int add_define(char *name, int nlen, char *text, int tlen) {
-    if (nlen > 31) {
-        errmsg = "#define の名前が長すぎます";
-        return 0;
-    }
-    int dup = find_define(name, nlen);
-    if (dup >= 0) {
-        /* 同じ置き換えの再定義は許す (複数ファイルの
-         * 連結で同じヘッダが何度も入るため) */
-        if (def_text_len[dup] == tlen) {
-            int same = 1;
-            for (int k = 0; k < tlen; k++)
-                if (def_text[dup * 512 + k] != text[k])
-                    same = 0;
-            if (same)
-                return 2;
+/* 置き換えの字句の並びが同じか (C17 6.10.3 の再定義の
+ * 「同じ定義」の判定)。字句ごとに切り、空白の有無や
+ * 並びの違いは数えない。文字列・文字リテラルの中は
+ * そのまま比べる。コメントは空白として扱う */
+static char def_same_a[1024];
+static char def_same_b[1024];
+static int def_normalize(char *src, int len, char *out) {
+    int i = 0;
+    int n = 0;
+    while (i < len) {
+        char c = src[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            i++;
+            continue;
         }
-        errmsg = "#define の名前が重なっています";
-        return 0;
+        if (c == '/' && i + 1 < len && src[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < len && !(src[i] == '*' && src[i + 1] == '/'))
+                i++;
+            i += 2;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && src[i + 1] == '/')
+            break;
+        if (n > 0)
+            out[n++] = ' ';
+        if (c == '"' || c == '\'') {
+            out[n++] = c;
+            i++;
+            while (i < len && src[i] != c) {
+                if (src[i] == '\\' && i + 1 < len)
+                    out[n++] = src[i++];
+                out[n++] = src[i++];
+            }
+            if (i < len)
+                out[n++] = src[i++];
+            continue;
+        }
+        if (is_ident_char(c) || c == '.') {
+            while (i < len && (is_ident_char(src[i]) || src[i] == '.'))
+                out[n++] = src[i++];
+            continue;
+        }
+        /* 演算子は長い方から切る (++ と + + を分けるため) */
+        if (i + 2 < len &&
+            ((c == '<' && src[i + 1] == '<' && src[i + 2] == '=') ||
+             (c == '>' && src[i + 1] == '>' && src[i + 2] == '=') ||
+             (c == '.' && src[i + 1] == '.' && src[i + 2] == '.'))) {
+            out[n++] = src[i++];
+            out[n++] = src[i++];
+            out[n++] = src[i++];
+            continue;
+        }
+        if (i + 1 < len) {
+            char d = src[i + 1];
+            if ((c == '+' && (d == '+' || d == '=')) ||
+                (c == '-' && (d == '-' || d == '=' || d == '>')) ||
+                (c == '*' && d == '=') || (c == '/' && d == '=') ||
+                (c == '%' && d == '=') || (c == '&' && (d == '&' || d == '=')) ||
+                (c == '|' && (d == '|' || d == '=')) ||
+                (c == '^' && d == '=') ||
+                (c == '<' && (d == '<' || d == '=')) ||
+                (c == '>' && (d == '>' || d == '=')) ||
+                (c == '=' && d == '=') || (c == '!' && d == '=') ||
+                (c == '#' && d == '#')) {
+                out[n++] = src[i++];
+                out[n++] = src[i++];
+                continue;
+            }
+        }
+        out[n++] = src[i++];
     }
-    if (ndef - ndef_base >= cap_defs - 2) {
-        errmsg = def_big_msg;
+    out[n] = '\0';
+    return n;
+}
+
+static int def_text_same(int d, char *text, int tlen) {
+    int na = def_normalize(def_text + d * 512, def_text_len[d],
+                           def_same_a);
+    int nb = def_normalize(text, tlen, def_same_b);
+    if (na != nb)
+        return 0;
+    for (int k = 0; k < na; k++)
+        if (def_same_a[k] != def_same_b[k])
+            return 0;
+    return 1;
+}
+
+/* define を1つ登録する。nparams は -1 がオブジェクト
+ * 形式、0 以上が関数マクロの引数数。pnames は
+ * 8 行 x 64 の平らな並び、plens は各引数名の長さ。
+ * 重なり・上限・長さのエラーは errmsg を置いて 0 を返す。
+ * 同じ定義の再定義はそのまま 1 (複数ファイルの連結で
+ * 同じヘッダが何度も入るため)。違う定義の再定義は
+ * エラー (段0の決定。gcc は警告して置き換えるが、
+ * 黙って意味が変わる形は取らない) */
+static int add_define(char *name, int nlen, char *text, int tlen,
+                      int nparams, char *pnames, int *plens) {
+    if (nlen > 63) {
+        errmsg = "#define の名前が長すぎます";
         return 0;
     }
     if (tlen > 511) {
         errmsg = "#define の置き換えが長すぎます";
         return 0;
     }
-    int d = ndef++;
+    int dup = find_define(name, nlen);
+    if (dup >= 0) {
+        int same = def_nparams[dup] == nparams &&
+                   def_text_same(dup, text, tlen);
+        if (same && nparams > 0) {
+            for (int k = 0; k < nparams && same; k++) {
+                if (def_param_len[dup * 8 + k] != plens[k]) {
+                    same = 0;
+                    break;
+                }
+                for (int m = 0; m < plens[k]; m++)
+                    if (def_params[(dup * 8 + k) * 64 + m] !=
+                        pnames[k * 64 + m])
+                        same = 0;
+            }
+        }
+        if (same)
+            return 1;
+        errmsg = "#define の名前が重なっています";
+        return 0;
+    }
+    if (ndef_user >= cap_defs - 2) {
+        errmsg = def_big_msg;
+        return 0;
+    }
+    /* #undef で空いた枠があれば再利用する (段0)。
+     * define / undef を繰り返しても枠が尽きない */
+    int d = -1;
+    for (int i = 0; i < ndef; i++)
+        if (!def_alive[i]) {
+            d = i;
+            break;
+        }
+    if (d < 0) {
+        if (ndef >= cap_defs) {
+            errmsg = def_big_msg;
+            return 0;
+        }
+        d = ndef++;
+    }
     for (int k = 0; k < nlen; k++)
-        def_names[d * 32 + k] = name[k];
+        def_names[d * 64 + k] = name[k];
     def_name_len[d] = nlen;
     for (int k = 0; k < tlen; k++)
         def_text[d * 512 + k] = text[k];
     def_text_len[d] = tlen;
-    def_nparams[d] = -1;
+    def_nparams[d] = nparams;
+    for (int k = 0; k < nparams; k++) {
+        for (int m = 0; m < plens[k]; m++)
+            def_params[(d * 8 + k) * 64 + m] = pnames[k * 64 + m];
+        def_param_len[d * 8 + k] = plens[k];
+    }
     def_expanding[d] = 0;
+    def_alive[d] = 1;
+    ndef_user++;
     return 1;
+}
+
+/* #undef (C17 6.10.3.5、段0)。定義されていない名前は
+ * 何もしない。定義済みマクロも取り消せる (標準どおり。
+ * 段0の決定) */
+static void undef_define(char *name, int len) {
+    int d = find_define(name, len);
+    if (d < 0)
+        return;
+    if (def_alive[d] == 1)
+        ndef_user--;
+    def_alive[d] = 0;
+    def_expanding[d] = 0;
 }
 
 /* src の位置 p の単語が kw (長さ kwlen) と同じか。
@@ -192,6 +345,10 @@ static int kw_eq(char *src, int p, char *kw, int kwlen) {
 static int cond_on[32];
 static int cond_taken[32];
 static int cond_else[32];
+static char pp_pnames[8 * 64];  /* #define の引数名の一時置き */
+static int pp_plens_dummy[8];
+static int cond_parent[32];  /* 親の範囲が有効か (段0。
+                              * #elif の評価可否に使う) */
 static int cond_n;
 
 /* 全段を通して、いま有効な範囲の中にいるか */
@@ -365,7 +522,7 @@ static int expand_macro(int d, int nargs, int depth) {
                     continue;
                 int j = 0;
                 while (j < wlen &&
-                       def_params[(d * 8 + k) * 32 + j] == body[s + j])
+                       def_params[(d * 8 + k) * 64 + j] == body[s + j])
                     j++;
                 if (j == wlen)
                     pi = k;
@@ -376,6 +533,10 @@ static int expand_macro(int d, int nargs, int depth) {
             } else {
                 for (int k = s; k < i; k++)
                     out[olen++] = body[k];
+            }
+            if (olen > 4000) {
+                errmsg = "マクロの展開結果が長すぎます";
+                return 0;
             }
             continue;
         }
@@ -563,6 +724,681 @@ static int expand_fragment(char *src, int len, int depth) {
     return 1;
 }
 
+/* ================================================================
+ * #if / #elif の式の評価 (段0、C17 6.10.1)
+ *
+ * 順序は標準どおり: defined の置き換え → マクロ展開 →
+ * 残った識別子は 0 → 整数の定数式として評価。
+ * 演算は 64 ビット。符号付き/なしの混在は intmax_t /
+ * uintmax_t の規則に寄せ、片方が unsigned なら
+ * unsigned で比べる。あふれは回して警告しない
+ * (段0の決定)。2進リテラル (0b) は C23 の形だが
+ * 移植で出るので受ける (段0の決定)。
+ * && / || / ?: の評価されない側では 0 除算を
+ * エラーにしない (式の読み取りはする)。
+ * ================================================================ */
+
+static char pp_line[4096];   /* 指令行の残り (行継続を畳んだ形) */
+static int pp_line_len;
+static int pp_line_end;      /* src 上の行末の位置 */
+static char pp_stage[4096];  /* defined 置き換え後 */
+static char pp_final[4096];  /* マクロ展開後 */
+static char *pp_s;
+static int pp_i;
+static int pp_len;
+static int pp_err;
+static int pp_uns;           /* 直前に読んだ値が unsigned か */
+
+/* 指令行の残りを pp_line へ集める。行継続 (\\ + 改行) は
+ * 空白1つに畳む。ブロックコメントの中の改行は行の
+ * 終わりではない。// コメントの中の行継続はコメントを
+ * 続ける (翻訳フェーズ2の行のつなぎが先) */
+static int pp_collect(char *src, int j) {
+    int i = j;
+    int n = 0;
+    int state = 0;  /* 0 通常、1 ブロックコメント、2 行コメント、
+                     * 3 文字列、4 文字リテラル */
+    while (src[i] != '\0') {
+        char c = src[i];
+        if (c == '\\' && src[i + 1] == '\n') {
+            if (state == 0 || state == 1) {
+                if (n >= 4095) {
+                    errmsg = "#if の式が長すぎます";
+                    return 0;
+                }
+                pp_line[n++] = ' ';
+            }
+            i += 2;
+            continue;
+        }
+        if (c == '\n' && state != 1)
+            break;
+        if (n >= 4095) {
+            errmsg = "#if の式が長すぎます";
+            return 0;
+        }
+        if (state == 0) {
+            if (c == '/' && src[i + 1] == '*')
+                state = 1;
+            else if (c == '/' && src[i + 1] == '/')
+                state = 2;
+            else if (c == '"')
+                state = 3;
+            else if (c == '\'')
+                state = 4;
+            pp_line[n++] = c;
+            i++;
+        } else if (state == 1) {
+            if (c == '*' && src[i + 1] == '/') {
+                pp_line[n++] = c;
+                i++;
+                pp_line[n++] = src[i];
+                i++;
+                state = 0;
+            } else {
+                pp_line[n++] = c == '\n' ? ' ' : c;
+                i++;
+            }
+        } else if (state == 2) {
+            pp_line[n++] = c;
+            i++;
+        } else {
+            int q = state == 3 ? '"' : '\'';
+            pp_line[n++] = c;
+            i++;
+            if (c == '\\' && src[i] != '\0' && src[i] != '\n') {
+                pp_line[n++] = src[i];
+                i++;
+            } else if (c == q) {
+                state = 0;
+            }
+        }
+    }
+    pp_line[n] = '\0';
+    pp_line_len = n;
+    pp_line_end = i;
+    return 1;
+}
+
+/* pp_line からコメントを落とし、defined 名前 /
+ * defined(名前) を 1 / 0 に置き換えて pp_stage へ。
+ * defined の相手はマクロ展開しない (C17 6.10.1) */
+static int pp_defined_pass(void) {
+    int i = 0;
+    int n = 0;
+    while (i < pp_line_len) {
+        char c = pp_line[i];
+        if (c == '"' || c == '\'') {
+            pp_stage[n++] = c;
+            i++;
+            while (i < pp_line_len && pp_line[i] != c) {
+                if (pp_line[i] == '\\' && i + 1 < pp_line_len)
+                    pp_stage[n++] = pp_line[i++];
+                pp_stage[n++] = pp_line[i++];
+            }
+            if (i < pp_line_len)
+                pp_stage[n++] = pp_line[i++];
+            continue;
+        }
+        if (c == '/' && i + 1 < pp_line_len && pp_line[i + 1] == '/')
+            break;
+        if (c == '/' && i + 1 < pp_line_len && pp_line[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < pp_line_len &&
+                   !(pp_line[i] == '*' && pp_line[i + 1] == '/'))
+                i++;
+            i += 2;
+            pp_stage[n++] = ' ';
+            continue;
+        }
+        if (is_ident_start(c)) {
+            int s = i;
+            while (i < pp_line_len && is_ident_char(pp_line[i]))
+                i++;
+            int wlen = i - s;
+            if (wlen == 7 && kw_eq(pp_line, s, "defined", 7)) {
+                while (i < pp_line_len &&
+                       (pp_line[i] == ' ' || pp_line[i] == '\t'))
+                    i++;
+                int paren = 0;
+                if (i < pp_line_len && pp_line[i] == '(') {
+                    paren = 1;
+                    i++;
+                    while (i < pp_line_len &&
+                           (pp_line[i] == ' ' || pp_line[i] == '\t'))
+                        i++;
+                }
+                if (i >= pp_line_len || !is_ident_start(pp_line[i])) {
+                    errmsg = "defined には名前が必要です";
+                    return 0;
+                }
+                int ns = i;
+                while (i < pp_line_len && is_ident_char(pp_line[i]))
+                    i++;
+                int on = find_define(pp_line + ns, i - ns) >= 0;
+                while (i < pp_line_len &&
+                       (pp_line[i] == ' ' || pp_line[i] == '\t'))
+                    i++;
+                if (paren) {
+                    if (i >= pp_line_len || pp_line[i] != ')') {
+                        errmsg = "defined(名前) の ) がありません";
+                        return 0;
+                    }
+                    i++;
+                }
+                pp_stage[n++] = ' ';
+                pp_stage[n++] = on ? '1' : '0';
+                pp_stage[n++] = ' ';
+                continue;
+            }
+            for (int k = s; k < i; k++)
+                pp_stage[n++] = pp_line[k];
+            continue;
+        }
+        pp_stage[n++] = c;
+        i++;
+    }
+    pp_stage[n] = '\0';
+    return 1;
+}
+
+static void pp_skip(void) {
+    for (;;) {
+        while (pp_i < pp_len &&
+               (pp_s[pp_i] == ' ' || pp_s[pp_i] == '\t' ||
+                pp_s[pp_i] == '\r' || pp_s[pp_i] == '\n'))
+            pp_i++;
+        if (pp_i + 1 < pp_len && pp_s[pp_i] == '/' &&
+            pp_s[pp_i + 1] == '*') {
+            pp_i += 2;
+            while (pp_i + 1 < pp_len &&
+                   !(pp_s[pp_i] == '*' && pp_s[pp_i + 1] == '/'))
+                pp_i++;
+            pp_i += 2;
+            continue;
+        }
+        if (pp_i + 1 < pp_len && pp_s[pp_i] == '/' &&
+            pp_s[pp_i + 1] == '/') {
+            while (pp_i < pp_len && pp_s[pp_i] != '\n')
+                pp_i++;
+            continue;
+        }
+        break;
+    }
+}
+
+static int pp_peek(void) {
+    pp_skip();
+    if (pp_i >= pp_len)
+        return 0;
+    return pp_s[pp_i];
+}
+
+/* 2文字の演算子があれば食べて 1 */
+static int pp_op2(char a, char b) {
+    pp_skip();
+    if (pp_i + 1 < pp_len && pp_s[pp_i] == a && pp_s[pp_i + 1] == b) {
+        pp_i += 2;
+        return 1;
+    }
+    return 0;
+}
+
+static long pp_parse_cond(int eval);
+
+/* 整数リテラル (10進・8進・16進・2進、u/l 接尾辞) と
+ * 文字定数。あふれは 64 ビットで回す */
+static long pp_number(void) {
+    unsigned long v = 0;
+    int uns = 0;
+    if (pp_s[pp_i] == '\'') {
+        pp_i++;
+        if (pp_i >= pp_len || pp_s[pp_i] == '\'') {
+            pp_err = 1;
+            return 0;
+        }
+        while (pp_i < pp_len && pp_s[pp_i] != '\'') {
+            long ch;
+            if (pp_s[pp_i] == '\\') {
+                pp_i++;
+                if (pp_i >= pp_len) {
+                    pp_err = 1;
+                    return 0;
+                }
+                char e = pp_s[pp_i];
+                if (e == 'n') { ch = 10; pp_i++; }
+                else if (e == 't') { ch = 9; pp_i++; }
+                else if (e == 'r') { ch = 13; pp_i++; }
+                else if (e == 'a') { ch = 7; pp_i++; }
+                else if (e == 'b') { ch = 8; pp_i++; }
+                else if (e == 'f') { ch = 12; pp_i++; }
+                else if (e == 'v') { ch = 11; pp_i++; }
+                else if (e == 'x') {
+                    pp_i++;
+                    ch = 0;
+                    int any = 0;
+                    while (pp_i < pp_len) {
+                        char h = pp_s[pp_i];
+                        int d;
+                        if (h >= '0' && h <= '9') d = h - '0';
+                        else if (h >= 'a' && h <= 'f') d = h - 'a' + 10;
+                        else if (h >= 'A' && h <= 'F') d = h - 'A' + 10;
+                        else break;
+                        ch = ch * 16 + d;
+                        any = 1;
+                        pp_i++;
+                    }
+                    if (!any)
+                        pp_err = 1;
+                } else if (e >= '0' && e <= '7') {
+                    ch = 0;
+                    int cnt = 0;
+                    while (cnt < 3 && pp_i < pp_len &&
+                           pp_s[pp_i] >= '0' && pp_s[pp_i] <= '7') {
+                        ch = ch * 8 + (pp_s[pp_i] - '0');
+                        pp_i++;
+                        cnt++;
+                    }
+                } else {
+                    ch = e;
+                    pp_i++;
+                }
+            } else {
+                ch = (unsigned char)pp_s[pp_i];
+                pp_i++;
+            }
+            v = (v << 8) + (unsigned long)ch;
+        }
+        if (pp_i >= pp_len) {
+            pp_err = 1;
+            return 0;
+        }
+        pp_i++;
+        pp_uns = 0;
+        return (long)v;
+    }
+    if (pp_s[pp_i] == '0' && pp_i + 1 < pp_len &&
+        (pp_s[pp_i + 1] == 'x' || pp_s[pp_i + 1] == 'X')) {
+        pp_i += 2;
+        int any = 0;
+        while (pp_i < pp_len) {
+            char h = pp_s[pp_i];
+            int d;
+            if (h >= '0' && h <= '9') d = h - '0';
+            else if (h >= 'a' && h <= 'f') d = h - 'a' + 10;
+            else if (h >= 'A' && h <= 'F') d = h - 'A' + 10;
+            else break;
+            v = v * 16 + (unsigned long)d;
+            any = 1;
+            pp_i++;
+        }
+        if (!any)
+            pp_err = 1;
+    } else if (pp_s[pp_i] == '0' && pp_i + 1 < pp_len &&
+               (pp_s[pp_i + 1] == 'b' || pp_s[pp_i + 1] == 'B')) {
+        pp_i += 2;
+        int any = 0;
+        while (pp_i < pp_len &&
+               (pp_s[pp_i] == '0' || pp_s[pp_i] == '1')) {
+            v = v * 2 + (unsigned long)(pp_s[pp_i] - '0');
+            any = 1;
+            pp_i++;
+        }
+        if (!any)
+            pp_err = 1;
+    } else if (pp_s[pp_i] == '0') {
+        while (pp_i < pp_len && pp_s[pp_i] >= '0' &&
+               pp_s[pp_i] <= '7') {
+            v = v * 8 + (unsigned long)(pp_s[pp_i] - '0');
+            pp_i++;
+        }
+    } else {
+        while (pp_i < pp_len && pp_s[pp_i] >= '0' &&
+               pp_s[pp_i] <= '9') {
+            v = v * 10 + (unsigned long)(pp_s[pp_i] - '0');
+            pp_i++;
+        }
+    }
+    while (pp_i < pp_len) {
+        char c = pp_s[pp_i];
+        if (c == 'u' || c == 'U') {
+            uns = 1;
+            pp_i++;
+        } else if (c == 'l' || c == 'L') {
+            pp_i++;
+        } else
+            break;
+    }
+    if (pp_i < pp_len &&
+        (is_ident_char(pp_s[pp_i]) || pp_s[pp_i] == '.'))
+        pp_err = 1;
+    pp_uns = uns;
+    return (long)v;
+}
+
+static long pp_parse_primary(int eval) {
+    int c = pp_peek();
+    if (c == '(') {
+        pp_i++;
+        long v = pp_parse_cond(eval);
+        if (pp_peek() != ')') {
+            pp_err = 1;
+            return 0;
+        }
+        pp_i++;
+        return v;
+    }
+    if ((c >= '0' && c <= '9') || c == '\'')
+        return pp_number();
+    if (is_ident_start((char)c)) {
+        /* 展開後に残った識別子は 0 (C17 6.10.1)。
+         * sizeof もここに来て、後ろの ( で式の
+         * 読み取りエラーになる */
+        while (pp_i < pp_len && is_ident_char(pp_s[pp_i]))
+            pp_i++;
+        pp_uns = 0;
+        return 0;
+    }
+    pp_err = 1;
+    return 0;
+}
+
+static long pp_parse_unary(int eval) {
+    int c = pp_peek();
+    if (c == '!' || c == '~' || c == '-' || c == '+') {
+        pp_i++;
+        if (pp_i < pp_len && pp_s[pp_i] == c && (c == '+' || c == '-')) {
+            pp_err = 1;
+            return 0;
+        }
+        long v = pp_parse_unary(eval);
+        if (c == '!') {
+            pp_uns = 0;
+            return v == 0;
+        }
+        if (c == '~')
+            return ~v;
+        if (c == '-')
+            return -v;
+        return v;
+    }
+    return pp_parse_primary(eval);
+}
+
+static long pp_parse_mul(int eval) {
+    long v = pp_parse_unary(eval);
+    int u = pp_uns;
+    for (;;) {
+        int c = pp_peek();
+        if (c != '*' && c != '/' && c != '%')
+            break;
+        pp_i++;
+        long r = pp_parse_unary(eval);
+        int ru = pp_uns;
+        int both_u = u || ru;
+        if (c == '*') {
+            v = (long)((unsigned long)v * (unsigned long)r);
+        } else {
+            if (r == 0) {
+                if (eval)
+                    pp_err = 2;
+                v = 0;
+            } else if (both_u) {
+                if (c == '/')
+                    v = (long)((unsigned long)v / (unsigned long)r);
+                else
+                    v = (long)((unsigned long)v % (unsigned long)r);
+            } else if (v < 0 && (v << 1) == 0 && r == -1) {
+                v = c == '/' ? v : 0;
+            } else if (c == '/') {
+                v = v / r;
+            } else {
+                v = v % r;
+            }
+        }
+        u = both_u;
+    }
+    pp_uns = u;
+    return v;
+}
+
+static long pp_parse_add(int eval) {
+    long v = pp_parse_mul(eval);
+    int u = pp_uns;
+    for (;;) {
+        int c = pp_peek();
+        if (c != '+' && c != '-')
+            break;
+        pp_i++;
+        long r = pp_parse_mul(eval);
+        int ru = pp_uns;
+        if (c == '+')
+            v = (long)((unsigned long)v + (unsigned long)r);
+        else
+            v = (long)((unsigned long)v - (unsigned long)r);
+        u = u || ru;
+    }
+    pp_uns = u;
+    return v;
+}
+
+static long pp_parse_shift(int eval) {
+    long v = pp_parse_add(eval);
+    int u = pp_uns;
+    for (;;) {
+        int left;
+        if (pp_op2('<', '<'))
+            left = 1;
+        else if (pp_op2('>', '>'))
+            left = 0;
+        else
+            break;
+        long r = pp_parse_add(eval);
+        int n = (int)(r & 63);
+        if (left)
+            v = (long)((unsigned long)v << n);
+        else if (u)
+            v = (long)((unsigned long)v >> n);
+        else
+            v = v >> n;
+    }
+    pp_uns = u;
+    return v;
+}
+
+static long pp_parse_rel(int eval) {
+    long v = pp_parse_shift(eval);
+    int u = pp_uns;
+    for (;;) {
+        int op = 0;
+        if (pp_op2('<', '='))
+            op = 1;
+        else if (pp_op2('>', '='))
+            op = 2;
+        else if (pp_peek() == '<') {
+            pp_i++;
+            op = 3;
+        } else if (pp_peek() == '>') {
+            pp_i++;
+            op = 4;
+        } else
+            break;
+        long r = pp_parse_shift(eval);
+        int ru = pp_uns;
+        int res;
+        if (u || ru) {
+            unsigned long a = (unsigned long)v;
+            unsigned long b = (unsigned long)r;
+            if (op == 1) res = a <= b;
+            else if (op == 2) res = a >= b;
+            else if (op == 3) res = a < b;
+            else res = a > b;
+        } else {
+            if (op == 1) res = v <= r;
+            else if (op == 2) res = v >= r;
+            else if (op == 3) res = v < r;
+            else res = v > r;
+        }
+        v = res;
+        u = 0;
+    }
+    pp_uns = 0;
+    return v;
+}
+
+static long pp_parse_eq(int eval) {
+    long v = pp_parse_rel(eval);
+    for (;;) {
+        int op;
+        if (pp_op2('=', '='))
+            op = 1;
+        else if (pp_op2('!', '='))
+            op = 0;
+        else
+            break;
+        long r = pp_parse_rel(eval);
+        v = op ? (v == r) : (v != r);
+    }
+    pp_uns = 0;
+    return v;
+}
+
+static long pp_parse_bitand(int eval) {
+    long v = pp_parse_eq(eval);
+    int u = pp_uns;
+    for (;;) {
+        pp_skip();
+        if (pp_i >= pp_len || pp_s[pp_i] != '&' ||
+            (pp_i + 1 < pp_len && pp_s[pp_i + 1] == '&'))
+            break;
+        pp_i++;
+        long r = pp_parse_eq(eval);
+        int ru = pp_uns;
+        v = v & r;
+        u = u || ru;
+    }
+    pp_uns = u;
+    return v;
+}
+
+static long pp_parse_xor(int eval) {
+    long v = pp_parse_bitand(eval);
+    int u = pp_uns;
+    while (pp_peek() == '^') {
+        pp_i++;
+        long r = pp_parse_bitand(eval);
+        int ru = pp_uns;
+        v = v ^ r;
+        u = u || ru;
+    }
+    pp_uns = u;
+    return v;
+}
+
+static long pp_parse_bitor(int eval) {
+    long v = pp_parse_xor(eval);
+    int u = pp_uns;
+    for (;;) {
+        pp_skip();
+        if (pp_i >= pp_len || pp_s[pp_i] != '|' ||
+            (pp_i + 1 < pp_len && pp_s[pp_i + 1] == '|'))
+            break;
+        pp_i++;
+        long r = pp_parse_xor(eval);
+        int ru = pp_uns;
+        v = v | r;
+        u = u || ru;
+    }
+    pp_uns = u;
+    return v;
+}
+
+static long pp_parse_and(int eval) {
+    long v = pp_parse_bitor(eval);
+    while (pp_op2('&', '&')) {
+        long r = pp_parse_bitor(eval && v != 0);
+        v = (v != 0 && r != 0);
+    }
+    pp_uns = 0;
+    return v;
+}
+
+static long pp_parse_or(int eval) {
+    long v = pp_parse_and(eval);
+    while (pp_op2('|', '|')) {
+        long r = pp_parse_and(eval && v == 0);
+        v = (v != 0 || r != 0);
+    }
+    pp_uns = 0;
+    return v;
+}
+
+static long pp_parse_cond(int eval) {
+    long v = pp_parse_or(eval);
+    int u = pp_uns;
+    if (pp_peek() != '?') {
+        pp_uns = u;
+        return v;
+    }
+    pp_i++;
+    long a = pp_parse_cond(eval && v != 0);
+    int au = pp_uns;
+    if (pp_peek() != ':') {
+        pp_err = 1;
+        return 0;
+    }
+    pp_i++;
+    long b = pp_parse_cond(eval && v == 0);
+    int bu = pp_uns;
+    pp_uns = au || bu;
+    return v != 0 ? a : b;
+}
+
+/* src の位置 j から行末までの式を評価する。
+ * 結果 (0 か 1) を *result へ。成功したら 1。
+ * 行末の位置は pp_line_end に残る */
+static int eval_if_expr(char *src, int j, int *result) {
+    if (!pp_collect(src, j))
+        return 0;
+    if (!pp_defined_pass())
+        return 0;
+    /* マクロ展開: exp_buf へ書いて取り戻す
+     * (実引数の事前展開と同じ手口) */
+    int slen = 0;
+    while (pp_stage[slen] != '\0')
+        slen++;
+    int mark = exp_len;
+    if (!expand_fragment(pp_stage, slen, 0))
+        return 0;
+    int elen = exp_len - mark;
+    if (elen > 4095) {
+        exp_len = mark;
+        errmsg = "#if の式が長すぎます";
+        return 0;
+    }
+    for (int k = 0; k < elen; k++)
+        pp_final[k] = exp_buf[mark + k];
+    pp_final[elen] = '\0';
+    exp_len = mark;
+    pp_s = pp_final;
+    pp_i = 0;
+    pp_len = elen;
+    pp_err = 0;
+    pp_uns = 0;
+    long v = pp_parse_cond(1);
+    pp_skip();
+    if (pp_err == 2) {
+        errmsg = "#if の式で 0 除算しています";
+        return 0;
+    }
+    if (pp_err || pp_i != pp_len) {
+        errmsg = "#if の式が読めません";
+        return 0;
+    }
+    *result = v != 0;
+    return 1;
+}
+
 /* 前処理の本体: 1つのテキストを走査し、#define の展開と
  * #ifdef 等の枝選びをしながら exp_buf へ書く。#include は
  * do_include 経由でこの関数を再帰に呼ぶ。成功したら 1 */
@@ -585,81 +1421,78 @@ static int expand_text(char *src, char *dir, int depth) {
                 while (src[j] == ' ' || src[j] == '\t')
                     j++;
                 if (kw_eq(src, j, "if", 2)) {
-                    /* #if: 整数リテラルと defined(名前) の
-                     * 単純な形だけ (tail の #if 0 用) */
-                    j += 2;
-                    while (src[j] == ' ' || src[j] == '\t')
-                        j++;
-                    int negate = 0;
-                    if (src[j] == '!') {
-                        negate = 1;
-                        j++;
-                        while (src[j] == ' ' || src[j] == '\t')
-                            j++;
-                    }
-                    int on;
-                    if (kw_eq(src, j, "defined", 7)) {
-                        j += 7;
-                        while (src[j] == ' ' || src[j] == '\t')
-                            j++;
-                        if (src[j] == '(')
-                            j++;
-                        while (src[j] == ' ' || src[j] == '\t')
-                            j++;
-                        int ns = j;
-                        while (is_ident_char(src[j]))
-                            j++;
-                        on = find_define(src + ns, j - ns) >= 0;
-                    } else {
-                        long v = 0;
-                        int any = 0;
-                        while (src[j] >= '0' && src[j] <= '9') {
-                            v = v * 10 + (src[j] - '0');
-                            j++;
-                            any = 1;
-                        }
-                        if (!any) {
-                            errmsg = "#if は整数か defined(名前) で書きます";
+                    /* #if 式 (段0、C17 6.10.1)。親が無効な
+                     * 範囲では式を評価しない */
+                    int parent = cond_active();
+                    int on = 0;
+                    if (parent) {
+                        if (!eval_if_expr(src, j + 2, &on))
                             return 0;
-                        }
-                        on = v != 0;
+                        j = pp_line_end;
                     }
-                    if (negate)
-                        on = !on;
-                    on = cond_active() && on;
                     if (cond_n >= 32) {
                         errmsg = "#ifdef の入れ子が深すぎます";
                         return 0;
                     }
-                    cond_on[cond_n] = on;
-                    cond_taken[cond_n] = on;
+                    cond_parent[cond_n] = parent;
+                    cond_on[cond_n] = parent && on;
+                    cond_taken[cond_n] = parent && on;
                     cond_else[cond_n] = 0;
                     cond_n++;
                 } else if (kw_eq(src, j, "ifdef", 5) ||
                     kw_eq(src, j, "ifndef", 6)) {
                     int negate = kw_eq(src, j, "ifndef", 6);
-                    j += negate ? 6 : 5;
-                    while (src[j] == ' ' || src[j] == '\t')
-                        j++;
-                    if (!is_ident_start(src[j])) {
-                        errmsg = "#ifdef には名前が必要です";
-                        return 0;
+                    int parent = cond_active();
+                    int on = 0;
+                    if (parent) {
+                        j += negate ? 6 : 5;
+                        while (src[j] == ' ' || src[j] == '\t')
+                            j++;
+                        if (!is_ident_start(src[j])) {
+                            errmsg = "#ifdef には名前が必要です";
+                            return 0;
+                        }
+                        int ns = j;
+                        while (is_ident_char(src[j]))
+                            j++;
+                        on = find_define(src + ns, j - ns) >= 0;
+                        if (negate)
+                            on = !on;
                     }
-                    int ns = j;
-                    while (is_ident_char(src[j]))
-                        j++;
-                    int on = find_define(src + ns, j - ns) >= 0;
-                    if (negate)
-                        on = !on;
-                    on = cond_active() && on;
                     if (cond_n >= 32) {
                         errmsg = "#ifdef の入れ子が深すぎます";
                         return 0;
                     }
-                    cond_on[cond_n] = on;
-                    cond_taken[cond_n] = on;
+                    cond_parent[cond_n] = parent;
+                    cond_on[cond_n] = parent && on;
+                    cond_taken[cond_n] = parent && on;
                     cond_else[cond_n] = 0;
                     cond_n++;
+                } else if (kw_eq(src, j, "elif", 4)) {
+                    /* #elif 式 (段0)。親が有効で、まだ有効な
+                     * 枝が来ておらず、#else を見ていない
+                     * ときだけ式を評価する。それ以外は
+                     * 式を読まない (壊れていても止まらない) */
+                    if (cond_n == 0) {
+                        errmsg = "#elif に対応する #if がありません";
+                        return 0;
+                    }
+                    if (cond_else[cond_n - 1]) {
+                        errmsg = "#else の後ろに #elif は書けません";
+                        return 0;
+                    }
+                    int on = 0;
+                    if (cond_parent[cond_n - 1] &&
+                        !cond_taken[cond_n - 1]) {
+                        if (!eval_if_expr(src, j + 4, &on))
+                            return 0;
+                        j = pp_line_end;
+                        cond_on[cond_n - 1] = on;
+                        if (on)
+                            cond_taken[cond_n - 1] = 1;
+                    } else {
+                        cond_on[cond_n - 1] = 0;
+                    }
                 } else if (kw_eq(src, j, "else", 4)) {
                     if (cond_n == 0) {
                         errmsg = "#else に対応する #ifdef がありません";
@@ -670,9 +1503,9 @@ static int expand_text(char *src, char *dir, int depth) {
                         return 0;
                     }
                     cond_else[cond_n - 1] = 1;
-                    int parent = cond_n >= 2 ? cond_on[cond_n - 2] : 1;
                     cond_on[cond_n - 1] =
-                        parent && !cond_taken[cond_n - 1];
+                        cond_parent[cond_n - 1] &&
+                        !cond_taken[cond_n - 1];
                     cond_taken[cond_n - 1] = 1;
                 } else if (kw_eq(src, j, "endif", 5)) {
                     if (cond_n == 0) {
@@ -697,7 +1530,6 @@ static int expand_text(char *src, char *dir, int depth) {
                         /* 関数マクロ: 名前の直後の (引数, ...)
                          * (空白を挟むとオブジェクト形式) */
                         int nparams = -1;
-                        char pnames[8][32];
                         int plens[8];
                         if (src[j] == '(') {
                             nparams = 0;
@@ -721,12 +1553,13 @@ static int expand_text(char *src, char *dir, int depth) {
                                 while (is_ident_char(src[j]))
                                     j++;
                                 int plen = j - ps;
-                                if (plen > 31) {
+                                if (plen > 63) {
                                     errmsg = "#define の引数名が長すぎます";
                                     return 0;
                                 }
                                 for (int k = 0; k < plen; k++)
-                                    pnames[nparams][k] = src[ps + k];
+                                    pp_pnames[nparams * 64 + k] =
+                                        src[ps + k];
                                 plens[nparams] = plen;
                                 nparams++;
                                 while (src[j] == ' ' || src[j] == '\t')
@@ -749,6 +1582,7 @@ static int expand_text(char *src, char *dir, int depth) {
                          * 空白1つに畳んで集める */
                         char tbuf[512];
                         int tlen = 0;
+                        int tlong = 0;
                         while (src[j] != '\0' && src[j] != '\n') {
                             if (src[j] == '\\' && src[j + 1] == '\n') {
                                 if (tlen < 511)
@@ -758,25 +1592,38 @@ static int expand_text(char *src, char *dir, int depth) {
                             }
                             if (tlen < 511)
                                 tbuf[tlen++] = src[j];
+                            else if (src[j] != ' ' && src[j] != '\t' &&
+                                     src[j] != '\r')
+                                tlong = 1;
                             j++;
+                        }
+                        if (tlong) {
+                            errmsg = "#define の置き換えが長すぎます";
+                            return 0;
                         }
                         while (tlen > 0 && (tbuf[tlen - 1] == ' ' ||
                                             tbuf[tlen - 1] == '\t' ||
                                             tbuf[tlen - 1] == '\r'))
                             tlen--;
-                        int added = add_define(src + ns, nlen, tbuf, tlen);
-                        if (!added)
+                        if (!add_define(src + ns, nlen, tbuf, tlen,
+                                        nparams, pp_pnames, plens))
                             return 0;
-                        if (added == 1 && nparams >= 0) {
-                            int d = ndef - 1;
-                            def_nparams[d] = nparams;
-                            for (int k = 0; k < nparams; k++) {
-                                for (int m = 0; m < plens[k]; m++)
-                                    def_params[(d * 8 + k) * 32 + m] =
-                                        pnames[k][m];
-                                def_param_len[d * 8 + k] = plens[k];
-                            }
+                    }
+                } else if (kw_eq(src, j, "undef", 5)) {
+                    /* #undef 名前 (段0、C17 6.10.3.5)。
+                     * 有効な範囲の中だけ効く */
+                    if (cond_active()) {
+                        j += 5;
+                        while (src[j] == ' ' || src[j] == '\t')
+                            j++;
+                        if (!is_ident_start(src[j])) {
+                            errmsg = "#undef には名前が必要です";
+                            return 0;
                         }
+                        int ns = j;
+                        while (is_ident_char(src[j]))
+                            j++;
+                        undef_define(src + ns, j - ns);
                     }
                 } else if (kw_eq(src, j, "include", 7)) {
                     /* 有効な範囲の中の #include だけが
@@ -814,7 +1661,7 @@ static int expand_text(char *src, char *dir, int depth) {
                             return 0;
                     }
                 } else if (cond_active()) {
-                    errmsg = "# で始まる行は #define / #ifdef / #ifndef / #else / #endif / #include だけが使えます";
+                    errmsg = "# で始まる行は #define / #undef / #if / #ifdef / #ifndef / #elif / #else / #endif / #include だけが使えます";
                     return 0;
                 }
                 /* 指令行そのものは出力しない。行末まで進み、
@@ -1038,18 +1885,23 @@ static int expand_text(char *src, char *dir, int depth) {
  * ファイルのあるディレクトリ (#include の解決用) */
 int expand_defines(char *src, char *dir) {
     ndef = 0;
+    ndef_user = 0;
     exp_len = 0;
     exp_failed = 0;
     cond_n = 0;
     inc_used = 0;
     /* 定義済みマクロ (v18): __IWAC__ は常に、__KOSABA__ は
      * KosabaOS ターゲットのときに、1 として用意する */
-    if (!add_define("__IWAC__", 8, "1", 1))
+    if (!add_define("__IWAC__", 8, "1", 1, -1, pp_pnames, pp_plens_dummy))
         return 0;
-    if (target_kosaba && !add_define("__KOSABA__", 10, "1", 1))
+    if (target_kosaba &&
+        !add_define("__KOSABA__", 10, "1", 1, -1, pp_pnames, pp_plens_dummy))
         return 0;
-    /* 定義済みマクロは上限 (利用者分 64) の数に入れない */
+    /* 定義済みマクロは上限 (利用者分) の数に入れない */
     ndef_base = ndef;
+    for (int i = 0; i < ndef; i++)
+        def_alive[i] = 2;
+    ndef_user = 0;
     if (!expand_text(src, dir, 0))
         return 0;
     if (exp_failed) {
