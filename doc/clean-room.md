@@ -70,6 +70,9 @@ C 規格の版の並びは次のとおりである。
   N2176 を指す。
   参照先:
   https://www.open-std.org/JTC1/sc22/wg14/www/docs/n2176.pdf
+  (WG14 文書一覧:
+  https://www.open-std.org/JTC1/sc22/wg14/www/docs/PreAlbuquerque2017.htm
+  に N2176 として載っている)
 - 一律 C17 とする理由: 移植対象のコードは
   だいたい C11〜C17 の範囲にあり、前処理
   をはじめ参照する節は C17 で足りる。
