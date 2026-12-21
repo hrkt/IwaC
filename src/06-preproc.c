@@ -2,17 +2,22 @@
 
 /* ================================================================
  * 前処理 (v13 で #define、v18 で条件付きコンパイル、
- * プリプロセッサ段0で式の #if / #elif / #undef / 名前63文字)
+ * プリプロセッサ段0で式の #if / #elif / #undef / 名前63文字、
+ * 段1で文字列化 # と連結 ##)
  *
  * 行頭 (空白の後ろでもよい) の指令行を読み取り、マクロを
  * 展開した新しいソースを作る。parse は展開後のソース
  * だけを見る。設計は doc/preproc-design.md、基準は
  * C17 6.10 系 (条件付き取り込み 6.10.1、マクロ置換
- * 6.10.3、#undef 6.10.3.5)。
+ * 6.10.3、文字列化 6.10.3.2、連結 6.10.3.3、
+ * 再走査 6.10.3.4、#undef 6.10.3.5)。
  *   - 置き換えは単語 (識別子) 単位。文字列・文字・
  *     コメントの中は置き換えない (C と同じ)
  *   - 実引数は事前に展開し、置き換えた結果も再走査する
- *     (関数マクロ。自己参照は印で止める)
+ *     (関数マクロ。自己参照は印で止める)。ただし
+ *     文字列化 # と連結 ## の相手は展開前の実引数
+ *     (raw) を使う (C17 6.10.3.1) ので、実引数は
+ *     raw と展開済みの2組を持つ (段1)
  *   - 同じ定義の再定義は許し、違う定義はエラー。
  *     define は生きている利用者マクロで最大256個
  *     (プロファイルによる)、名前は63文字まで
@@ -57,8 +62,12 @@ static int *def_param_len; /* cap_defs 行 x 8 */
 static int *def_expanding; /* 再走査中の印 (自己参照を止める) */
 static int *def_alive;     /* 0 = #undef 済み、1 = 利用者、
                             * 2 = 定義済みマクロ (段0) */
-static char *macro_args;     /* 深さ16 x 引数8 x 512 */
+static char *macro_args;     /* 展開済み実引数。深さ16 x 引数8 x 512 */
 static int *macro_arg_len;   /* 深さ16 x 引数8 */
+static char *macro_raw;      /* 展開前 (raw) 実引数。文字列化と
+                              * 連結の相手はこちら (段1)。
+                              * 深さ16 x 引数8 x 512 */
+static int *macro_raw_len;   /* 深さ16 x 引数8 */
 static char *macro_sub;      /* 深さ16 x 4096 */
 int ndef;       /* 使った枠の数 (死んだ枠を含む) */
 int ndef_base;  /* 定義済みマクロの分 */
@@ -101,12 +110,15 @@ int alloc_preproc_tables(void) {
     inc_arena = xalloc(cap_inc);
     macro_args = xalloc(16 * 8 * 512);
     macro_arg_len = (int *)xalloc(16 * 8 * 4);
+    macro_raw = xalloc(16 * 8 * 512);
+    macro_raw_len = (int *)xalloc(16 * 8 * 4);
     macro_sub = xalloc(16 * 4096);
     if (!def_names || !def_name_len || !def_text ||
         !def_text_len || !def_nparams || !def_params ||
         !def_param_len || !def_expanding || !def_alive ||
         !inc_arena ||
-        !macro_args || !macro_arg_len || !macro_sub)
+        !macro_args || !macro_arg_len ||
+        !macro_raw || !macro_raw_len || !macro_sub)
         return 0;
     int n = cap_defs - 2;
     int i = 0;
@@ -242,6 +254,119 @@ static int def_text_same(int d, char *text, int tlen) {
     return 1;
 }
 
+/* 空白とコメントを読み飛ばす。コメントは空白1つと
+ * 同じ扱い (翻訳フェーズ3)。本体・raw 実引数の走査で
+ * 共通に使う (段1) */
+static int pp_skip_ws(char *src, int len, int i) {
+    for (;;) {
+        while (i < len && (src[i] == ' ' || src[i] == '\t' ||
+                           src[i] == '\r' || src[i] == '\n'))
+            i++;
+        if (i + 1 < len && src[i] == '/' && src[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < len && !(src[i] == '*' && src[i + 1] == '/'))
+                i++;
+            if (i + 1 < len)
+                i += 2;
+            else
+                i = len;
+            continue;
+        }
+        if (i + 1 < len && src[i] == '/' && src[i + 1] == '/') {
+            while (i < len && src[i] != '\n')
+                i++;
+            continue;
+        }
+        return i;
+    }
+}
+
+/* 置き換え本体の検査 (段1、C17 6.10.3.2 / 6.10.3.3):
+ * ## は本体の先頭・末尾に置けず、関数マクロの # の
+ * 後ろは引数名でなければならない。オブジェクト形式の
+ * # は文字列化ではないので検査しない。文字列・文字・
+ * コメントの中の # は数えない */
+static int def_body_check(char *text, int tlen, int nparams,
+                          char *pnames, int *plens) {
+    int i = 0;
+    int seen = 0;       /* 字句を1つでも見たか */
+    int last_paste = 0; /* 直前の字句が ## か */
+    int pending = 0;    /* # の後ろの引数名を待っているか */
+    for (;;) {
+        i = pp_skip_ws(text, tlen, i);
+        if (i >= tlen)
+            break;
+        int kind = 0;  /* 0 その他、1 識別子、2 #、3 ## */
+        int s = i;
+        char c = text[i];
+        if (c == '#' && i + 1 < tlen && text[i + 1] == '#') {
+            kind = 3;
+            i += 2;
+        } else if (c == '#') {
+            kind = 2;
+            i++;
+        } else if (c == '"' || c == '\'') {
+            i++;
+            while (i < tlen && text[i] != c) {
+                if (text[i] == '\\' && i + 1 < tlen)
+                    i++;
+                i++;
+            }
+            if (i < tlen)
+                i++;
+        } else if (is_ident_start(c)) {
+            kind = 1;
+            while (i < tlen && is_ident_char(text[i]))
+                i++;
+        } else {
+            i++;
+        }
+        if (pending) {
+            int ok = 0;
+            if (kind == 1) {
+                for (int k = 0; k < nparams && !ok; k++) {
+                    if (plens[k] != i - s)
+                        continue;
+                    int j = 0;
+                    while (j < i - s && pnames[k * 64 + j] == text[s + j])
+                        j++;
+                    if (j == i - s)
+                        ok = 1;
+                }
+            }
+            if (!ok) {
+                errmsg = "#define の # の後ろには引数名が必要です";
+                return 0;
+            }
+            pending = 0;
+            seen = 1;
+            last_paste = 0;
+            continue;
+        }
+        if (kind == 3) {
+            if (!seen || last_paste) {
+                errmsg = "#define の ## は置き換えの先頭・末尾・連続では書けません";
+                return 0;
+            }
+            last_paste = 1;
+            continue;
+        }
+        if (kind == 2 && nparams >= 0)
+            pending = 1;
+        seen = 1;
+        last_paste = 0;
+    }
+    if (pending) {
+        errmsg = "#define の # の後ろには引数名が必要です";
+        return 0;
+    }
+    if (last_paste) {
+        errmsg = "#define の ## は置き換えの先頭・末尾・連続では書けません";
+        return 0;
+    }
+    return 1;
+}
+
 /* define を1つ登録する。nparams は -1 がオブジェクト
  * 形式、0 以上が関数マクロの引数数。pnames は
  * 8 行 x 64 の平らな並び、plens は各引数名の長さ。
@@ -260,6 +385,8 @@ static int add_define(char *name, int nlen, char *text, int tlen,
         errmsg = "#define の置き換えが長すぎます";
         return 0;
     }
+    if (!def_body_check(text, tlen, nparams, pnames, plens))
+        return 0;
     int dup = find_define(name, nlen);
     if (dup >= 0) {
         int same = def_nparams[dup] == nparams &&
@@ -481,12 +608,155 @@ static int do_include(char *dir, int depth, int angled) {
 
 /* 関数マクロの展開 (設計は doc/function-macros.md)。
  * 実引数は置き換え前に展開し、結果も再走査する。
- * 深さごとに作業領域を持つ (入れ子で上書きしない) */
+ * 深さごとに作業領域を持つ (入れ子で上書きしない)。
+ * 文字列化 # と連結 ## (段1、C17 6.10.3.2 / 6.10.3.3)
+ * の相手は展開前の実引数 (raw) を使う (6.10.3.1)。
+ * 通常の引数出現には展開済みを使う */
 
 static int expand_fragment(char *src, int len, int depth);
 
-/* 置き換え結果を組み立てて再走査する。
- * args は展開済みの実引数 (nargs 個) */
+/* 置き換え結果の組み立て先。組み立て中は再帰しない
+ * (再走査は組み立てが終わってから) ので、大域に1組
+ * 持てば足りる。書き足すたびに上限を見る (段1。
+ * 文字列化で結果が伸びる分も含める) */
+static char *sub_out;
+static int sub_len;
+static int sub_failed;
+
+static void sub_ch(char c) {
+    if (sub_len >= 4095) {
+        sub_failed = 1;
+        return;
+    }
+    sub_out[sub_len++] = c;
+}
+
+static void sub_str(char *src, int len) {
+    for (int k = 0; k < len; k++)
+        sub_ch(src[k]);
+}
+
+/* 本体の単語が引数名ならその番号、無ければ -1 */
+static int param_index(int d, int nargs, char *body, int s, int wlen) {
+    for (int k = 0; k < nargs; k++) {
+        if (def_param_len[d * 8 + k] != wlen)
+            continue;
+        int j = 0;
+        while (j < wlen &&
+               def_params[(d * 8 + k) * 64 + j] == body[s + j])
+            j++;
+        if (j == wlen)
+            return k;
+    }
+    return -1;
+}
+
+/* raw 実引数を、連結の相手として組み立て先へ書く
+ * (C17 6.10.3.3)。前後の空白・コメントは落とし、
+ * 中のコメントは空白1つに畳む。字句が何も無ければ
+ * placemarker 相当で何も書かず 0 を返す */
+static int sub_raw(int depth, int pi) {
+    char *raw = macro_raw + (depth * 8 + pi) * 512;
+    int len = macro_raw_len[depth * 8 + pi];
+    int i = 0;
+    int started = 0;
+    int pending = 0;
+    while (i < len) {
+        int j = pp_skip_ws(raw, len, i);
+        if (j > i) {
+            if (started)
+                pending = 1;
+            i = j;
+            continue;
+        }
+        if (pending) {
+            sub_ch(' ');
+            pending = 0;
+        }
+        char c = raw[i];
+        if (c == '"' || c == '\'') {
+            sub_ch(c);
+            i++;
+            while (i < len && raw[i] != c) {
+                if (raw[i] == '\\' && i + 1 < len)
+                    sub_ch(raw[i++]);
+                sub_ch(raw[i++]);
+            }
+            if (i < len)
+                sub_ch(raw[i++]);
+        } else {
+            sub_ch(c);
+            i++;
+        }
+        started = 1;
+    }
+    return started;
+}
+
+/* raw 実引数を文字列化して書く (C17 6.10.3.2)。
+ * 前後の空白は落とし、中の空白・コメントの並びは
+ * 空白1つに畳み、" と \ はエスケープする。文字列・
+ * 文字リテラルの中の空白はそのまま残す */
+static void sub_stringize(int depth, int pi) {
+    char *raw = macro_raw + (depth * 8 + pi) * 512;
+    int len = macro_raw_len[depth * 8 + pi];
+    int i = 0;
+    int started = 0;
+    int pending = 0;
+    sub_ch('"');
+    while (i < len) {
+        int j = pp_skip_ws(raw, len, i);
+        if (j > i) {
+            if (started)
+                pending = 1;
+            i = j;
+            continue;
+        }
+        if (pending) {
+            sub_ch(' ');
+            pending = 0;
+        }
+        char c = raw[i];
+        if (c == '"' || c == '\'') {
+            /* リテラルは中身ごと、" と \ を逃がして書く。
+             * 中の空白は畳まない */
+            if (c == '"')
+                sub_ch('\\');
+            sub_ch(c);
+            i++;
+            while (i < len && raw[i] != c) {
+                if (raw[i] == '"' || raw[i] == '\\')
+                    sub_ch('\\');
+                sub_ch(raw[i]);
+                if (raw[i] == '\\' && i + 1 < len) {
+                    i++;
+                    if (raw[i] == '"' || raw[i] == '\\')
+                        sub_ch('\\');
+                    sub_ch(raw[i]);
+                }
+                i++;
+            }
+            if (i < len) {
+                if (c == '"')
+                    sub_ch('\\');
+                sub_ch(c);
+                i++;
+            }
+        } else {
+            if (c == '\\')
+                sub_ch('\\');
+            sub_ch(c);
+            i++;
+        }
+        started = 1;
+    }
+    sub_ch('"');
+}
+
+/* 置き換え結果を組み立てて再走査する (C17 6.10.3.4)。
+ * 評価の順序は標準どおり: # と ## の相手は raw、
+ * 通常の引数出現は展開済み、連結の結果は再走査で
+ * マクロになれば展開される */
 static int expand_macro(int d, int nargs, int depth) {
     if (depth >= 16) {
         errmsg = "マクロの入れ子が深すぎます";
@@ -494,61 +764,99 @@ static int expand_macro(int d, int nargs, int depth) {
     }
     char *body = def_text + d * 512;
     int blen = def_text_len[d];
-    char *out = macro_sub + depth * 4096;
-    int olen = 0;
+    sub_out = macro_sub + depth * 4096;
+    sub_len = 0;
+    sub_failed = 0;
     int i = 0;
+    int paste_next = 0;  /* 直前が ## で、次の字句を貼る */
+    int left_empty = 0;  /* ## の左の引数が空 (placemarker) */
     while (i < blen) {
         char c = body[i];
+        int j = pp_skip_ws(body, blen, i);
+        if (j > i) {
+            /* 空白・コメントは空白1つ。## の直後は落とす */
+            if (!paste_next)
+                sub_ch(' ');
+            i = j;
+            continue;
+        }
+        if (c == '#' && i + 1 < blen && body[i + 1] == '#') {
+            /* 連結 (6.10.3.3): 左の字句の後ろの空白を
+             * 落として右の字句を貼る。左が空引数なら、
+             * その前の区切りは残す (placemarker) */
+            if (!left_empty) {
+                while (sub_len > 0 && sub_out[sub_len - 1] == ' ')
+                    sub_len--;
+            }
+            paste_next = 1;
+            left_empty = 0;
+            i += 2;
+            continue;
+        }
+        if (c == '#' && def_nparams[d] >= 0) {
+            /* 文字列化 (6.10.3.2)。相手が引数名なのは
+             * 登録時に検査済み */
+            i = pp_skip_ws(body, blen, i + 1);
+            int s = i;
+            while (i < blen && is_ident_char(body[i]))
+                i++;
+            int pi = param_index(d, nargs, body, s, i - s);
+            sub_stringize(depth, pi);
+            paste_next = 0;
+            left_empty = 0;
+            continue;
+        }
         if (c == '"' || c == '\'') {
-            out[olen++] = c;
+            sub_ch(c);
             i++;
             while (i < blen && body[i] != c) {
                 if (body[i] == '\\' && i + 1 < blen)
-                    out[olen++] = body[i++];
-                out[olen++] = body[i++];
+                    sub_ch(body[i++]);
+                sub_ch(body[i++]);
             }
             if (i < blen)
-                out[olen++] = body[i++];
+                sub_ch(body[i++]);
+            paste_next = 0;
+            left_empty = 0;
             continue;
         }
         if (is_ident_start(c)) {
             int s = i;
             while (i < blen && is_ident_char(body[i]))
                 i++;
-            int wlen = i - s;
-            int pi = -1;
-            for (int k = 0; k < nargs; k++) {
-                if (def_param_len[d * 8 + k] != wlen)
-                    continue;
-                int j = 0;
-                while (j < wlen &&
-                       def_params[(d * 8 + k) * 64 + j] == body[s + j])
-                    j++;
-                if (j == wlen)
-                    pi = k;
-            }
+            int pi = param_index(d, nargs, body, s, i - s);
             if (pi >= 0) {
-                for (int k = 0; k < macro_arg_len[depth * 8 + pi]; k++)
-                    out[olen++] = macro_args[(depth * 8 + pi) * 512 + k];
+                /* ## の両側の引数は raw、それ以外は
+                 * 展開済み (6.10.3.1) */
+                int k = pp_skip_ws(body, blen, i);
+                int adjacent = paste_next ||
+                    (k + 1 < blen && body[k] == '#' &&
+                     body[k + 1] == '#');
+                if (adjacent)
+                    left_empty = !sub_raw(depth, pi);
+                else {
+                    sub_str(macro_args + (depth * 8 + pi) * 512,
+                            macro_arg_len[depth * 8 + pi]);
+                    left_empty = 0;
+                }
             } else {
-                for (int k = s; k < i; k++)
-                    out[olen++] = body[k];
+                sub_str(body + s, i - s);
+                left_empty = 0;
             }
-            if (olen > 4000) {
-                errmsg = "マクロの展開結果が長すぎます";
-                return 0;
-            }
+            paste_next = 0;
             continue;
         }
-        out[olen++] = c;
+        sub_ch(c);
         i++;
-        if (olen > 4000) {
-            errmsg = "マクロの展開結果が長すぎます";
-            return 0;
-        }
+        paste_next = 0;
+        left_empty = 0;
+    }
+    if (sub_failed) {
+        errmsg = "マクロの展開結果が長すぎます";
+        return 0;
     }
     def_expanding[d] = 1;
-    int ok = expand_fragment(out, olen, depth + 1);
+    int ok = expand_fragment(sub_out, sub_len, depth + 1);
     def_expanding[d] = 0;
     return ok;
 }
@@ -656,8 +964,8 @@ static int expand_fragment(char *src, int len, int depth) {
                         return 0;
                     }
                     for (int k = 0; k < alen; k++)
-                        macro_args[(depth * 8 + nargs) * 512 + k] = src[astart + k];
-                    macro_arg_len[depth * 8 + nargs] = alen;
+                        macro_raw[(depth * 8 + nargs) * 512 + k] = src[astart + k];
+                    macro_raw_len[depth * 8 + nargs] = alen;
                     nargs++;
                     astart = j + 1;
                 }
@@ -675,7 +983,7 @@ static int expand_fragment(char *src, int len, int depth) {
                 if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r')
                     only_space = 0;
             }
-            if (!(nargs == 0 && only_space)) {
+            if (!(nargs == 0 && only_space && def_nparams[d] == 0)) {
                 if (nargs >= 8) {
                     errmsg = "マクロの実引数が多すぎます";
                     return 0;
@@ -685,8 +993,8 @@ static int expand_fragment(char *src, int len, int depth) {
                     return 0;
                 }
                 for (int k = 0; k < last_len; k++)
-                    macro_args[(depth * 8 + nargs) * 512 + k] = src[astart + k];
-                macro_arg_len[depth * 8 + nargs] = last_len;
+                    macro_raw[(depth * 8 + nargs) * 512 + k] = src[astart + k];
+                macro_raw_len[depth * 8 + nargs] = last_len;
                 nargs++;
             }
             if (nargs != def_nparams[d]) {
@@ -695,14 +1003,14 @@ static int expand_fragment(char *src, int len, int depth) {
             }
             i = j + 1;
             /* 実引数を先に展開する: exp_buf へ書いて
-             * 取り戻す形 (展開結果を引数の置き場へ) */
+             * 取り戻す形 (展開結果を展開済みの置き場へ。
+             * raw は文字列化・連結用にそのまま残す、段1) */
             for (int k = 0; k < nargs; k++) {
                 int mark = exp_len;
-                char raw[512];
-                int rlen = macro_arg_len[depth * 8 + k];
-                for (int m = 0; m < rlen; m++)
-                    raw[m] = macro_args[(depth * 8 + k) * 512 + m];
-                if (!expand_fragment(raw, rlen, depth + 1))
+                int rlen = macro_raw_len[depth * 8 + k];
+                if (!expand_fragment(
+                        macro_raw + (depth * 8 + k) * 512,
+                        rlen, depth + 1))
                     return 0;
                 int elen = exp_len - mark;
                 if (elen > 511) {

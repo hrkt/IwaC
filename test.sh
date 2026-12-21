@@ -8551,4 +8551,66 @@ check_error '#if sizeof(int)
 putc(65);
 #endif' "pp段0: #if の sizeof"
 
+# --- プリプロセッサ段1: 文字列化 # と連結 ## ---
+# 設計は doc/preproc-design.md。基準は C17 6.10.3.2
+# (文字列化) と 6.10.3.3 (連結)、相手は raw 実引数
+# (6.10.3.1)。以下は仕様の節から導いたケースで、
+# 旧ビルド (# と ## をそのまま出す) では落ちる
+# 文字列化: 空白の畳み、raw が使われること (S(N) は
+# "N" で、展開してから文字列化する XSTR(N) は "65")
+"$IWAC" --bare '#define S(x) #x
+#define XSTR(x) S(x)
+#define N 65
+char *a = S(  hello   world );
+char *b = S(N);
+char *c = XSTR(N);
+putc(a[0]); putc(a[5]); putc(a[6]);
+putc(b[0]); putc(c[0]); putc(c[1]);' > "$TMP/pp1a.bin"
+check_tail "$TMP/pp1a.bin" 'h wN65' "pp段1: 文字列化の空白畳みと raw"
+# 文字列化: " と \ のエスケープ、リテラル中の空白は
+# 残る、コメントは空白1つ、空引数は ""
+"$IWAC" --bare '#define S(x) #x
+char *s = S("a  b" /*c*/ 65);
+char *t = S(a /*c*/   b);
+char *u = S();
+putc(s[0] == 34 ? 65 : 88);
+putc(s[1]);
+putc(s[4]);
+putc(s[5] == 34 ? 66 : 88);
+putc(t[0]); putc(t[1]); putc(t[2]);
+putc(u[0] == 0 ? 67 : 88);' > "$TMP/pp1b.bin"
+check_tail "$TMP/pp1b.bin" 'AabBa bC' "pp段1: 文字列化のエスケープとコメントと空引数"
+# 連結: 識別子・数値を作る、結果の再走査でマクロに
+# なる、空引数との連結 (placemarker)、オブジェクト
+# 形式の ##、コメントを挟んだ ##
+"$IWAC" --bare '#define CAT(a,b) a##b
+#define CAT2(a,b) a /*c*/ ## /*d*/ b
+#define AB 66
+#define OBJ a##b
+#define ab 67
+int CAT(he,llo) = 65;
+putc(hello);
+putc(CAT(A,B));
+putc(OBJ);
+putc(CAT(6,8));
+putc(CAT(,69));
+putc(CAT(70,));
+putc(CAT2(7,1));' > "$TMP/pp1c.bin"
+check_tail "$TMP/pp1c.bin" 'ABCDEFG' "pp段1: 連結と再走査と空引数"
+# 連結の相手は raw: X は Y に展開されるが、CAT(X,Y) は
+# XY になって 65。展開済みを使うと YY になって落ちる
+"$IWAC" --bare '#define CAT(a,b) a##b
+#define X Y
+#define XY 65
+putc(CAT(X,Y));' > "$TMP/pp1d.bin"
+check_run "$TMP/pp1d.bin" A "pp段1: 連結は raw 実引数"
+check_error '#define F(x) #y
+putc(F(1));' "pp段1: # の後ろが引数名でない"
+check_error '#define F(x) ##x
+putc(F(1));' "pp段1: 本体先頭の ##"
+check_error '#define F(x) x##
+putc(F(1));' "pp段1: 本体末尾の ##"
+check_error '#define F ##x
+putc(65);' "pp段1: オブジェクト形式の先頭の ##"
+
 echo "PASS"
