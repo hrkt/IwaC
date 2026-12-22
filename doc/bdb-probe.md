@@ -192,3 +192,21 @@ typedef の重複 (`typedef unsigned short u_int16_t;`
 弾かれる) まで進んだ。rec_close.c も sys/uio.h を
 越えて同じ所まで来ている。次の壁は上の一覧の
 2 (typedef 重複と型の幅) である。
+
+## 2026-12-23 readv / writev の syscall 化
+
+本人の「カーネル側に伝えて実装して」を受けて
+KosabaOS 側がシステムコール readv = 68 /
+writev = 69 を実装した (OS 0.4.0、
+KosabaOS main 790e022)。libc 側も差し替えた。
+
+- libc/uio.c は検証 (EINVAL の区別) を残し、
+  libc/kosaba_io.c の kosaba_readv /
+  kosaba_writev を 1 回呼ぶ形。原子性は
+  パイプ合計 4096 バイト以下とコンソール
+  出力で保証 (詳細は man readv、libc 0.18.0)
+- 旧カーネルへのフォールバックは入れない
+  判断。原子性の約束が黙って消えない単純さを
+  取った
+- BDB の壁の位置は変わらない (次は typedef
+  重複と型の幅)

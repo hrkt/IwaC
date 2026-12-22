@@ -8725,29 +8725,48 @@ int main(void) {
 EOF
 "$IWAC" --bare "$TMP/bdb_signed.c" > "$TMP/bdb_signed.bin" || fail "BDB段1: __signed が訳せない"
 check_tail "$TMP/bdb_signed.bin" ABCDE "BDB段1: __signed の各形"
-# readv / writev: fd の相手はこのファイル内の
-# メモリバッファ (read / write の代用)。
-# 長さ0のバッファ、EOF での停止、EINVAL、個数0
+# readv / writev: 実体はシステムコール 68 / 69
+# (libc/kosaba_io.c の kosaba_readv / kosaba_writev)。
+# ここでは相手をメモリバッファで差し替え、
+# uio.c の検証と「1 回だけ呼ぶ」形を見る。
+# 長さ0のバッファ、EOF、EINVAL で呼ばないこと、
+# 個数0、EINTR の写し
 cat > "$TMP/bdb_uio.c" <<'EOF'
 #include <sys/uio.h>
 #include <errno.h>
 static char data[64];
 static long dlen;
 static long dpos;
-long read(int fd, void *buf, unsigned long count) {
-    char *d; long n; long i;
-    d = buf; n = dlen - dpos;
-    if (n > (long)count) n = count;
-    for (i = 0; i < n; i++) d[i] = data[dpos + i];
-    dpos = dpos + n;
-    return n;
+static int calls;
+long kosaba_readv(int fd, void *iov, int iovcnt) {
+    struct iovec *v; long done; int i;
+    calls = calls + 1;
+    if (fd == 99) { errno = EINTR; return -1; }
+    v = iov; done = 0;
+    for (i = 0; i < iovcnt; i++) {
+        char *d; long n; long j;
+        d = v[i].iov_base; n = dlen - dpos;
+        if (n > (long)v[i].iov_len) n = v[i].iov_len;
+        for (j = 0; j < n; j++) d[j] = data[dpos + j];
+        dpos = dpos + n; done = done + n;
+        if (n < (long)v[i].iov_len) break;
+    }
+    return done;
 }
-long write(int fd, void *buf, unsigned long count) {
-    char *s; long i;
-    s = buf;
-    for (i = 0; i < (long)count; i++) data[dlen + i] = s[i];
-    dlen = dlen + count;
-    return count;
+long kosaba_writev(int fd, void *iov, int iovcnt) {
+    struct iovec *v; long done; int i;
+    calls = calls + 1;
+    if (fd == 99) { errno = EINTR; return -1; }
+    v = iov; done = 0;
+    for (i = 0; i < iovcnt; i++) {
+        char *src; long j;
+        src = v[i].iov_base;
+        for (j = 0; j < (long)v[i].iov_len; j++)
+            data[dlen + j] = src[j];
+        dlen = dlen + v[i].iov_len;
+        done = done + v[i].iov_len;
+    }
+    return done;
 }
 int main(void) {
     struct iovec v[3];
@@ -8762,11 +8781,13 @@ int main(void) {
     putc(readv(3, v, 2) == 4 ? 66 : 88);
     putc(a[0]); putc(a[2]); putc(b[0]);
     putc(writev(3, v, -1) == -1 && errno == EINVAL ? 67 : 88);
+    putc(calls == 2 ? 69 : 88);
     putc(readv(3, v, 0) == 0 ? 68 : 88);
+    putc(writev(99, v, 1) == -1 && errno == EINTR ? 70 : 88);
     return 0;
 }
 EOF
 "$IWAC" --bare -I libc "$TMP/bdb_uio.c" libc/uio.c > "$TMP/bdb_uio.bin" || fail "BDB段1: readv/writev が訳せない"
-check_tail "$TMP/bdb_uio.bin" ABACDCD "BDB段1: readv / writev"
+check_tail "$TMP/bdb_uio.bin" ABACDCEDF "BDB段1: readv / writev"
 
 echo "PASS"

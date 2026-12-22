@@ -3444,3 +3444,18 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
 - 検証: test.sh「BDB 段1」節を追加し PASS。
   BDB 31ファイル再実測では全部が次の壁
   typedef 重複まで進んだ (通過 0/31)。
+
+## 2026-12-23 readv / writev の syscall 化
+
+- 本人の「カーネル側に伝えて実装して」で
+  KosabaOS 側にシステムコール readv = 68 /
+  writev = 69 が入り (OS 0.4.0、main 790e022)、
+  libc 側を差し替えた。
+- libc/uio.c は uio_total の検証を残して
+  kosaba_readv / kosaba_writev (kosaba_io.c) を
+  1 回呼ぶ形。-4 は EINTR、それ以外の負は EIO。
+  原子性はパイプ合計 4096 バイト以下と
+  コンソール出力で保証、man readv を更新。
+- 旧カーネルへのフォールバックは無し
+  (-1 / EIO)。振る舞い変更なので libc は
+  0.17.0 → 0.18.0。

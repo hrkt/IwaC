@@ -32,4 +32,14 @@ int kosaba_job_run_argv(char *path, char **argv);
  * (job_wait = 22) */
 int kosaba_job_wait(int job);
 
+/* 分散・集合入出力 (readv = 68 / writev = 69)。
+ * libc/uio.c の相手で、検証は uio.c 側が済ませて
+ * 1 回だけ呼ぶ。iov は struct iovec の配列
+ * (sys/uio.h、16 バイト: base + len 各 8 バイト)
+ * を指すが、ここでは型を持ち込まず void * で受ける。
+ * 戻り値は合計バイト数、失敗は -1 と errno
+ * (-4 は EINTR、それ以外の負は EIO) */
+long kosaba_readv(int fd, void *iov, int iovcnt);
+long kosaba_writev(int fd, void *iov, int iovcnt);
+
 #endif

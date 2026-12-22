@@ -5,6 +5,8 @@
  *   read   -> 5
  *   write  -> 10 (fd 1/2 は OS がコンソールへ
  *             振り分ける。stderr 設計段1)
+ *   readv  -> 68 / writev -> 69 (libc/uio.c の相手。
+ *             カーネルが 1 回でまとめて処理する)
  *   open   -> 4 (O_CREAT のときは create の 9)
  *   close  -> 6
  *   lseek  -> 17
@@ -72,6 +74,40 @@ long write(int fd, void *buf, size_t count) {
     }
     if (n < 0)
         errno = EIO;
+    return n;
+}
+
+/* readv / writev の実体 (syscall 68 / 69)。
+ * 検証は libc/uio.c 側。ここは -4 を EINTR、
+ * それ以外の負を EIO に写すだけ (read / write
+ * と同じ写し方)。旧カーネルでは 68 / 69 が
+ * 未定義で -1 になる。フォールバックは無い
+ * (判断は libc/uio.c と man readv) */
+long kosaba_readv(int fd, void *iov, int iovcnt) {
+    long n;
+    n = syscall3(68, fd, iov, iovcnt);
+    if (n == -4) {
+        errno = EINTR;
+        return -1;
+    }
+    if (n < 0) {
+        errno = EIO;
+        return -1;
+    }
+    return n;
+}
+
+long kosaba_writev(int fd, void *iov, int iovcnt) {
+    long n;
+    n = syscall3(69, fd, iov, iovcnt);
+    if (n == -4) {
+        errno = EINTR;
+        return -1;
+    }
+    if (n < 0) {
+        errno = EIO;
+        return -1;
+    }
     return n;
 }
 
