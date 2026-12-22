@@ -2968,12 +2968,18 @@ int is_ptr_ahead(void) {
  * 単語が型でなければ 0 を返す */
 /* 型を表す言葉かどうか (v16 で語彙を増やした: long /
  * unsigned / signed / short。型そのものは従来どおり
- * 読み捨てるが、宣言の形として受け付ける) */
+ * 読み捨てるが、宣言の形として受け付ける)。
+ * __signed / __signed__ は C17 には無い GNU/BSD 拡張で、
+ * signed と同じ扱いで受ける (Berkeley DB 1.85 の
+ * db.h の typedef __signed char int8_t; が入口。
+ * 拡張の振る舞いの自前実装は doc/clean-room.md の
+ * 「GNU 拡張と GPL の関係」の線引き内) */
 int is_type_word(void) {
     return ident_is("void") || ident_is("char") ||
            ident_is("int") || ident_is("long") ||
            ident_is("short") || ident_is("unsigned") ||
-           ident_is("signed") ||
+           ident_is("signed") || ident_is("__signed") ||
+           ident_is("__signed__") ||
            ident_is("int16") || ident_is("uint16") ||
            ident_is("int32") || ident_is("uint32") ||
            ident_is("int64") || ident_is("uint64") ||

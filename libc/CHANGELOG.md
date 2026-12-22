@@ -6,6 +6,18 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.17.0 (2026-12-22)
+
+Berkeley DB 1.85 までの最初の一個
+(doc/bdb-probe.md):
+
+- sys/uio.h と readv / writev を追加。
+  実体は libc/uio.c で read / write の
+  繰り返し。原子性は約束しない割り切り
+  (man readv)。使うプログラムはレシピに
+  libc/uio.c を足すこと
+- limits.h に IOV_MAX (1024) を追加
+
 ## 0.16.0 (2026-12-21)
 
 環境変数 段0・段1 の IwaC 側

@@ -75,3 +75,4 @@ fmt_scaled、string、ctype、open/read/write。
 - [head.md](head.md) — head コマンド
 - [getenv.md](getenv.md) — getenv 一族と environ
 - [env.md](env.md) — env / printenv コマンド (自前実装)
+- [readv.md](readv.md) — readv / writev

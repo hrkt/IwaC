@@ -29,5 +29,6 @@
 #define ULLONG_MAX ULONG_MAX
 #define _POSIX2_LINE_MAX 2048
 #define PATH_MAX 1024
+#define IOV_MAX 1024
 
 #endif

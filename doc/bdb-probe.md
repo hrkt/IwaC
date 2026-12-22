@@ -1,6 +1,8 @@
 # Berkeley DB 1.85 コンパイル実測メモ
 
-取組候補。実装はまだで、着手は本人の合図から。
+取組候補。2026-12-22 に本人の「最初の一個
+やってみよう」で壁1 (__signed と sys/uio.h)
+から着手した。
 
 2026-12-21 に、Berkeley DB が iwac でコンパイル
 できるかを実測した記録。iwac は origin/main
@@ -168,3 +170,25 @@ src/ だけで 427 ファイル・6,523,008 バイト・
   #undef) → 言語の小物 → K&R 定義の ANSI 化
   (機械的書き換え) → libc の口 (uio、mmap
   書き戻し、fsync、ftruncate)。
+
+## 2026-12-22 壁1の実装と再実測
+
+プリプロセッサ段0〜2入り (89c6aef) の再実測では、
+30ファイルが db.h の `typedef __signed char int8_t;`、
+1ファイル (rec_close.c) が sys/uio.h の不在で
+止まっていた。最初の一個として両方を入れた。
+
+- `__signed` / `__signed__` を signed と同じ扱いで
+  受ける (GNU/BSD 拡張。doc/clean-room.md の
+  「GNU 拡張と GPL の関係」の線引き内)
+- libc に sys/uio.h と readv / writev を追加
+  (libc/uio.c、read / write の繰り返し。
+  原子性は約束しない。man readv、libc 0.17.0)
+
+再実測 (同じ31ファイル、`--elf --caps big`):
+通過はまだ 0/31 だが、31ファイル全部が次の壁
+typedef の重複 (`typedef unsigned short u_int16_t;`
+が libc sys/types.h の既存 typedef と違う型として
+弾かれる) まで進んだ。rec_close.c も sys/uio.h を
+越えて同じ所まで来ている。次の壁は上の一覧の
+2 (typedef 重複と型の幅) である。

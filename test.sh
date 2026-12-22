@@ -8705,4 +8705,68 @@ check_error '#define F(a, ...) a
 #define F(a) a
 putc(F(1));' "pp段2: 可変長かどうかが違う再定義"
 
+# --- BDB 段1: __signed と sys/uio.h (readv / writev) ---
+# Berkeley DB 1.85 までの最初の一個 (doc/bdb-probe.md)。
+# __signed / __signed__ は GNU/BSD 拡張で signed と
+# 同じ扱い。旧ビルドでは型の言葉として読めず落ちる
+cat > "$TMP/bdb_signed.c" <<'EOF'
+typedef __signed char int8_t;
+int main(void) {
+    int8_t c;
+    __signed int x;
+    __signed__ long y;
+    __signed z;
+    c = -1; x = 66; y = 67; z = 68;
+    putc(c < 0 ? 65 : 88);
+    putc(x); putc(y); putc(z);
+    putc((__signed char)-1 < 0 ? 69 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/bdb_signed.c" > "$TMP/bdb_signed.bin" || fail "BDB段1: __signed が訳せない"
+check_tail "$TMP/bdb_signed.bin" ABCDE "BDB段1: __signed の各形"
+# readv / writev: fd の相手はこのファイル内の
+# メモリバッファ (read / write の代用)。
+# 長さ0のバッファ、EOF での停止、EINVAL、個数0
+cat > "$TMP/bdb_uio.c" <<'EOF'
+#include <sys/uio.h>
+#include <errno.h>
+static char data[64];
+static long dlen;
+static long dpos;
+long read(int fd, void *buf, unsigned long count) {
+    char *d; long n; long i;
+    d = buf; n = dlen - dpos;
+    if (n > (long)count) n = count;
+    for (i = 0; i < n; i++) d[i] = data[dpos + i];
+    dpos = dpos + n;
+    return n;
+}
+long write(int fd, void *buf, unsigned long count) {
+    char *s; long i;
+    s = buf;
+    for (i = 0; i < (long)count; i++) data[dlen + i] = s[i];
+    dlen = dlen + count;
+    return count;
+}
+int main(void) {
+    struct iovec v[3];
+    char a[4]; char b[4];
+    v[0].iov_base = "AB"; v[0].iov_len = 2;
+    v[1].iov_base = "x"; v[1].iov_len = 0;
+    v[2].iov_base = "CD"; v[2].iov_len = 2;
+    putc(writev(3, v, 3) == 4 ? 65 : 88);
+    dpos = 0;
+    v[0].iov_base = a; v[0].iov_len = 3;
+    v[1].iov_base = b; v[1].iov_len = 3;
+    putc(readv(3, v, 2) == 4 ? 66 : 88);
+    putc(a[0]); putc(a[2]); putc(b[0]);
+    putc(writev(3, v, -1) == -1 && errno == EINVAL ? 67 : 88);
+    putc(readv(3, v, 0) == 0 ? 68 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/bdb_uio.c" libc/uio.c > "$TMP/bdb_uio.bin" || fail "BDB段1: readv/writev が訳せない"
+check_tail "$TMP/bdb_uio.bin" ABACDCD "BDB段1: readv / writev"
+
 echo "PASS"

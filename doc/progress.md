@@ -3430,3 +3430,17 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   へ更新した。
 - iwac 自身のソースの規律は変えていない。
   段3 (隣接項目) は実測してから。
+
+## 2026-12-22 BDB 段1 (__signed と sys/uio.h)
+
+- 本人の「最初の一個やってみよう」を受けて、
+  Berkeley DB 1.85 までの壁1を実装した
+  (doc/bdb-probe.md)。
+- __signed / __signed__ を signed と同じ扱いで
+  受ける (GNU/BSD 拡張)。
+- libc に sys/uio.h と readv / writev を追加
+  (libc/uio.c、man readv、libc 0.17.0)。
+  原子性は約束しない割り切り。
+- 検証: test.sh「BDB 段1」節を追加し PASS。
+  BDB 31ファイル再実測では全部が次の壁
+  typedef 重複まで進んだ (通過 0/31)。
