@@ -3362,6 +3362,29 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   doc/preproc-design.md はそこを参照する
   形に寄せた。
 
+## 2026-12-22 man iwac (利用者向けガイド)
+
+- 本人の「こういうの、利用者にもわかるような
+  ガイド書きたいね。Manに乗せておくとかかね」
+  を受けて、man/iwac.md を新規作成した。
+  きっかけはプリプロセッサの書き方
+  (#define の行内の切り分け、名前と ( の
+  空白、可変長マクロ) の説明である。
+- 内容は iwac の使い方 (既定は KosabaOS 用
+  ELF、--bare、--asari / --elf、--out、
+  --stats、--caps、-I、--version)、
+  プリプロセッサの指令一覧、#define の
+  切り分けと上限、展開と再定義、文字列化と
+  連結、式の #if / #elif、#include、
+  対応していないもの (可変長マクロと
+  __VA_OPT__ は段2で入れる意向、#error /
+  -D / -U 等は未対応) である。
+- 参照規格は一律 C17 とし、C17 の節に
+  触れる所では最終ドラフト N2176 の
+  リンクを併記した。doc/clean-room.md の
+  「C 規格の版と参照」への参照も入れた。
+- man/README.md の一覧にも追加した。
+
 ## 2026-12-22 プリプロセッサ段2 (可変長マクロと __VA_OPT__)
 
 - 本人の「プリプロセッサ行ってみよう」を
@@ -3386,8 +3409,9 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   exp 198,774 / 212,992 (余り14,218、93%)
   で段1から変わらない。gcc 束ねと断片別
   -fno-common -c も通過。
-- man/iwac.md は branch man-iwac-guide で
-  まだ main に無いため触っていない。man が
-  入ったら可変長対応済みへ更新が要る。
+- man/iwac.md は段2の作業時点では branch
+  man-iwac-guide で main に無かった。main へ
+  入った後の取り込みマージで、可変長対応済み
+  へ更新した。
 - iwac 自身のソースの規律は変えていない。
   段3 (隣接項目) は実測してから。
