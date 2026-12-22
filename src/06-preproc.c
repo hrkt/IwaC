@@ -3,14 +3,23 @@
 /* ================================================================
  * 前処理 (v13 で #define、v18 で条件付きコンパイル、
  * プリプロセッサ段0で式の #if / #elif / #undef / 名前63文字、
- * 段1で文字列化 # と連結 ##)
+ * 段1で文字列化 # と連結 ##、段2で可変長マクロと
+ * __VA_OPT__)
  *
  * 行頭 (空白の後ろでもよい) の指令行を読み取り、マクロを
  * 展開した新しいソースを作る。parse は展開後のソース
  * だけを見る。設計は doc/preproc-design.md、基準は
  * C17 6.10 系 (条件付き取り込み 6.10.1、マクロ置換
  * 6.10.3、文字列化 6.10.3.2、連結 6.10.3.3、
- * 再走査 6.10.3.4、#undef 6.10.3.5)。
+ * 再走査 6.10.3.4、#undef 6.10.3.5)。可変長マクロも
+ * C17 6.10.3。__VA_OPT__ だけは C23 6.10.3 系の
+ * 機能を個別判断で入れた (参照は一律 C17 が原則で、
+ * 空の可変長部分のコンマの手当てとして先取り)。
+ * 空の可変長部分そのものも C17 では実引数が要る形
+ * だが、gcc と C23 に合わせて許す。GNU 拡張の
+ * , ## __VA_ARGS__ (空なら直前のコンマも消す) も
+ * 移植で出る形なので受ける。名前付き可変長
+ * (gcc 拡張) は対象外。
  *   - 置き換えは単語 (識別子) 単位。文字列・文字・
  *     コメントの中は置き換えない (C と同じ)
  *   - 実引数は事前に展開し、置き換えた結果も再走査する
@@ -56,7 +65,10 @@ static char *def_names;    /* cap_defs 行 x 64 (平らに確保、v65。
 static int *def_name_len;
 static char *def_text;     /* cap_defs 行 x 512 (平らに確保、v65) */
 static int *def_text_len;
-static int *def_nparams;   /* -1 = オブジェクト形式、0 以上 = 関数マクロの引数数 */
+static int *def_nparams;   /* -1 = オブジェクト形式、0 以上 = 関数マクロの引数数。
+                            * 可変長では __VA_ARGS__ の枠も含めた数 (段2) */
+static int *def_variadic;  /* 1 = 可変長マクロ。最後の引数枠が
+                            * __VA_ARGS__ (段2、C17 6.10.3) */
 static char *def_params;   /* cap_defs 行 x 8 引数 x 64 */
 static int *def_param_len; /* cap_defs 行 x 8 */
 static int *def_expanding; /* 再走査中の印 (自己参照を止める) */
@@ -103,6 +115,7 @@ int alloc_preproc_tables(void) {
     def_text = xalloc((long)cap_defs * 512);
     def_text_len = (int *)xalloc((long)cap_defs * 4);
     def_nparams = (int *)xalloc((long)cap_defs * 4);
+    def_variadic = (int *)xalloc((long)cap_defs * 4);
     def_params = xalloc((long)cap_defs * 8 * 64);
     def_param_len = (int *)xalloc((long)cap_defs * 8 * 4);
     def_expanding = (int *)xalloc((long)cap_defs * 4);
@@ -114,7 +127,8 @@ int alloc_preproc_tables(void) {
     macro_raw_len = (int *)xalloc(16 * 8 * 4);
     macro_sub = xalloc(16 * 4096);
     if (!def_names || !def_name_len || !def_text ||
-        !def_text_len || !def_nparams || !def_params ||
+        !def_text_len || !def_nparams || !def_variadic ||
+        !def_params ||
         !def_param_len || !def_expanding || !def_alive ||
         !inc_arena ||
         !macro_args || !macro_arg_len ||
@@ -281,25 +295,77 @@ static int pp_skip_ws(char *src, int len, int i) {
     }
 }
 
-/* 置き換え本体の検査 (段1、C17 6.10.3.2 / 6.10.3.3):
- * ## は本体の先頭・末尾に置けず、関数マクロの # の
- * 後ろは引数名でなければならない。オブジェクト形式の
- * # は文字列化ではないので検査しない。文字列・文字・
- * コメントの中の # は数えない */
-static int def_body_check(char *text, int tlen, int nparams,
-                          char *pnames, int *plens) {
-    int i = 0;
+/* 本体の単語が kw と同じか (場所と長さで見る) */
+static int pp_word_eq(char *text, int s, int len, char *kw) {
+    int k = 0;
+    while (kw[k] != '\0') {
+        if (k >= len || text[s + k] != kw[k])
+            return 0;
+        k++;
+    }
+    return k == len;
+}
+
+/* text の '(' の位置から対応する ')' の位置を返す。
+ * 文字列・文字・コメントの中の括弧は数えない。
+ * 対応が無ければ -1 (__VA_OPT__ の範囲取り、段2) */
+static int pp_match_paren(char *text, int len, int i) {
+    int depth = 0;
+    while (i < len) {
+        char c = text[i];
+        if (c == '"' || c == '\'') {
+            i++;
+            while (i < len && text[i] != c) {
+                if (text[i] == '\\' && i + 1 < len)
+                    i++;
+                i++;
+            }
+            if (i < len)
+                i++;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && text[i + 1] == '*') {
+            i = pp_skip_ws(text, len, i);
+            continue;
+        }
+        if (c == '(')
+            depth++;
+        else if (c == ')') {
+            depth--;
+            if (depth == 0)
+                return i;
+        }
+        i++;
+    }
+    return -1;
+}
+
+/* 置き換え本体の検査 (段1・段2、C17 6.10.3.2 /
+ * 6.10.3.3、可変長は 6.10.3、__VA_OPT__ は
+ * C23 6.10.3 系): ## は本体の先頭・末尾に置けず、
+ * 関数マクロの # の後ろは引数名でなければならない。
+ * __VA_ARGS__ と __VA_OPT__ は可変長マクロの本体
+ * だけに書け、__VA_OPT__ は ( ... ) を伴い、
+ * その中には入れ子にできない。オブジェクト形式の
+ * # は文字列化ではないので検査しない。文字列・
+ * 文字・コメントの中の # は数えない。
+ * start..end は本体全体か __VA_OPT__ の中身 */
+static int def_body_check_range(char *text, int start, int end,
+                                int nparams, char *pnames,
+                                int *plens, int variadic,
+                                int in_va_opt) {
+    int i = start;
     int seen = 0;       /* 字句を1つでも見たか */
     int last_paste = 0; /* 直前の字句が ## か */
     int pending = 0;    /* # の後ろの引数名を待っているか */
     for (;;) {
-        i = pp_skip_ws(text, tlen, i);
-        if (i >= tlen)
+        i = pp_skip_ws(text, end, i);
+        if (i >= end)
             break;
         int kind = 0;  /* 0 その他、1 識別子、2 #、3 ## */
         int s = i;
         char c = text[i];
-        if (c == '#' && i + 1 < tlen && text[i + 1] == '#') {
+        if (c == '#' && i + 1 < end && text[i + 1] == '#') {
             kind = 3;
             i += 2;
         } else if (c == '#') {
@@ -307,16 +373,16 @@ static int def_body_check(char *text, int tlen, int nparams,
             i++;
         } else if (c == '"' || c == '\'') {
             i++;
-            while (i < tlen && text[i] != c) {
-                if (text[i] == '\\' && i + 1 < tlen)
+            while (i < end && text[i] != c) {
+                if (text[i] == '\\' && i + 1 < end)
                     i++;
                 i++;
             }
-            if (i < tlen)
+            if (i < end)
                 i++;
         } else if (is_ident_start(c)) {
             kind = 1;
-            while (i < tlen && is_ident_char(text[i]))
+            while (i < end && is_ident_char(text[i]))
                 i++;
         } else {
             i++;
@@ -351,6 +417,37 @@ static int def_body_check(char *text, int tlen, int nparams,
             last_paste = 1;
             continue;
         }
+        if (kind == 1 &&
+            pp_word_eq(text, s, i - s, "__VA_ARGS__") &&
+            !variadic) {
+            errmsg = "__VA_ARGS__ は可変長マクロの本体だけに書けます";
+            return 0;
+        }
+        if (kind == 1 &&
+            pp_word_eq(text, s, i - s, "__VA_OPT__")) {
+            if (!variadic || in_va_opt) {
+                errmsg = "__VA_OPT__ は可変長マクロの本体だけに書けます";
+                return 0;
+            }
+            int j = pp_skip_ws(text, end, i);
+            if (j >= end || text[j] != '(') {
+                errmsg = "__VA_OPT__ の後ろには ( ... ) が必要です";
+                return 0;
+            }
+            int close = pp_match_paren(text, end, j);
+            if (close < 0) {
+                errmsg = "__VA_OPT__ の ( が閉じていません";
+                return 0;
+            }
+            if (!def_body_check_range(text, j + 1, close,
+                                      nparams, pnames, plens,
+                                      variadic, 1))
+                return 0;
+            i = close + 1;
+            seen = 1;
+            last_paste = 0;
+            continue;
+        }
         if (kind == 2 && nparams >= 0)
             pending = 1;
         seen = 1;
@@ -367,8 +464,17 @@ static int def_body_check(char *text, int tlen, int nparams,
     return 1;
 }
 
+static int def_body_check(char *text, int tlen, int nparams,
+                          char *pnames, int *plens,
+                          int variadic) {
+    return def_body_check_range(text, 0, tlen, nparams,
+                                pnames, plens, variadic, 0);
+}
+
 /* define を1つ登録する。nparams は -1 がオブジェクト
- * 形式、0 以上が関数マクロの引数数。pnames は
+ * 形式、0 以上が関数マクロの引数数 (可変長では
+ * __VA_ARGS__ の枠を含む)。variadic は可変長かどうか。
+ * pnames は
  * 8 行 x 64 の平らな並び、plens は各引数名の長さ。
  * 重なり・上限・長さのエラーは errmsg を置いて 0 を返す。
  * 同じ定義の再定義はそのまま 1 (複数ファイルの連結で
@@ -376,7 +482,8 @@ static int def_body_check(char *text, int tlen, int nparams,
  * エラー (段0の決定。gcc は警告して置き換えるが、
  * 黙って意味が変わる形は取らない) */
 static int add_define(char *name, int nlen, char *text, int tlen,
-                      int nparams, char *pnames, int *plens) {
+                      int nparams, char *pnames, int *plens,
+                      int variadic) {
     if (nlen > 63) {
         errmsg = "#define の名前が長すぎます";
         return 0;
@@ -385,11 +492,13 @@ static int add_define(char *name, int nlen, char *text, int tlen,
         errmsg = "#define の置き換えが長すぎます";
         return 0;
     }
-    if (!def_body_check(text, tlen, nparams, pnames, plens))
+    if (!def_body_check(text, tlen, nparams, pnames, plens,
+                        variadic))
         return 0;
     int dup = find_define(name, nlen);
     if (dup >= 0) {
         int same = def_nparams[dup] == nparams &&
+                   def_variadic[dup] == variadic &&
                    def_text_same(dup, text, tlen);
         if (same && nparams > 0) {
             for (int k = 0; k < nparams && same; k++) {
@@ -434,6 +543,7 @@ static int add_define(char *name, int nlen, char *text, int tlen,
         def_text[d * 512 + k] = text[k];
     def_text_len[d] = tlen;
     def_nparams[d] = nparams;
+    def_variadic[d] = variadic;
     for (int k = 0; k < nparams; k++) {
         for (int m = 0; m < plens[k]; m++)
             def_params[(d * 8 + k) * 64 + m] = pnames[k * 64 + m];
@@ -753,6 +863,150 @@ static void sub_stringize(int depth, int pi) {
     sub_ch('"');
 }
 
+/* 置き換え結果の組み立ての状態。__VA_OPT__ の中身は
+ * 同じ組み立て先へ再帰で書くので、大域に持つ (段2) */
+static int sub_paste_next;  /* 直前が ## で、次の字句を貼る */
+static int sub_left_empty;  /* ## の左の引数が空 (placemarker) */
+static int sub_last_comma;  /* 直前の字句が本体の , か */
+static int sub_paste_comma; /* ## の直前が本体の , だったか
+                             * (GNU の , ## __VA_ARGS__ 用) */
+static int sub_va_empty;    /* 可変長部分が空か */
+static int sub_va_index;    /* __VA_ARGS__ の枠 (-1 = 無し) */
+
+static int expand_body(int d, int nargs, int depth,
+                       char *body, int start, int end) {
+    int i = start;
+    while (i < end) {
+        char c = body[i];
+        int j = pp_skip_ws(body, end, i);
+        if (j > i) {
+            /* 空白・コメントは空白1つ。## の直後は落とす */
+            if (!sub_paste_next)
+                sub_ch(' ');
+            i = j;
+            continue;
+        }
+        if (c == '#' && i + 1 < end && body[i + 1] == '#') {
+            /* 連結 (6.10.3.3): 左の字句の後ろの空白を
+             * 落として右の字句を貼る。左が空引数なら、
+             * その前の区切りは残す (placemarker) */
+            if (!sub_left_empty) {
+                while (sub_len > 0 && sub_out[sub_len - 1] == ' ')
+                    sub_len--;
+            }
+            sub_paste_comma = sub_last_comma;
+            sub_paste_next = 1;
+            sub_left_empty = 0;
+            sub_last_comma = 0;
+            i += 2;
+            continue;
+        }
+        if (c == '#' && def_nparams[d] >= 0) {
+            /* 文字列化 (6.10.3.2)。相手が引数名なのは
+             * 登録時に検査済み (__VA_ARGS__ も含む) */
+            i = pp_skip_ws(body, end, i + 1);
+            int s = i;
+            while (i < end && is_ident_char(body[i]))
+                i++;
+            int pi = param_index(d, nargs, body, s, i - s);
+            sub_stringize(depth, pi);
+            sub_paste_next = 0;
+            sub_left_empty = 0;
+            sub_last_comma = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            sub_ch(c);
+            i++;
+            while (i < end && body[i] != c) {
+                if (body[i] == '\\' && i + 1 < end)
+                    sub_ch(body[i++]);
+                sub_ch(body[i++]);
+            }
+            if (i < end)
+                sub_ch(body[i++]);
+            sub_paste_next = 0;
+            sub_left_empty = 0;
+            sub_last_comma = 0;
+            continue;
+        }
+        if (is_ident_start(c)) {
+            int s = i;
+            while (i < end && is_ident_char(body[i]))
+                i++;
+            if (def_variadic[d] &&
+                pp_word_eq(body, s, i - s, "__VA_OPT__")) {
+                /* __VA_OPT__( ... ) (C23 6.10.3 系、段2):
+                 * 可変長部分が空でないときだけ中身を
+                 * 置き換える。形は登録時に検査済み */
+                int open = pp_skip_ws(body, end, i);
+                int close = pp_match_paren(body, end, open);
+                int before = sub_len;
+                if (!sub_va_empty) {
+                    if (!expand_body(d, nargs, depth, body,
+                                     open + 1, close))
+                        return 0;
+                }
+                /* 中身が字句を出さなかったら placemarker
+                 * 相当。その前の区切りは残す */
+                int produced = 0;
+                for (int k = before; k < sub_len; k++)
+                    if (sub_out[k] != ' ')
+                        produced = 1;
+                if (!produced) {
+                    sub_left_empty = 1;
+                    sub_last_comma = 0;
+                }
+                sub_paste_next = 0;
+                i = close + 1;
+                continue;
+            }
+            int pi = param_index(d, nargs, body, s, i - s);
+            if (pi >= 0) {
+                /* ## の両側の引数は raw、それ以外は
+                 * 展開済み (6.10.3.1)。__VA_ARGS__ も同じ */
+                int k = pp_skip_ws(body, end, i);
+                int adjacent = sub_paste_next ||
+                    (k + 1 < end && body[k] == '#' &&
+                     body[k + 1] == '#');
+                if (adjacent) {
+                    int written = sub_raw(depth, pi);
+                    sub_left_empty = !written;
+                    if (!written && sub_paste_next &&
+                        sub_paste_comma &&
+                        pi == sub_va_index) {
+                        /* GNU 拡張 , ## __VA_ARGS__:
+                         * 可変長部分が空なら直前の
+                         * コンマも消す (段2) */
+                        while (sub_len > 0 &&
+                               sub_out[sub_len - 1] == ' ')
+                            sub_len--;
+                        if (sub_len > 0 &&
+                            sub_out[sub_len - 1] == ',')
+                            sub_len--;
+                    }
+                } else {
+                    sub_str(macro_args + (depth * 8 + pi) * 512,
+                            macro_arg_len[depth * 8 + pi]);
+                    sub_left_empty = 0;
+                }
+            } else {
+                sub_str(body + s, i - s);
+                sub_left_empty = 0;
+            }
+            sub_paste_next = 0;
+            sub_last_comma = 0;
+            continue;
+        }
+        sub_ch(c);
+        i++;
+        sub_last_comma = c == ',';
+        sub_paste_next = 0;
+        sub_left_empty = 0;
+    }
+    return 1;
+}
+
 /* 置き換え結果を組み立てて再走査する (C17 6.10.3.4)。
  * 評価の順序は標準どおり: # と ## の相手は raw、
  * 通常の引数出現は展開済み、連結の結果は再走査で
@@ -767,90 +1021,19 @@ static int expand_macro(int d, int nargs, int depth) {
     sub_out = macro_sub + depth * 4096;
     sub_len = 0;
     sub_failed = 0;
-    int i = 0;
-    int paste_next = 0;  /* 直前が ## で、次の字句を貼る */
-    int left_empty = 0;  /* ## の左の引数が空 (placemarker) */
-    while (i < blen) {
-        char c = body[i];
-        int j = pp_skip_ws(body, blen, i);
-        if (j > i) {
-            /* 空白・コメントは空白1つ。## の直後は落とす */
-            if (!paste_next)
-                sub_ch(' ');
-            i = j;
-            continue;
-        }
-        if (c == '#' && i + 1 < blen && body[i + 1] == '#') {
-            /* 連結 (6.10.3.3): 左の字句の後ろの空白を
-             * 落として右の字句を貼る。左が空引数なら、
-             * その前の区切りは残す (placemarker) */
-            if (!left_empty) {
-                while (sub_len > 0 && sub_out[sub_len - 1] == ' ')
-                    sub_len--;
-            }
-            paste_next = 1;
-            left_empty = 0;
-            i += 2;
-            continue;
-        }
-        if (c == '#' && def_nparams[d] >= 0) {
-            /* 文字列化 (6.10.3.2)。相手が引数名なのは
-             * 登録時に検査済み */
-            i = pp_skip_ws(body, blen, i + 1);
-            int s = i;
-            while (i < blen && is_ident_char(body[i]))
-                i++;
-            int pi = param_index(d, nargs, body, s, i - s);
-            sub_stringize(depth, pi);
-            paste_next = 0;
-            left_empty = 0;
-            continue;
-        }
-        if (c == '"' || c == '\'') {
-            sub_ch(c);
-            i++;
-            while (i < blen && body[i] != c) {
-                if (body[i] == '\\' && i + 1 < blen)
-                    sub_ch(body[i++]);
-                sub_ch(body[i++]);
-            }
-            if (i < blen)
-                sub_ch(body[i++]);
-            paste_next = 0;
-            left_empty = 0;
-            continue;
-        }
-        if (is_ident_start(c)) {
-            int s = i;
-            while (i < blen && is_ident_char(body[i]))
-                i++;
-            int pi = param_index(d, nargs, body, s, i - s);
-            if (pi >= 0) {
-                /* ## の両側の引数は raw、それ以外は
-                 * 展開済み (6.10.3.1) */
-                int k = pp_skip_ws(body, blen, i);
-                int adjacent = paste_next ||
-                    (k + 1 < blen && body[k] == '#' &&
-                     body[k + 1] == '#');
-                if (adjacent)
-                    left_empty = !sub_raw(depth, pi);
-                else {
-                    sub_str(macro_args + (depth * 8 + pi) * 512,
-                            macro_arg_len[depth * 8 + pi]);
-                    left_empty = 0;
-                }
-            } else {
-                sub_str(body + s, i - s);
-                left_empty = 0;
-            }
-            paste_next = 0;
-            continue;
-        }
-        sub_ch(c);
-        i++;
-        paste_next = 0;
-        left_empty = 0;
+    sub_paste_next = 0;
+    sub_left_empty = 0;
+    sub_last_comma = 0;
+    sub_paste_comma = 0;
+    sub_va_index = def_variadic[d] ? def_nparams[d] - 1 : -1;
+    sub_va_empty = 1;
+    if (sub_va_index >= 0) {
+        char *raw = macro_raw + (depth * 8 + sub_va_index) * 512;
+        int rlen = macro_raw_len[depth * 8 + sub_va_index];
+        sub_va_empty = pp_skip_ws(raw, rlen, 0) >= rlen;
     }
+    if (!expand_body(d, nargs, depth, body, 0, blen))
+        return 0;
     if (sub_failed) {
         errmsg = "マクロの展開結果が長すぎます";
         return 0;
@@ -929,6 +1112,12 @@ static int expand_fragment(char *src, int len, int depth) {
             }
             j++;
             int nargs = 0;
+            /* 可変長 (段2、C17 6.10.3): 固定引数の分だけ
+             * コンマで切り分け、残りはコンマごと
+             * __VA_ARGS__ の実引数にする */
+            int variadic = def_variadic[d];
+            int fixed = variadic ? def_nparams[d] - 1
+                                 : def_nparams[d];
             int pdepth = 0;
             int astart = j;
             int closed = 0;
@@ -953,7 +1142,8 @@ static int expand_fragment(char *src, int len, int depth) {
                         break;
                     }
                     pdepth--;
-                } else if (ch == ',' && pdepth == 0) {
+                } else if (ch == ',' && pdepth == 0 &&
+                           (!variadic || nargs < fixed)) {
                     if (nargs >= 8) {
                         errmsg = "マクロの実引数が多すぎます";
                         return 0;
@@ -975,7 +1165,11 @@ static int expand_fragment(char *src, int len, int depth) {
                 errmsg = "マクロの呼び出しが閉じていません";
                 return 0;
             }
-            /* 最後の実引数 (空の呼び出しは引数0個) */
+            /* 最後の実引数 (空の呼び出しは引数0個)。
+             * 可変長では、固定引数がそろっていれば
+             * 残り全体が __VA_ARGS__ で、固定引数の
+             * 最後で終わっていれば可変長部分は空
+             * (空を許すのは gcc / C23 の形。段2の決定) */
             int last_len = j - astart;
             int only_space = 1;
             for (int k = 0; k < last_len; k++) {
@@ -995,6 +1189,11 @@ static int expand_fragment(char *src, int len, int depth) {
                 for (int k = 0; k < last_len; k++)
                     macro_raw[(depth * 8 + nargs) * 512 + k] = src[astart + k];
                 macro_raw_len[depth * 8 + nargs] = last_len;
+                nargs++;
+            }
+            if (variadic && nargs == fixed) {
+                /* 固定引数だけで終わった: 可変長部分は空 */
+                macro_raw_len[depth * 8 + nargs] = 0;
                 nargs++;
             }
             if (nargs != def_nparams[d]) {
@@ -1835,9 +2034,17 @@ static int expand_text(char *src, char *dir, int depth) {
                         while (is_ident_char(src[j]))
                             j++;
                         int nlen = j - ns;
+                        if (pp_word_eq(src, ns, nlen,
+                                       "__VA_ARGS__") ||
+                            pp_word_eq(src, ns, nlen,
+                                       "__VA_OPT__")) {
+                            errmsg = "__VA_ARGS__ / __VA_OPT__ はマクロ名にできません";
+                            return 0;
+                        }
                         /* 関数マクロ: 名前の直後の (引数, ...)
                          * (空白を挟むとオブジェクト形式) */
                         int nparams = -1;
+                        int variadic = 0;
                         int plens[8];
                         if (src[j] == '(') {
                             nparams = 0;
@@ -1853,6 +2060,34 @@ static int expand_text(char *src, char *dir, int depth) {
                                     errmsg = "#define の引数が多すぎます";
                                     return 0;
                                 }
+                                if (src[j] == '.') {
+                                    /* 可変長 (段2、C17 6.10.3):
+                                     * ... は最後に置き、
+                                     * __VA_ARGS__ の枠として
+                                     * 引数の並びに足す */
+                                    if (src[j + 1] != '.' ||
+                                        src[j + 2] != '.') {
+                                        errmsg = "#define の引数は名前か ... で書きます";
+                                        return 0;
+                                    }
+                                    j += 3;
+                                    char *va = "__VA_ARGS__";
+                                    for (int k = 0; k < 11; k++)
+                                        pp_pnames[nparams * 64 + k] =
+                                            va[k];
+                                    plens[nparams] = 11;
+                                    nparams++;
+                                    variadic = 1;
+                                    while (src[j] == ' ' ||
+                                           src[j] == '\t')
+                                        j++;
+                                    if (src[j] != ')') {
+                                        errmsg = "... は #define の引数の最後に書きます";
+                                        return 0;
+                                    }
+                                    j++;
+                                    break;
+                                }
                                 if (!is_ident_start(src[j])) {
                                     errmsg = "#define の引数は名前で書きます";
                                     return 0;
@@ -1865,6 +2100,13 @@ static int expand_text(char *src, char *dir, int depth) {
                                     errmsg = "#define の引数名が長すぎます";
                                     return 0;
                                 }
+                                if (pp_word_eq(src, ps, plen,
+                                               "__VA_ARGS__") ||
+                                    pp_word_eq(src, ps, plen,
+                                               "__VA_OPT__")) {
+                                    errmsg = "__VA_ARGS__ / __VA_OPT__ は引数名にできません";
+                                    return 0;
+                                }
                                 for (int k = 0; k < plen; k++)
                                     pp_pnames[nparams * 64 + k] =
                                         src[ps + k];
@@ -1872,6 +2114,10 @@ static int expand_text(char *src, char *dir, int depth) {
                                 nparams++;
                                 while (src[j] == ' ' || src[j] == '\t')
                                     j++;
+                                if (src[j] == '.') {
+                                    errmsg = "名前付き可変長マクロは対応していません";
+                                    return 0;
+                                }
                                 if (src[j] == ',') {
                                     j++;
                                     continue;
@@ -1914,7 +2160,8 @@ static int expand_text(char *src, char *dir, int depth) {
                                             tbuf[tlen - 1] == '\r'))
                             tlen--;
                         if (!add_define(src + ns, nlen, tbuf, tlen,
-                                        nparams, pp_pnames, plens))
+                                        nparams, pp_pnames, plens,
+                                        variadic))
                             return 0;
                     }
                 } else if (kw_eq(src, j, "undef", 5)) {
@@ -2200,10 +2447,10 @@ int expand_defines(char *src, char *dir) {
     inc_used = 0;
     /* 定義済みマクロ (v18): __IWAC__ は常に、__KOSABA__ は
      * KosabaOS ターゲットのときに、1 として用意する */
-    if (!add_define("__IWAC__", 8, "1", 1, -1, pp_pnames, pp_plens_dummy))
+    if (!add_define("__IWAC__", 8, "1", 1, -1, pp_pnames, pp_plens_dummy, 0))
         return 0;
     if (target_kosaba &&
-        !add_define("__KOSABA__", 10, "1", 1, -1, pp_pnames, pp_plens_dummy))
+        !add_define("__KOSABA__", 10, "1", 1, -1, pp_pnames, pp_plens_dummy, 0))
         return 0;
     /* 定義済みマクロは上限 (利用者分) の数に入れない */
     ndef_base = ndef;

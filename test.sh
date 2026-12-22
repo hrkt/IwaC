@@ -8613,4 +8613,96 @@ putc(F(1));' "pp段1: 本体末尾の ##"
 check_error '#define F ##x
 putc(65);' "pp段1: オブジェクト形式の先頭の ##"
 
+
+# --- プリプロセッサ段2: 可変長マクロと __VA_OPT__ ---
+# 設計は doc/preproc-design.md。基準は C17 6.10.3
+# (可変長マクロ)、__VA_OPT__ は C23 6.10.3 系を
+# 個別判断で先取り。空の可変長部分は gcc / C23 の
+# 形で許す。以下は仕様の節から導いたケースで、
+# 旧ビルド (... を引数として読めない) では落ちる
+# 基本形: 固定引数 + 複数の可変長、固定引数なし、
+# 可変長が空 (コンマあり・なし)、実引数の事前展開、
+# 引数の総数が8を超える呼び出し
+"$IWAC" --bare '#define LIST(...) __VA_ARGS__
+#define N 65
+int a[3] = { LIST(60, 2, 3) };
+int b[1] = { LIST(66) };
+int m[10] = { LIST(1, 2, 3, 4, 5, 6, 7, 8, 9, 20) };
+putc(a[0] + a[1] + a[2]);
+putc(b[0]);
+putc(m[0] + m[9] + 46);
+putc(LIST(N));' > "$TMP/pp2a.bin"
+check_tail "$TMP/pp2a.bin" ABCA "pp段2: 可変長マクロの基本形"
+# __VA_OPT__: 空でないときだけ中身が出る。コンマの
+# 手当て (printf の包みの形) と、中身に __VA_ARGS__
+# を含む形
+"$IWAC" --bare '#define G(a, ...) a __VA_OPT__(,) __VA_ARGS__
+#define H(a, ...) a __VA_OPT__(+ __VA_ARGS__)
+int a[1] = { G(65) };
+int b[3] = { G(60, 2, 4) };
+putc(a[0]);
+putc(b[0] + b[1] + b[2]);
+putc(H(67));
+putc(H(66,));
+putc(H(60, 8));' > "$TMP/pp2b.bin"
+check_tail "$TMP/pp2b.bin" ABCBD "pp段2: __VA_OPT__ の有無とコンマ"
+# 文字列化: #__VA_ARGS__ は raw (N は展開されない)、
+# 空は ""
+"$IWAC" --bare '#define S(...) #__VA_ARGS__
+#define N 65
+char *s = S(65,  66);
+char *t = S(N);
+char *u = S();
+putc(s[0]); putc(s[1]); putc(s[2]); putc(s[3]);
+putc(t[0]);
+putc(u[0] == 0 ? 65 : 88);' > "$TMP/pp2c.bin"
+check_tail "$TMP/pp2c.bin" '65, NA' "pp段2: #__VA_ARGS__ の文字列化"
+# 連結: __VA_ARGS__ の両側、空との連結 (placemarker)
+"$IWAC" --bare '#define CAT(a, ...) a##__VA_ARGS__
+#define PRE(...) __VA_ARGS__##y
+#define xy 65
+int x = 66;
+int y = 67;
+putc(CAT(x, y));
+putc(CAT(6, 8));
+putc(CAT(x,));
+putc(PRE(x));
+putc(PRE());' > "$TMP/pp2d.bin"
+check_tail "$TMP/pp2d.bin" ADBAC "pp段2: __VA_ARGS__ との連結"
+# GNU 拡張 , ## __VA_ARGS__: 空ならコンマも消える
+"$IWAC" --bare '#define G(a, ...) a, ## __VA_ARGS__
+int a[1] = { G(65) };
+int b[3] = { G(60, 2, 4) };
+putc(a[0]);
+putc(b[0] + b[1] + b[2]);' > "$TMP/pp2e.bin"
+check_tail "$TMP/pp2e.bin" AB "pp段2: , ## __VA_ARGS__ (GNU 拡張)"
+# 同じ定義の再定義 (可変長) は許す
+"$IWAC" --bare '#define F(a, ...) a __VA_OPT__(+ __VA_ARGS__)
+#define F(a, ...) a __VA_OPT__(+ __VA_ARGS__)
+putc(F(65));' > "$TMP/pp2f.bin"
+check_run "$TMP/pp2f.bin" A "pp段2: 可変長の同じ定義の再定義"
+check_error '#define F(x) __VA_ARGS__
+putc(F(1));' "pp段2: 非可変長の __VA_ARGS__"
+check_error '#define F(x) __VA_OPT__(x)
+putc(F(1));' "pp段2: 非可変長の __VA_OPT__"
+check_error '#define F __VA_OPT__(1)
+putc(F);' "pp段2: オブジェクト形式の __VA_OPT__"
+check_error '#define F(...) __VA_OPT__(__VA_OPT__(1))
+putc(F(1));' "pp段2: __VA_OPT__ の入れ子"
+check_error '#define F(...) __VA_OPT__ 1
+putc(F(1));' "pp段2: __VA_OPT__ に括弧が無い"
+check_error '#define F(..., a) a
+putc(F(1));' "pp段2: ... が最後でない"
+check_error '#define F(args...) args
+putc(F(1));' "pp段2: 名前付き可変長 (対象外)"
+check_error '#define F(a, b, ...) a
+putc(F(1));' "pp段2: 固定引数が足りない"
+check_error '#define F(__VA_ARGS__) 1
+putc(F(1));' "pp段2: __VA_ARGS__ を引数名にする"
+check_error '#define F(...) __VA_OPT__(## 1)
+putc(F(1));' "pp段2: __VA_OPT__ の中身の先頭の ##"
+check_error '#define F(a, ...) a
+#define F(a) a
+putc(F(1));' "pp段2: 可変長かどうかが違う再定義"
+
 echo "PASS"
