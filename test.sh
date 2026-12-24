@@ -9394,5 +9394,36 @@ check_error '#if 1 /* x
 int main(void) { return 0; }' "BDB段6: #if の未終了コメント"
 check_error 'int main(void) { return 1; } /* x' "BDB段6: 本文の未終了コメント"
 
+# --- -std 段0: 入力の版の宣言 ---
+# doc/std-option-design.md 段0。値の受け付けと
+# 内部の版番号だけで、振る舞いは切り替えない。
+# 旧ビルドでは -std=... が入力として読まれて落ちる
+cat > "$TMP/std0.c" <<'EOF'
+int main(void) { putc(65); return 0; }
+EOF
+"$IWAC" "$TMP/std0.c" > "$TMP/std0_def.elf" || fail "-std段0: 既定で訳せない"
+for v in c89 c90 c99 c11 c17 c23; do
+    "$IWAC" -std=$v "$TMP/std0.c" > "$TMP/std0_$v.elf" \
+        || fail "-std段0: -std=$v が訳せない"
+    cmp -s "$TMP/std0_def.elf" "$TMP/std0_$v.elf" \
+        || fail "-std段0: -std=$v で出力が変わった (段0は不変のはず)"
+done
+echo "ok: -std段0: 各値で出力は既定と同じ"
+# 繰り返しは最後を採る (-I との混在も)
+"$IWAC" -std=c17 -I "$TMP" -std=c89 "$TMP/std0.c" > "$TMP/std0_rep.elf" \
+    || fail "-std段0: 繰り返しが訳せない"
+cmp -s "$TMP/std0_def.elf" "$TMP/std0_rep.elf" \
+    || fail "-std段0: 繰り返しで出力が変わった"
+echo "ok: -std段0: 繰り返しも出力は同じ"
+# 知らない値はエラーで、出力は空
+for v in gnu17 c2x iso9899:1990 ""; do
+    if "$IWAC" -std=$v "$TMP/std0.c" > "$TMP/std0_err.elf" 2>/dev/null; then
+        fail "-std段0: -std=$v はエラーになるはずが成功してしまった"
+    fi
+    [ ! -s "$TMP/std0_err.elf" ] \
+        || fail "-std段0: -std=$v はエラーなのに出力された"
+done
+echo "ok: -std段0: 知らない値はエラーになり、出力は空だった"
+
 
 echo "PASS"
