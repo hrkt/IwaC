@@ -2755,6 +2755,204 @@ static int parse_decl_comma(void) {
     }
 }
 
+/* K&R 形式の定義の引数まわりを読む (-std 段1)。
+ * カーソルは '(' の直後 (引数名の並びの頭)。
+ * 名前の並びと、括弧の後ろの型宣言の並びを
+ * 突き合わせて、プロトタイプ付き定義と同じ
+ * 型情報に落とす。pnames は [8][32] を平らに
+ * 見たもの、pinfo は引数ごとに7個
+ * (名前の長さ・大きさ・型タグ・ポインタ段数・
+ * 構造体番号・関数ポインタ署名・修飾子) を
+ * 平らに並べたもの (引数9つは iwac 自身の
+ * 上限に触れるため畳む)。
+ * '{' の手前で止まる (本体は呼び側が読む)。
+ * 成功したら 1、失敗したら 0 (errmsg)。
+ * 02-parse.c でなくここに置くのは容量のため
+ * (02-parse の断片 TU が frag 上限に触れた)。
+ * 暗黙 int は受けない: 型宣言の無い引数は
+ * エラーである */
+int parse_kr_params(char *pnames, int *pinfo,
+                    int *np_out) {
+    int np = 0;
+    int pdeclared[8];
+    for (int i = 0; i < 8; i++)
+        pdeclared[i] = 0;
+    if (std_version >= STD_C23) {
+        errmsg = "K&R形式の関数定義は C23 では使えません (-std=c17 等で受けます)";
+        return 0;
+    }
+    /* 引数名の並び: 名前 (, 名前)* */
+    for (;;) {
+        if (np >= 8) {
+            errmsg = "引数は8つまでです";
+            return 0;
+        }
+        skip_spaces();
+        if (!parse_ident()) {
+            errmsg = "K&R形式の引数は名前の並びで書きます";
+            return 0;
+        }
+        for (int i = 0; i < np; i++) {
+            if (pinfo[i * 7 + 0] == ident_len) {
+                int same = 1;
+                for (int j = 0; j < ident_len; j++)
+                    if (pnames[i * 32 + j] != ident_buf[j])
+                        same = 0;
+                if (same) {
+                    errmsg = "K&R形式の引数の名前が重なっています";
+                    return 0;
+                }
+            }
+        }
+        pinfo[np * 7 + 0] = ident_len;
+        for (int i = 0; i < ident_len; i++)
+            pnames[np * 32 + i] = ident_buf[i];
+        np++;
+        skip_spaces();
+        if (*cur == ',') {
+            cur++;
+            continue;
+        }
+        break;
+    }
+    if (!expect_char(')', "引数の後には ) が必要です"))
+        return 0;
+    /* 引数の型宣言の並び: { の手前まで、
+     * 型 宣言子 (, 宣言子)* ; を繰り返す。
+     * 宣言子は *名前・名前・名前[大きさ]・
+     * (*名前)(引数の型の並び) で、通常の
+     * プロトタイプの引数と同じ型情報に落とす。
+     * 型宣言の無い引数は暗黙 int になるため
+     * 受けない (どのモードでもエラー) */
+    for (;;) {
+        skip_spaces();
+        if (*cur == '{')
+            break;
+        if (*cur == ';' || *cur == '\0') {
+            errmsg = "K&R形式の定義には引数の型宣言と { 本体 } が必要です";
+            return 0;
+        }
+        if (!parse_type()) {
+            errmsg = "K&R形式の引数の型宣言は 型 名前 ; の形で書きます (型の省略=暗黙intは受けません)";
+            return 0;
+        }
+        int dbsize = parse_type_bsize;
+        int detype = parse_type_etype;
+        int dstrct = parse_type_struct;
+        int dfsig = parse_type_fsig;
+        int drawq = parse_type_quals;
+        /* 型の後ろの * は1つ目の宣言子のもの
+         * (コンマ宣言 parse_decl_comma と同じ) */
+        int dbase_pl = parse_type_plevel -
+                       parse_type_decl_stars;
+        int dfirst_stars = parse_type_decl_stars;
+        for (;;) {
+            skip_spaces();
+            int stars = 0;
+            while (*cur == '*') {
+                stars++;
+                cur++;
+                skip_spaces();
+            }
+            int dpl = dbase_pl + stars + dfirst_stars;
+            dfirst_stars = 0;
+            int dtrailq = scan_trailing_quals();
+            char dname[32];
+            int dlen = 0;
+            int vbs = dbsize;
+            int vet = detype;
+            int vpl = dpl;
+            int vst = dstrct;
+            int vfs = dfsig;
+            skip_spaces();
+            if (*cur == '(') {
+                /* 関数ポインタ引数: 型 (*名前) (型の並び) */
+                int dsig;
+                int darr;
+                if (!parse_fptr_decl(detype, dpl, dstrct,
+                                     dfsig, dname, &dlen,
+                                     &darr, &dsig))
+                    return 0;
+                if (darr >= 0) {
+                    errmsg = "関数ポインタの配列は引数にできません";
+                    return 0;
+                }
+                vbs = 8;
+                vet = 8;
+                vpl = 0;
+                vst = -1;
+                vfs = dsig + 1;
+            } else {
+                if (!parse_ident()) {
+                    errmsg = "K&R形式の引数の型宣言には名前が必要です";
+                    return 0;
+                }
+                dlen = ident_len;
+                for (int i = 0; i < dlen; i++)
+                    dname[i] = ident_buf[i];
+                skip_spaces();
+                if (*cur == '[') {
+                    /* 配列の形の引数: 先頭要素への
+                     * ポインタに化ける (v76 と同じ) */
+                    cur++;
+                    skip_spaces();
+                    if (*cur != ']') {
+                        if (parse_const_value() < 0)
+                            return 0;
+                    }
+                    if (!expect_char(']', "引数の [ の後には ] が必要です"))
+                        return 0;
+                    vpl++;
+                    vbs = 8;
+                }
+            }
+            /* 名前の並びと突き合わせる */
+            int k = -1;
+            for (int i = 0; i < np; i++) {
+                if (pinfo[i * 7 + 0] == dlen) {
+                    int same = 1;
+                    for (int j = 0; j < dlen; j++)
+                        if (pnames[i * 32 + j] != dname[j])
+                            same = 0;
+                    if (same)
+                        k = i;
+                }
+            }
+            if (k < 0) {
+                errmsg = "K&R形式の型宣言が引数の名前と合いません";
+                return 0;
+            }
+            if (pdeclared[k]) {
+                errmsg = "K&R形式の引数の型宣言が重なっています";
+                return 0;
+            }
+            pdeclared[k] = 1;
+            pinfo[k * 7 + 1] = vbs;
+            pinfo[k * 7 + 2] = vet;
+            pinfo[k * 7 + 3] = vpl;
+            pinfo[k * 7 + 4] = vst;
+            pinfo[k * 7 + 5] = vfs;
+            pinfo[k * 7 + 6] = qual_resolve(drawq, dtrailq, vpl);
+            skip_spaces();
+            if (*cur == ',') {
+                cur++;
+                continue;
+            }
+            if (!expect_char(';', "K&R形式の引数の型宣言の終わりには ; が必要です"))
+                return 0;
+            break;
+        }
+    }
+    for (int i = 0; i < np; i++) {
+        if (!pdeclared[i]) {
+            errmsg = "K&R形式では全ての引数に型宣言が必要です (型の省略=暗黙intは受けません)";
+            return 0;
+        }
+    }
+    *np_out = np;
+    return 1;
+}
+
 int parse_decl_stmt(void) {
     /* コンマ区切りの宣言 (v75) かどうかを先読みする:
      * ; より前に、かっこの外の , があればそちらへ。
