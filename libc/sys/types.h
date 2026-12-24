@@ -20,6 +20,8 @@ typedef int uid_t;
 typedef int pid_t;
 typedef int gid_t;
 typedef long dev_t;
+typedef char *caddr_t;  /* BSD の汎用アドレス型
+                         * (Berkeley DB 1.85 が使う) */
 
 /* BSD の短い型名 (sys/param.h にも同じ定義がある) */
 typedef unsigned char u_char;

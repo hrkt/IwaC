@@ -833,7 +833,14 @@ static void scope_exit(void) {
  * 大きさは末尾パディング込み (C 互換レイアウト)。
  * メンバ表: 全タグのメンバを並べた1枚の表で、各メンバは
  * 名前・オフセット・型タグ・ポインタ段数・構造体番号
- * (-1 = 構造体でない)・配列の個数 (0 = 配列でない) を持つ。
+ * (-1 = 構造体でない)・配列の個数 (0 = 配列でない) と、
+ * 所有タグ (smem_owner、タグ番号 + 1) を持つ。所有タグが
+ * 要るのは、匿名構造体メンバ
+ * (struct { ... } hq; の形。Berkeley DB 1.85 の
+ * queue マクロ CIRCLEQ_ENTRY が展開する形) のためで、
+ * 内側の定義のメンバが外側のメンバの間に割り込むので、
+ * 「タグのメンバは表の中で連続している」という前提が
+ * 成り立たない。メンバの引きは所有タグで絞る。
  * メンバ合計の上限は当初160だったが、locale (lconv) と
  * deflate の構造体が同居する gunzip の TU で173個に
  * 達したため224へ引き上げた (2026-12-21) */
@@ -860,6 +867,9 @@ int smem_bitoff[224];  /* ビットフィールドのユニット
                              * 内のビット位置 (v67) */
 int smem_bitw[224];    /* ビットフィールドの幅
                              * (0 = 通常のメンバ、v67) */
+char smem_owner[224];  /* 所有タグ番号 + 1 (匿名
+                             * 構造体メンバで内側の
+                             * メンバが割り込むため) */
 int nsmem;
 
 /* --- enum の名簿 (v47、設計は doc/enum-union.md) ---
@@ -893,9 +903,13 @@ int find_struct_tag(char *name, int len) {
 }
 
 /* タグ tg のメンバから名前を探す。あればメンバ番号、
- * 無ければ -1 */
+ * 無ければ -1。匿名構造体メンバでは内側のメンバが
+ * 表の中で外側の間に割り込むので、範囲でなく
+ * 所有タグ (smem_owner) で絞る */
 static int find_member(int tg, char *name, int len) {
-    for (int i = stag_mfirst[tg]; i < stag_mfirst[tg] + stag_mcount[tg]; i++) {
+    for (int i = 0; i < nsmem; i++) {
+        if (smem_owner[i] != tg + 1)
+            continue;
         if (smem_name_len[i] != len)
             continue;
         int j = 0;
@@ -903,6 +917,20 @@ static int find_member(int tg, char *name, int len) {
             j++;
         if (j == len)
             return i;
+    }
+    return -1;
+}
+
+/* タグ tg の k 番目 (0 から) のメンバ番号を返す。
+ * 無ければ -1。初期化子がメンバを順に辿るために
+ * 使う (find_member と同じく所有タグで絞る) */
+int struct_member_at(int tg, int k) {
+    for (int i = 0; i < nsmem; i++) {
+        if (smem_owner[i] != tg + 1)
+            continue;
+        if (k == 0)
+            return i;
+        k--;
     }
     return -1;
 }
@@ -2263,6 +2291,47 @@ static int parse_postfix_expr(void) {
             ts = smem_struct[mi] - 1;
             tp = smem_plevel[mi];
             tf = smem_fsig[mi];
+        } else if (k == NODE_ADDR) {
+            /* &相手 の形: 相手の型に段数を1つ足す。
+             * (&mp.lqh)->cqh_first のように、構造体
+             * メンバの住所へ -> を付ける形のため
+             * (queue マクロの CIRCLEQ_INIT(&head)
+             * が展開する形) */
+            int o = node_lhs[node];
+            int ok = node_kind[o];
+            if (ok == NODE_VAR) {
+                int v = node_val[o];
+                ts = var_struct[v] - 1;
+                tp = var_plevel[v] + 1;
+                tf = var_fsig[v];
+            } else if (ok == NODE_MEMBER ||
+                       ok == NODE_MELEM) {
+                int mi = node_val[o];
+                ts = smem_struct[mi] - 1;
+                tp = smem_plevel[mi] + 1;
+                tf = smem_fsig[mi];
+                if (ok == NODE_MEMBER && smem_count[mi] > 0)
+                    tarr = 1;  /* 配列そのものの住所 */
+            } else if (ok == NODE_INDEX ||
+                       ok == NODE_INDEX2) {
+                int a = node_val[o];
+                ts = arr_struct[a] - 1;
+                tp = arr_plevel[a] + 1;
+                tf = arr_fsig[a];
+            } else if (ok == NODE_PINDEX) {
+                int v = node_val[o];
+                ts = var_struct[v] - 1;
+                tp = var_plevel[v];
+                tf = var_fsig[v];
+            } else if (ok == NODE_DEREF) {
+                int oo = node_lhs[o];
+                if (node_kind[oo] == NODE_VAR) {
+                    int v = node_val[oo];
+                    ts = var_struct[v] - 1;
+                    tp = var_plevel[v];
+                    tf = var_fsig[v];
+                }
+            }
         } else if (k == NODE_DEREF) {
             /* *p の形: 相手が変数なら、その指す先の型 */
             int o = node_lhs[node];
@@ -3153,18 +3222,38 @@ int parse_type(void) {
          * 数える。キーワードとタグの種別 (struct か
          * union か) が食い違えば型ではない */
         int want_union = ident_is("union");
+        char *kw = cur - ident_len;  /* キーワードの頭 */
         skip_spaces();
+        if (*cur != '{') {
+            /* タグつき定義 (struct タグ { ... } 名前;
+             * の形。Berkeley DB 1.85 の CIRCLEQ_HEAD
+             * がメンバの型として展開する形) かどうか
+             * 先読みする。定義でなければタグの頭へ
+             * 戻して下の通常の読みへ */
+            char *save = cur;
+            if (!parse_ident())
+                return 0;
+            skip_spaces();
+            if (*cur != '{')
+                cur = save;
+        }
         if (*cur == '{') {
-            /* 無名 struct の定義つき型 (tail の read.c) */
-            cur -= want_union ? 5 : 6;
+            /* 定義つき型: 無名 (struct { ... } 名前;
+             * tail の read.c と、queue マクロ
+             * CIRCLEQ_ENTRY がメンバの型として展開
+             * する形) とタグつきの両方。キーワードの
+             * 頭へ戻して定義として読む */
+            cur = kw;
+            int save_no_semi = struct_def_no_semi;
             struct_def_no_semi = 1;
             int ok = parse_struct_def();
-            struct_def_no_semi = 0;
+            struct_def_no_semi = save_no_semi;
             if (ok < 0)
                 return 0;
-            /* メンバの中で前方タグが登録されると
-             * 最後のタグが自分とは限らないので、
-             * 定義側が残した番号を使う */
+            /* メンバの中で前方タグや内側の匿名
+             * 構造体が登録されると最後のタグが
+             * 自分とは限らないので、定義側が
+             * 残した番号を使う */
             int tg = struct_def_tag;
             skip_spaces();
             int stars = 0;
@@ -3213,13 +3302,37 @@ int parse_type(void) {
     if (ident_is("enum")) {
         /* enum タグ (v47): 中身は int と同じ。タグ表に
          * あることだけ確かめ、型タグ 8・大きさ 8 で
-         * 返す。ポインタ段数は後ろの * で数える */
+         * 返す。ポインタ段数は後ろの * で数える。
+         * 定義つき (enum { ... } 名前; と
+         * enum タグ { ... } 名前;) も型として受ける
+         * (匿名構造体メンバと同じ作法) */
+        char *kw = cur - ident_len;
         skip_spaces();
-        if (!parse_ident())
-            return 0;
-        int tg = find_enum_tag(ident_buf, ident_len);
-        if (tg < 0)
-            return 0;
+        if (*cur != '{') {
+            char *save = cur;
+            if (!parse_ident())
+                return 0;
+            skip_spaces();
+            if (*cur != '{')
+                cur = save;
+        }
+        int tg;
+        if (*cur == '{') {
+            cur = kw;
+            int save_no_semi = enum_def_no_semi;
+            enum_def_no_semi = 1;
+            int ok = parse_enum_def();
+            enum_def_no_semi = save_no_semi;
+            if (ok < 0)
+                return 0;
+            tg = enum_def_tag;
+        } else {
+            if (!parse_ident())
+                return 0;
+            tg = find_enum_tag(ident_buf, ident_len);
+            if (tg < 0)
+                return 0;
+        }
         skip_spaces();
         int stars = 0;
         while (*cur == '*') {  /* ポインタの印を数える */

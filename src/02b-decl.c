@@ -601,15 +601,17 @@ int parse_typedef(void) {
             cur = td_save;
             int td_ok;
             if (is_enum) {
+                int save_no_semi = enum_def_no_semi;
                 enum_def_no_semi = 1;
                 td_ok = parse_enum_def();
-                enum_def_no_semi = 0;
+                enum_def_no_semi = save_no_semi;
                 if (td_ok >= 0)
                     td_enum = enum_def_tag;
             } else {
+                int save_no_semi = struct_def_no_semi;
                 struct_def_no_semi = 1;
                 td_ok = parse_struct_def();
-                struct_def_no_semi = 0;
+                struct_def_no_semi = save_no_semi;
                 if (td_ok >= 0)
                     td_struct = struct_def_tag;
             }
@@ -767,6 +769,68 @@ int parse_typedef(void) {
     return 0;
 }
 
+/* 合成タグ (__anon + 番号) の構造体かどうか。
+ * 匿名構造体メンバの型は定義のたびに別の合成
+ * タグになるので、同じ構成の再定義の比較では
+ * タグ番号でなく形で比べるために使う */
+static int stag_is_anon(int tg) {
+    char *pre = "__anon";
+    if (stag_name_len[tg] < 6)
+        return 0;
+    for (int i = 0; i < 6; i++) {
+        if (stag_names[tg][i] != pre[i])
+            return 0;
+    }
+    return 1;
+}
+
+/* 2つの構造体タグが同じ構成か。タグが同じなら
+ * 同じ。違うタグでも、どちらかが匿名 (合成タグ)
+ * なら大きさ・アラインメント・union かどうかと
+ * メンバの並び (名前・オフセット・型。構造体
+ * メンバは再帰) が全部同じなら同じとみなす。
+ * 名前つき同士の違うタグは別の型 */
+static int struct_shape_same(int a, int b, int depth) {
+    if (a == b)
+        return 1;
+    if (depth > 8)
+        return 0;
+    if (!stag_is_anon(a) && !stag_is_anon(b))
+        return 0;
+    if (stag_size[a] != stag_size[b] ||
+        stag_align[a] != stag_align[b] ||
+        stag_mcount[a] != stag_mcount[b] ||
+        (stag_union[a] != 0) != (stag_union[b] != 0))
+        return 0;
+    for (int k = 0; k < stag_mcount[a]; k++) {
+        int ma = struct_member_at(a, k);
+        int mb = struct_member_at(b, k);
+        if (ma < 0 || mb < 0)
+            return 0;
+        if (smem_name_len[ma] != smem_name_len[mb] ||
+            smem_off[ma] != smem_off[mb] ||
+            smem_etype[ma] != smem_etype[mb] ||
+            smem_plevel[ma] != smem_plevel[mb] ||
+            smem_fsig[ma] != smem_fsig[mb] ||
+            smem_count[ma] != smem_count[mb] ||
+            smem_bitoff[ma] != smem_bitoff[mb] ||
+            smem_bitw[ma] != smem_bitw[mb])
+            return 0;
+        for (int j = 0; j < smem_name_len[ma]; j++) {
+            if (smem_names[ma][j] != smem_names[mb][j])
+                return 0;
+        }
+        if ((smem_struct[ma] == 0) != (smem_struct[mb] == 0))
+            return 0;
+        if (smem_struct[ma] > 0 &&
+            !struct_shape_same(smem_struct[ma] - 1,
+                               smem_struct[mb] - 1,
+                               depth + 1))
+            return 0;
+    }
+    return 1;
+}
+
 /* 構造体と union の定義を読む (v37、union は v47):
  * struct / union タグ { メンバ... } ;
  * ファイルの範囲でだけ呼ばれる (振り分けは
@@ -851,6 +915,12 @@ int parse_struct_def(void) {
     int offset = 0;
     int maxalign = 1;
     int mcount = 0;
+    /* この定義のメンバ番号の並び。匿名構造体
+     * メンバ (struct { ... } hq;) では内側の
+     * メンバが表の中で間に割り込むので、自分の
+     * メンバは連続しない。重なり検査と再定義の
+     * 比較はこの並びで行う */
+    int own[224];
     /* ビットフィールドのユニットの状態 (v67、
      * 設計は doc/bitfields.md): 開いている
      * ユニットの型・位置・使ったビット数 */
@@ -1036,10 +1106,14 @@ int parse_struct_def(void) {
             if (eal > maxalign)
                 maxalign = eal;
         }
-        for (int i = mstart; i < nsmem; i++) {
-            if (smem_name_len[i] == mlen) {
+        /* 重なりは自分のメンバ同士だけを見る。
+         * 匿名構造体メンバの内側のメンバ名とは
+         * 重なってよい (別の構造体のメンバ) */
+        for (int i = 0; i < mcount; i++) {
+            int oi = own[i];
+            if (smem_name_len[oi] == mlen) {
                 int j = 0;
-                while (j < mlen && smem_names[i][j] == mname[j])
+                while (j < mlen && smem_names[oi][j] == mname[j])
                     j++;
                 if (j == mlen) {
                     errmsg = "メンバ名が重なっています";
@@ -1064,6 +1138,8 @@ int parse_struct_def(void) {
         smem_count[mi] = marr;
         smem_bitoff[mi] = mbitoff;
         smem_bitw[mi] = bitw >= 0 ? bitw : 0;
+        smem_owner[mi] = (char)(tg + 1);
+        own[mcount] = mi;
         mcount++;
     }
     if (!struct_def_no_semi &&
@@ -1085,13 +1161,24 @@ int parse_struct_def(void) {
                     is_union == (stag_union[tg] != 0));
         if (same) {
             for (int k = 0; k < mcount; k++) {
-                int a = stag_mfirst[tg] + k;
-                int b = mstart + k;
-                if (smem_name_len[a] != smem_name_len[b] ||
+                /* 元のメンバは仮置きより前に並んでいる
+                 * ので、所有タグで引く k 番目が元。
+                 * 仮置きは own の並び。匿名構造体
+                 * メンバの型は合成タグが毎回変わる
+                 * ので、形で比べる */
+                int a = struct_member_at(tg, k);
+                int b = own[k];
+                if (a < 0 ||
+                    smem_name_len[a] != smem_name_len[b] ||
                     smem_off[a] != smem_off[b] ||
                     smem_etype[a] != smem_etype[b] ||
                     smem_plevel[a] != smem_plevel[b] ||
-                    smem_struct[a] != smem_struct[b] ||
+                    (smem_struct[a] == 0) !=
+                        (smem_struct[b] == 0) ||
+                    (smem_struct[a] > 0 &&
+                     !struct_shape_same(smem_struct[a] - 1,
+                                        smem_struct[b] - 1,
+                                        0)) ||
                     smem_fsig[a] != smem_fsig[b] ||
                     smem_count[a] != smem_count[b] ||
                     smem_bitoff[a] != smem_bitoff[b] ||
@@ -1113,16 +1200,21 @@ int parse_struct_def(void) {
             return -1;
         }
         stag_complete[tg] = 1;  /* 定義の途中から戻す */
+        struct_def_tag = tg;  /* 内側の定義で上書き
+                               * されているので戻す */
         return 0;
     }
-    /* 新規か、前方宣言されたタグの完成。メンバの
-     * 置き場は今読んだ範囲 (前方宣言の時点の
-     * nsmem ではない) */
-    stag_mfirst[tg] = mstart;
+    /* 新規か、前方宣言されたタグの完成。メンバは
+     * 所有タグ (smem_owner) で引くので、置き場の
+     * 連続は要らない (匿名構造体メンバの内側が
+     * 間に割り込む)。stag_mfirst は最初の
+     * メンバの位置として残すだけ */
+    stag_mfirst[tg] = own[0];
     stag_size[tg] = total;
     stag_align[tg] = maxalign;
     stag_mcount[tg] = mcount;
     stag_complete[tg] = 1;
+    struct_def_tag = tg;
     return 0;
 }
 
@@ -1720,14 +1812,13 @@ static int init_chain_store(int tail, int elem, int val) {
 static int parse_struct_init(int base, int tag, int tail) {
     cur++;  /* '{' を消費 (呼び側で確認済み) */
     int nmem = stag_mcount[tag];
-    int first = stag_mfirst[tag];
     int i = 0;
     skip_spaces();
     if (*cur == '}') {
         cur++;
         /* 値が無い: 全メンバ 0 埋め */
         for (int j = 0; j < nmem; j++) {
-            tail = init_zero_member(base, first + j, tail);
+            tail = init_zero_member(base, struct_member_at(tag, j), tail);
             if (tail < 0)
                 return -1;
         }
@@ -1743,7 +1834,7 @@ static int parse_struct_init(int base, int tag, int tail) {
             errmsg = "union の初期化子は先頭のメンバだけです";
             return -1;
         }
-        tail = parse_member_init(base, first + i, tail);
+        tail = parse_member_init(base, struct_member_at(tag, i), tail);
         if (tail < 0)
             return -1;
         i++;
@@ -1768,7 +1859,7 @@ static int parse_struct_init(int base, int tag, int tail) {
      * 後から 0 で消してしまうので、埋めない (v47) */
     if (!stag_union[tag]) {
         for (int j = i; j < nmem; j++) {
-            tail = init_zero_member(base, first + j, tail);
+            tail = init_zero_member(base, struct_member_at(tag, j), tail);
             if (tail < 0)
                 return -1;
         }
@@ -1916,9 +2007,8 @@ static int parse_elem_init(int base, int mi, int idx, int tail) {
 
 static int init_zero_struct(int base, int tag, int tail) {
     int nmem = stag_mcount[tag];
-    int first = stag_mfirst[tag];
     for (int j = 0; j < nmem; j++) {
-        tail = init_zero_member(base, first + j, tail);
+        tail = init_zero_member(base, struct_member_at(tag, j), tail);
         if (tail < 0)
             return -1;
     }

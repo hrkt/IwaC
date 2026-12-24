@@ -81,3 +81,4 @@ fmt_scaled、string、ctype、open/read/write。
 - [dirname.md](dirname.md) — dirname コマンドと関数
 - [yes.md](yes.md) — yes コマンド
 - [pwd.md](pwd.md) — pwd コマンド
+- [queue.md](queue.md) — BSD のリストマクロ (CIRCLEQ / SLIST)
