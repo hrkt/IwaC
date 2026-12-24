@@ -9333,5 +9333,132 @@ for v in gnu17 c2x iso9899:1990 ""; do
 done
 echo "ok: -std段0: 知らない値はエラーになり、出力は空だった"
 
+# --- -std 段1: K&R 形式の関数定義 ---
+# doc/std-option-design.md 段1。括弧の中は引数名の
+# 並び、型は括弧の後ろに書く形 (BDB 1.85 の形)。
+# C89〜C17 で受けて警告し、C23 でエラー。
+# 暗黙 int (戻り値・引数の型・変数の型の省略) は
+# どのモードでも受けない。旧ビルドでは引数の
+# 名前の並びで落ちる
+cat > "$TMP/std1.c" <<'EOF'
+typedef struct DBT { char *data; int size; } DBT;
+static int add(a, b)
+    int a, b;
+{
+    return a + b;
+}
+static int get(p, key, val)
+    char *p;
+    const DBT *key, *val;
+{
+    return p[0] + key->size + val->size;
+}
+/* 引数昇格: K&R 形式では char / short は int に、
+ * float は double に昇格して渡る約束だった
+ * (C17 6.5.2.2)。iwac は plain な char / short /
+ * int が全部8バイトで float 型が無く double
+ * だけのため、昇格は現行表現では何もしない。
+ * ここでは char / short / double の受け渡しが
+ * プロトタイプ付きと同じ値になることを固定する */
+static int prom(c, s, d)
+    char c;
+    short s;
+    double d;
+{
+    return c + s + (int)d;
+}
+int main(void) {
+    DBT k;
+    DBT v;
+    k.size = 1;
+    v.size = 2;
+    putc(add(40, 25));
+    putc(get("A", &k, &v));
+    putc(prom(65, 2, 3.0));
+    return 0;
+}
+EOF
+for v in c89 c90 c99 c11 c17; do
+    "$IWAC" --bare -std=$v "$TMP/std1.c" \
+        > "$TMP/std1_$v.bin" 2> "$TMP/std1_$v.log" \
+        || fail "-std段1: -std=$v で K&R 定義が訳せない"
+    grep -q 'iwac: warning: K&R形式の関数定義' \
+        "$TMP/std1_$v.log" \
+        || fail "-std段1: -std=$v で警告が出ていない"
+    cmp -s "$TMP/std1_c89.bin" "$TMP/std1_$v.bin" \
+        || fail "-std段1: -std=$v で出力が c89 と違う"
+done
+echo "ok: -std段1: K&R 定義は C89〜C17 で受けて警告し、出力は同じ"
+# 既定 (C17 相当) でも受ける
+"$IWAC" --bare "$TMP/std1.c" > "$TMP/std1_def.bin" \
+    2> "$TMP/std1_def.log" \
+    || fail "-std段1: 既定で K&R 定義が訳せない"
+cmp -s "$TMP/std1_c89.bin" "$TMP/std1_def.bin" \
+    || fail "-std段1: 既定の出力が c89 と違う"
+check_tail "$TMP/std1_c89.bin" ADF "-std段1: K&R 定義の実行 (昇格含む)"
+# C23 ではエラーで、出力は空。誘導も出る
+if "$IWAC" --bare -std=c23 "$TMP/std1.c" \
+        > "$TMP/std1_c23.bin" 2> "$TMP/std1_c23.log"; then
+    fail "-std段1: C23 で K&R 定義が通ってしまった"
+fi
+[ ! -s "$TMP/std1_c23.bin" ] \
+    || fail "-std段1: C23 はエラーなのに出力された"
+grep -q 'C23 では使えません' "$TMP/std1_c23.log" \
+    || fail "-std段1: C23 のエラー文が違う"
+echo "ok: -std段1: K&R 定義は C23 でエラーになり、出力は空だった"
+# 先行プロトタイプ・register・配列・関数ポインタ引数
+cat > "$TMP/std1b.c" <<'EOF'
+int apply(int (*)(int), int);
+static int inc(x)
+    register int x;
+{
+    return x + 1;
+}
+int apply(fp, v)
+    int (*fp)(int);
+    int v;
+{
+    return fp(v);
+}
+static int sum(a, n)
+    int a[];
+    int n;
+{
+    return a[0] + a[n - 1];
+}
+int main(void) {
+    int a[2];
+    a[0] = 60;
+    a[1] = 5;
+    putc(apply(inc, 64));
+    putc(sum(a, 2));
+    return 0;
+}
+EOF
+"$IWAC" --bare -std=c89 "$TMP/std1b.c" \
+    > "$TMP/std1b.bin" 2>/dev/null \
+    || fail "-std段1: プロトタイプ・register・配列・関数ポインタの形が訳せない"
+check_tail "$TMP/std1b.bin" AA "-std段1: 先行プロトタイプと宣言子の形"
+# 暗黙 int と不正な形は、C89 でもエラーで出力は空
+for prog in \
+    'int f(a, b) int a; { return a + b; } int main(void) { return f(1, 2); }' \
+    'int f(a) a; { return a; } int main(void) { return f(1); }' \
+    'f(a) int a; { return a; } int main(void) { return f(1); }' \
+    'int main(void) { register x; return 0; }' \
+    'x; int main(void) { return 0; }' \
+    'int f(a) int a; int a; { return a; } int main(void) { return f(1); }' \
+    'int f(a) int b; { return a; } int main(void) { return f(1); }' \
+    'int f(a, a) int a; { return a; } int main(void) { return f(1, 2); }'
+do
+    printf '%s\n' "$prog" > "$TMP/std1_err.c"
+    if "$IWAC" --bare -std=c89 "$TMP/std1_err.c" \
+            > "$TMP/std1_err.bin" 2>/dev/null; then
+        fail "-std段1: 暗黙 int 等が C89 で通ってしまった: $prog"
+    fi
+    [ ! -s "$TMP/std1_err.bin" ] \
+        || fail "-std段1: エラーなのに出力された: $prog"
+done
+echo "ok: -std段1: 暗黙 int と不正な形は C89 でもエラーになり、出力は空だった"
+
 
 echo "PASS"
