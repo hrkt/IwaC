@@ -69,5 +69,9 @@ int symlink(char *target, char *path);
 int chown(char *path, uid_t owner, gid_t group);
 int fchown(int fd, uid_t owner, gid_t group);
 int lchown(char *path, uid_t owner, gid_t group);
+/* chmod 束移植 (2026-12-24) で追加。
+ * 所有者の実体が無いので EPERM (file.c) */
+int fchownat(int fd, char *path, uid_t owner,
+             gid_t group, int flags);
 
 #endif

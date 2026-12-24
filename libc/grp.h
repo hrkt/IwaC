@@ -16,5 +16,9 @@ struct group {
 
 struct group *getgrgid(gid_t gid);
 char *group_from_gid(gid_t gid, int nogroup);
+/* chmod 移植 (2026-12-24) で追加。BSD では
+ * util.h の宣言だが、chmod が grp.h だけ
+ * include するのでここにも置く */
+int gid_from_group(char *name, gid_t *gid);
 
 #endif

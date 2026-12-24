@@ -18,7 +18,9 @@
 #define USHRT_MAX 65535
 #define INT_MAX 2147483647
 #define INT_MIN (-2147483647 - 1)
-#define UINT_MAX 4294967295
+/* 10進リテラルでは書けない大きさなので
+ * 16進で書く (chmod 移植 2026-12-24) */
+#define UINT_MAX ((unsigned int)0xffffffff)
 #define LONG_MAX ((1 << 62) * 2 - 1)
 #define LONG_MIN (-((1 << 62) * 2 - 1) - 1)
 #define ULONG_MAX ((unsigned long)-1)

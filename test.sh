@@ -7883,6 +7883,194 @@ EOF
 run_qemu "$TMP/libc_rmdir.bin" "$TMP/libc_rmdir.log" grep 'rmdir bad=' 3
 grep -qx 'rmdir bad=0' "$TMP/libc_rmdir.log" || fail "libc: rmdir の結果が違う"
 echo "ok: libc: rmdir"
+# chmod / basename / dirname / yes / pwd 移植
+# (2026-12-24)。chmod はメモリ FS 相手に
+# 実行ビットの付け外しと -R を見る
+cat > "$TMP/libc_chmod.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+void kosaba_init(int argc, char **argv, char **envp);
+void memfs_init(void);
+int chmod_main(int argc, char *argv[]);
+static int mode_of(char *path) {
+    struct stat sb;
+    if (stat(path, &sb) != 0)
+        return -1;
+    return sb.st_mode & 07777;
+}
+int main(void) {
+    char *argv[6];
+    int bad;
+    bad = 0;
+    memfs_init();
+    /* +x で実行ビットが立つ (0644 -> 0755) */
+    argv[0] = "chmod"; argv[1] = "+x";
+    argv[2] = "/src.txt"; argv[3] = NULL;
+    kosaba_init(3, argv, NULL);
+    if (chmod_main(3, argv) != 0) bad++;
+    if (mode_of("/src.txt") != 0755) bad++;
+    /* 8進で付け直す */
+    optind = 1;
+    argv[0] = "chmod"; argv[1] = "600";
+    argv[2] = "/src.txt"; argv[3] = NULL;
+    kosaba_init(3, argv, NULL);
+    if (chmod_main(3, argv) != 0) bad++;
+    if (mode_of("/src.txt") != 0600) bad++;
+    /* u+x は所有者だけ */
+    optind = 1;
+    argv[0] = "chmod"; argv[1] = "u+x";
+    argv[2] = "/src.txt"; argv[3] = NULL;
+    kosaba_init(3, argv, NULL);
+    if (chmod_main(3, argv) != 0) bad++;
+    if (mode_of("/src.txt") != 0700) bad++;
+    /* -R で木を辿る */
+    optind = 1;
+    argv[0] = "chmod"; argv[1] = "-R";
+    argv[2] = "go-rwx"; argv[3] = "/d";
+    argv[4] = NULL;
+    kosaba_init(4, argv, NULL);
+    if (chmod_main(4, argv) != 0) bad++;
+    if (mode_of("/d/a.txt") != 0600) bad++;
+    if (mode_of("/d/sub/b.txt") != 0600) bad++;
+    if (mode_of("/d") != 0700) bad++;
+    /* 無いファイルは失敗を返す */
+    optind = 1;
+    argv[0] = "chmod"; argv[1] = "+x";
+    argv[2] = "/nonexistent"; argv[3] = NULL;
+    kosaba_init(3, argv, NULL);
+    if (chmod_main(3, argv) == 0) bad++;
+    printf("chmod bad=%d\n", bad);
+    return 0;
+}
+#define main chmod_main
+#include "chmod.c"
+EOF
+"$IWAC" --bare -I libc -I userland/ports/chmod "$TMP/libc_chmod.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/stat.c libc/malloc.c libc/file.c libc/dirent.c libc/fts.c libc/util.c libc/pwcache.c "$TMP/libc_fileops_fs.c" > "$TMP/libc_chmod.bin" || fail "libc: chmod が訳せない"
+run_qemu "$TMP/libc_chmod.bin" "$TMP/libc_chmod.log" grep 'chmod bad=' 3
+grep -qx 'chmod bad=0' "$TMP/libc_chmod.log" || fail "libc: chmod の結果が違う"
+echo "ok: libc: chmod"
+cat > "$TMP/libc_libgen.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+#include <libgen.h>
+#include <stdlib.h>
+#include <unistd.h>
+void kosaba_init(int argc, char **argv, char **envp);
+int basename_main(int argc, char *argv[]);
+int dirname_main(int argc, char *argv[]);
+int main(void) {
+    char *argv[4];
+    int bad;
+    bad = 0;
+    if (strcmp(basename("/usr/lib/libc.a"), "libc.a")) bad++;
+    if (strcmp(basename("/usr/lib/"), "lib")) bad++;
+    if (strcmp(basename("/"), "/")) bad++;
+    if (strcmp(basename(""), ".")) bad++;
+    if (strcmp(basename("file"), "file")) bad++;
+    if (strcmp(dirname("/usr/lib/libc.a"), "/usr/lib")) bad++;
+    if (strcmp(dirname("/usr/"), "/")) bad++;
+    if (strcmp(dirname("usr/lib"), "usr")) bad++;
+    if (strcmp(dirname("file"), ".")) bad++;
+    if (strcmp(dirname("/"), "/")) bad++;
+    if (strcmp(dirname(""), ".")) bad++;
+    printf("libgen bad=%d\n", bad);
+    argv[0] = "basename"; argv[1] = "/a/b.txt";
+    argv[2] = ".txt"; argv[3] = NULL;
+    kosaba_init(3, argv, NULL);
+    basename_main(3, argv);
+    optind = 1;
+    argv[0] = "dirname"; argv[1] = "/a/b.txt";
+    argv[2] = NULL;
+    kosaba_init(2, argv, NULL);
+    dirname_main(2, argv);
+    return 0;
+}
+#define main basename_main
+#include "basename.c"
+#undef main
+#define main dirname_main
+#define usage dirname_usage
+#include "dirname.c"
+EOF
+"$IWAC" --bare -I libc -I userland/ports/basename -I userland/ports/dirname "$TMP/libc_libgen.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/stat.c libc/malloc.c libc/libgen.c "$TMP/libc_fileops_fs.c" > "$TMP/libc_libgen.bin" || fail "libc: basename/dirname が訳せない"
+run_qemu "$TMP/libc_libgen.bin" "$TMP/libc_libgen.log" grep '[exit 0]' 3
+grep -qx 'libgen bad=0' "$TMP/libc_libgen.log" || fail "libc: basename/dirname の結果が違う"
+grep -qx 'b' "$TMP/libc_libgen.log" || fail "libc: basename コマンドの出力が違う"
+grep -qx '/a' "$TMP/libc_libgen.log" || fail "libc: dirname コマンドの出力が違う"
+echo "ok: libc: basename / dirname"
+cat > "$TMP/libc_pwd.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+void kosaba_init(int argc, char **argv, char **envp);
+void memfs_init(void);
+extern void (*memfs_on_exit)(int);
+int pwd_main(int argc, char *argv[]);
+static void after_pwd(int status) {
+    printf("pwd status=%d\n", status);
+}
+int main(void) {
+    char *argv[3];
+    char *cwd;
+    int bad;
+    bad = 0;
+    memfs_init();
+    if (chdir("/d") != 0) bad++;
+    cwd = getcwd(NULL, 0);
+    if (cwd == NULL || strcmp(cwd, "/d") != 0) bad++;
+    free(cwd);
+    printf("pwd bad=%d\n", bad);
+    argv[0] = "pwd"; argv[1] = "-P"; argv[2] = NULL;
+    kosaba_init(2, argv, NULL);
+    memfs_on_exit = after_pwd;
+    pwd_main(2, argv);
+    return 0;
+}
+#define main pwd_main
+#include "pwd.c"
+EOF
+"$IWAC" --bare -I libc -I userland/ports/pwd "$TMP/libc_pwd.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/stat.c libc/malloc.c libc/file.c libc/env.c "$TMP/libc_fileops_fs.c" > "$TMP/libc_pwd.bin" || fail "libc: pwd が訳せない"
+run_qemu "$TMP/libc_pwd.bin" "$TMP/libc_pwd.log" grep 'pwd status=' 3
+grep -qx 'pwd bad=0' "$TMP/libc_pwd.log" || fail "libc: getcwd(NULL, 0) の結果が違う"
+grep -qx '/d' "$TMP/libc_pwd.log" || fail "libc: pwd の出力が違う"
+grep -qx 'pwd status=0' "$TMP/libc_pwd.log" || fail "libc: pwd の終了ステータスが違う"
+echo "ok: libc: pwd"
+cat > "$TMP/libc_yes.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+void kosaba_init(int argc, char **argv, char **envp);
+int yes_main(int argc, char *argv[]);
+static int yes_count;
+static int yes_puts(char *s) {
+    if (strcmp(s, "hello") != 0)
+        printf("yes bad=1\n");
+    yes_count++;
+    if (yes_count >= 3) {
+        printf("yes bad=0 count=%d\n", yes_count);
+        _exit(0);
+    }
+    return 0;
+}
+int main(void) {
+    char *argv[3];
+    argv[0] = "yes"; argv[1] = "hello"; argv[2] = NULL;
+    kosaba_init(2, argv, NULL);
+    yes_main(2, argv);
+    return 0;
+}
+#define main yes_main
+#define puts yes_puts
+#include "yes.c"
+#undef puts
+EOF
+"$IWAC" --bare -I libc -I userland/ports/yes "$TMP/libc_yes.c" libc/stdio.c libc/fmt_float.c libc/string.c libc/stdlib.c libc/ctype.c libc/errno.c libc/err.c libc/getopt.c libc/stat.c libc/malloc.c "$TMP/libc_fileops_fs.c" > "$TMP/libc_yes.bin" || fail "libc: yes が訳せない"
+run_qemu "$TMP/libc_yes.bin" "$TMP/libc_yes.log" grep 'yes bad=' 3
+grep -qx 'yes bad=0 count=3' "$TMP/libc_yes.log" || fail "libc: yes の結果が違う"
+echo "ok: libc: yes"
 cat > "$TMP/libc_mvdir.c" <<'EOF'
 #include <stdio.h>
 #include <string.h>

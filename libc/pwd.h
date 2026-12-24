@@ -22,5 +22,8 @@ struct passwd *getpwuid(uid_t uid);
 /* BSD では util.h の宣言。rm / mv が pwd.h
  * だけ include するのでここにも置く */
 char *user_from_uid(uid_t uid, int nouser);
+/* chmod 移植 (2026-12-24) で追加。同じ理由で
+ * util.h の宣言をここにも置く */
+int uid_from_user(char *name, uid_t *uid);
 
 #endif

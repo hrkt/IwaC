@@ -113,6 +113,78 @@ long strtoll(char *s, char **endptr, int base) {
     return strtol(s, endptr, base);
 }
 
+/* strtoul -- 文字列を unsigned long に変換する
+ * (POSIX)。chmod 束移植 (2026-12-24) で追加。
+ * 負号は符号なしで折り返す。範囲を超えたら
+ * ULONG_MAX で errno に ERANGE を入れる。 */
+unsigned long strtoul(char *s, char **endptr, int base) {
+    char *p;
+    unsigned long v;
+    int neg;
+    int any;
+    int d;
+    p = s;
+    while (isspace(*p))
+        p = p + 1;
+    neg = 0;
+    if (*p == 45) {
+        neg = 1;
+        p = p + 1;
+    } else if (*p == 43) {
+        p = p + 1;
+    }
+    if ((base == 0 || base == 16) && p[0] == 48 &&
+        (p[1] == 120 || p[1] == 88)) {
+        base = 16;
+        p = p + 2;
+    } else if (base == 0) {
+        if (p[0] == 48)
+            base = 8;
+        else
+            base = 10;
+    }
+    v = 0;
+    any = 0;
+    while (1) {
+        if (*p >= 48 && *p <= 57)
+            d = *p - 48;
+        else if (*p >= 97 && *p <= 122)
+            d = *p - 97 + 10;
+        else if (*p >= 65 && *p <= 90)
+            d = *p - 65 + 10;
+        else
+            break;
+        if (d >= base)
+            break;
+        any = 1;
+        if (v > (ULONG_MAX - d) / base) {
+            while (isalnum(*p))
+                p = p + 1;
+            if (endptr)
+                *endptr = p;
+            errno = ERANGE;
+            return ULONG_MAX;
+        }
+        v = v * base + d;
+        p = p + 1;
+    }
+    if (!any) {
+        if (endptr)
+            *endptr = s;
+        return 0;
+    }
+    if (endptr)
+        *endptr = p;
+    if (neg)
+        v = -v;
+    return v;
+}
+
+/* ワード幅が同じなので strtoul と同じ */
+unsigned long strtoull(char *s, char **endptr, int base) {
+    return strtoul(s, endptr, base);
+}
+
 /* getenv はここに置く。environ の実体と
  * setenv 一族は libc/env.c にあり、env.c を
  * リンクしないプログラムでは environ が NULL

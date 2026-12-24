@@ -76,3 +76,8 @@ fmt_scaled、string、ctype、open/read/write。
 - [getenv.md](getenv.md) — getenv 一族と environ
 - [env.md](env.md) — env / printenv コマンド (自前実装)
 - [readv.md](readv.md) — readv / writev
+- [chmod.md](chmod.md) — chmod コマンド
+- [basename.md](basename.md) — basename コマンドと関数
+- [dirname.md](dirname.md) — dirname コマンドと関数
+- [yes.md](yes.md) — yes コマンド
+- [pwd.md](pwd.md) — pwd コマンド

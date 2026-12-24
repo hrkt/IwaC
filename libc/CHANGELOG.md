@@ -6,6 +6,23 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.19.0 (2026-12-24)
+
+chmod と小物の束 (basename / dirname / yes /
+pwd) の移植に伴う追加:
+
+- libgen.h と basename / dirname (自作、
+  libc/libgen.c)。引数は書き換えず静的
+  バッファを返す割り切り (man basename)
+- strtoul / strtoull (stdlib.c)、
+  EXIT_SUCCESS / EXIT_FAILURE
+- getcwd(NULL, 0) の malloc 形 (file.c)
+- fchownat (EPERM)、uid_from_user /
+  gid_from_group (固定表の逆引き)、
+  strtofflags (名前の解析のみ、実体なし)
+- limits.h の UINT_MAX を 16 進表記へ
+  (10 進リテラルでは書けない大きさのため)
+
 ## 0.18.0 (2026-12-23)
 
 readv / writev をシステムコール経由へ差し替え

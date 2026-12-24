@@ -3514,3 +3514,40 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   構造体メンバ 22、未定義構造体の前方
   typedef 6、K&R 関数定義 3 に分かれた
   (通過 0/31)。
+
+## 2026-12-24 chmod と小物の束の移植
+
+- 本人の「chmod と小物の束を移植してみよう」を
+  受けて、OpenBSD から chmod (v1.45) と
+  basename (v1.14) / dirname (v1.17) /
+  yes (v1.9) / pwd (v1.14) を移植した。
+  BusyBox のツール一覧と見比べた棚卸しで、
+  setmode / getmode と chmod syscall が既に
+  揃い、実行ビットを立てる手段が欠けていた
+  ため chmod が本体で、残りは小物の束。
+- 本体差分は basename の `**argv` →
+  `argv[0][0]` と、pwd の変数初期化の
+  2か所だけ。不足分は libc へ自作で足した:
+  libgen.h と basename / dirname
+  (libc/libgen.c)、strtoul / strtoull、
+  getcwd(NULL, 0) の malloc 形、fchownat
+  (EPERM)、uid_from_user / gid_from_group
+  (固定表の逆引き)、strtofflags (名前の
+  解析のみ)、EXIT_SUCCESS / EXIT_FAILURE、
+  UINT_MAX の16進表記。libc 0.19.0。
+  uid / gid の引きと strtofflags は
+  libc/pwcache.c に分け、使うプログラム
+  だけがリンクする形にした (util.c に置くと
+  mv の TU がノード数上限に当たるため)。
+- chown / chgrp / chflags の名前では所有者と
+  フラグの実体が無くエラーになる割り切り
+  (man/chmod.md)。
+- 検証: test.sh「libc 段1〜段4」節に
+  chmod (+x / 8進 / u+x / -R / 無いファイル)、
+  basename / dirname (関数とコマンド)、
+  pwd (getcwd(NULL, 0) と -P)、yes
+  (puts 差し替えで3回) を追加し
+  PARTIAL PASS (3/107節)。容量レポートも
+  PASS (exp の余り 10,981・94%、従来どおり)。
+  gcc 全断片の個別コンパイルも通過。
+  KosabaOS ゲストでの実行確認は追随側。

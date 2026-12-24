@@ -20,9 +20,15 @@ int mbtowc(int *pwc, char *s, size_t n);
 int mblen(char *s, size_t n);
 int wctomb(char *s, int wc);
 
+/* pwd 移植 (2026-12-24) で追加 */
+#define EXIT_SUCCESS 0
+#define EXIT_FAILURE 1
+
 int atoi(char *s);
 long strtol(char *s, char **endptr, int base);
 long strtoll(char *s, char **endptr, int base);
+unsigned long strtoul(char *s, char **endptr, int base);
+unsigned long strtoull(char *s, char **endptr, int base);
 int abs(int v);
 void exit(int status);
 

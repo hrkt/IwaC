@@ -94,5 +94,10 @@ int utimensat(int fd, char *path, struct timespec *ts,
 int fchflags(int fd, unsigned long flags);
 int chflagsat(int fd, char *path, unsigned long flags,
               int flags2);
+/* chmod 移植 (2026-12-24) で追加。BSD では
+ * util.h の宣言だが、chmod が include しない
+ * のでここにも置く。実体は libc/pwcache.c */
+int strtofflags(char **stringp, unsigned long *setp,
+                unsigned long *clrp);
 
 #endif

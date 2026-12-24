@@ -64,6 +64,11 @@ README・doc・進捗記録に残っているもの、「推測」は記録が�
 | true | true.c v1.1 (2015-11-11) | 記録なし | なし (public domain) | 変化の見込みが小さく、上げ直しは不要に近い |
 | uniq | uniq.c v1.33 (2022-01-01) | 記録なし (推測: 小物束として当時取得した版) | 関数ポインタの三項演算子呼び出し 1 か所 | ロケール実体化後の確認候補 |
 | wc | `usr.bin/wc/wc.c` v1.32 (2024-09-11、最新版)。以前は 4.6 の v1.12 | 記録あり: ロケール実体化を受けて最新版へ差し替え (上の実例) | 本体無改変。fdopen と sys/types.h の int64_t を libc へ追加 | 差し替え済み |
+| chmod | `bin/chmod` chmod.c v1.45 (2026-09-26、最新版) | 記録あり: BusyBox のツール一覧と見比べた棚卸しで、setmode/getmode と chmod syscall が既に揃い、実行ビットを立てる手段が欠けていたため選んだ | 本体差分なし。strtoul、fchownat、uid_from_user / gid_from_group、strtofflags を libc へ追加。chown / chgrp / chflags の名前では所有者・フラグの実体が無くエラー | 所有者・フラグ・symlink の口は未解消。版は新しく急がない |
+| basename | `usr.bin/basename` basename.c v1.14 (2016-10-28、最新版) | 記録あり: chmod 束の小物として最新版を選んだ | `**argv` を `argv[0][0]` へ書き換え。libgen.h と basename / dirname を libc へ自作で追加 | 言語の `**` が入れば差分は消せる |
+| dirname | `usr.bin/dirname` dirname.c v1.17 (2019-01-25、最新版) | 記録あり: chmod 束の小物として最新版を選んだ | 本体差分なし。libgen は basename と共通 | 版は新しく急がない |
+| yes | `usr.bin/yes` yes.c v1.9 (2015-10-13) | 記録あり: chmod 束の小物として選んだ | 本体差分なし | 変化の見込みが小さく、上げ直しは不要に近い |
+| pwd | `bin/pwd` pwd.c v1.14 (2015-10-09、最新版) | 記録あり: chmod 束の小物として最新版を選んだ | 変数の初期化を1か所追加。getcwd(NULL, 0) の malloc 形と EXIT_SUCCESS / EXIT_FAILURE を libc へ追加 | 版は新しく急がない |
 
 ## すぐに上げ直せそうな候補
 

@@ -67,9 +67,26 @@ int chdir(char *path) {
 
 char *getcwd(char *buf, size_t size) {
     int r;
+    /* buf が NULL のときは malloc して返す
+     * (BSD / POSIX の拡張形。pwd 移植
+     * 2026-12-24 で追加)。size が 0 なら
+     * PATH_MAX 分を確保する。呼び出し側が
+     * free する約束 */
     if (buf == NULL) {
-        errno = EINVAL;
-        return NULL;
+        if (size == 0)
+            size = PATH_MAX;
+        buf = malloc(size);
+        if (buf == NULL) {
+            errno = ENOMEM;
+            return NULL;
+        }
+        r = kosaba_getcwd(buf, (int)size);
+        if (r < 0) {
+            free(buf);
+            errno = ERANGE;
+            return NULL;
+        }
+        return buf;
     }
     r = kosaba_getcwd(buf, (int)size);
     if (r < 0) {
@@ -251,6 +268,15 @@ int fchown(int fd, uid_t owner, gid_t group) {
 }
 
 int lchown(char *path, uid_t owner, gid_t group) {
+    errno = EPERM;
+    return -1;
+}
+
+/* chmod 束移植 (2026-12-24) で追加。
+ * chown 一族と同じく所有者の実体が無いので
+ * EPERM。fd 相対も同じ */
+int fchownat(int fd, char *path, uid_t owner,
+             gid_t group, int flags) {
     errno = EPERM;
     return -1;
 }
