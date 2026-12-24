@@ -6,6 +6,17 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.20.0 (2026-12-25)
+
+- sys/queue.h に CIRCLEQ 一式を追加
+  (自作、BSD queue(3) の仕様どおりの形)。
+  Berkeley DB 1.85 の mpool が使うためで、
+  iwac 側の匿名構造体メンバ対応と対。
+  SLIST の簡略形はそのまま。LIST / TAILQ /
+  STAILQ はまだ無い (man queue)
+- sys/types.h に caddr_t (char *) を追加
+  (Berkeley DB 1.85 の btree.h が使う)
+
 ## 0.19.0 (2026-12-24)
 
 chmod と小物の束 (basename / dirname / yes /

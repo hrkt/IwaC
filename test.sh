@@ -9211,6 +9211,98 @@ check_error 'typedef struct S x; typedef struct T x; int main(void) { return 0; 
 check_error 'struct S; int f(struct S s) { return 0; } int main(void) { return 0; }' "BDB段5: 未完成を値で受ける定義"
 check_error 'struct S; struct S f(void) { struct S s; return s; } int main(void) { return 0; }' "BDB段5: 未完成を値で返す定義"
 
+# --- BDB 段6: 匿名構造体メンバ ---
+# Berkeley DB 1.85 の queue マクロ
+# CIRCLEQ_ENTRY(_bkt) hq; が展開する
+# struct { struct _bkt *cqe_next; ... } hq; の形
+# (22ファイルの壁。doc/bdb-probe.md)。宣言自体は
+# 前から読めていたが、内側のメンバがメンバ表の中で
+# 外側の間に割り込み、連続配置の前提が崩れて
+# bkt->hq.cqe_next が引けなかった。あわせて
+# libc sys/queue.h に CIRCLEQ 一式と、タグつき
+# 定義をメンバの型にする形 (CIRCLEQ_HEAD)、
+# union / enum の定義つきメンバも受ける。
+# C11 の名前自体が無い匿名メンバは対象外。
+# 旧ビルドでは そのメンバはありません、で落ちる
+cat > "$TMP/bdb_anonmem.c" <<'EOF'
+#include <sys/queue.h>
+#include <sys/types.h>
+typedef struct _bkt {
+    CIRCLEQ_ENTRY(_bkt) hq;
+    CIRCLEQ_ENTRY(_bkt) q;
+    int v;
+} BKT;
+typedef struct {
+    CIRCLEQ_HEAD(_lqh, _bkt) lqh;
+    CIRCLEQ_HEAD(_hqh, _bkt) hqh[4];
+    caddr_t map;
+    int n;
+} MPOOL;
+struct outer {
+    struct { int x; int y; } in;
+    union { int i; char c; } u;
+    struct { int a; } arr[3];
+    struct inner2 { int z; } tagged;
+    enum { EA = 65, EB } e;
+    enum Color { RED = 66 } color;
+    int v;
+};
+typedef struct { struct { int x; } in; int v; } Outer;
+struct nest { struct { struct { int deep; } mid; int x; } in; int v; };
+struct same { struct { int x; } in; int x; };
+struct same { struct { int x; } in; int x; };
+int main(void) {
+    BKT a; BKT b; BKT c; BKT d; MPOOL mp; BKT *p; int sum;
+    struct outer o;
+    Outer t;
+    struct nest nn;
+    struct same sm;
+    struct outer o2 = { { 1, 2 }, { 3 }, { { 4 }, { 5 }, { 6 } }, { 7 }, EB, RED, 8 };
+    a.v = 1; b.v = 2; c.v = 3; d.v = 4;
+    CIRCLEQ_INIT(&mp.lqh);
+    putc(CIRCLEQ_EMPTY(&mp.lqh) ? 65 : 88);
+    CIRCLEQ_INSERT_TAIL(&mp.lqh, &a, hq);
+    CIRCLEQ_INSERT_TAIL(&mp.lqh, &b, hq);
+    CIRCLEQ_INSERT_HEAD(&mp.lqh, &c, hq);
+    CIRCLEQ_INSERT_AFTER(&mp.lqh, &a, &d, hq);
+    sum = 0;
+    CIRCLEQ_FOREACH(p, &mp.lqh, hq) sum += p->v;
+    putc(sum == 10 ? 66 : 88);
+    putc(CIRCLEQ_FIRST(&mp.lqh)->v == 3 ? 67 : 88);
+    putc(CIRCLEQ_LAST(&mp.lqh)->v == 2 ? 68 : 88);
+    CIRCLEQ_REMOVE(&mp.lqh, &a, hq);
+    putc(CIRCLEQ_NEXT(&c, hq)->v == 4 ? 69 : 88);
+    putc(CIRCLEQ_PREV(&d, hq)->v == 3 ? 70 : 88);
+    CIRCLEQ_INIT(&mp.hqh[2]);
+    CIRCLEQ_INSERT_TAIL(&mp.hqh[2], &a, q);
+    putc(mp.hqh[2].cqh_first->v == 1 ? 71 : 88);
+    putc((&mp.lqh)->cqh_first->v == 3 ? 72 : 88);
+    o.in.x = 1; o.in.y = 2; o.u.i = 3;
+    o.arr[1].a = 4; o.tagged.z = 5; o.e = EB; o.color = RED; o.v = 6;
+    putc(o.in.x + o.in.y == 3 ? 73 : 88);
+    putc(o.u.i == 3 && o.arr[1].a == 4 ? 74 : 88);
+    putc(o.tagged.z == 5 && o.e == 66 && o.color == 66 ? 75 : 88);
+    t.in.x = 7; t.v = 8;
+    putc(t.in.x + t.v == 15 ? 76 : 88);
+    nn.in.mid.deep = 9; nn.in.x = 10;
+    putc(nn.in.mid.deep + nn.in.x == 19 ? 77 : 88);
+    sm.in.x = 11; sm.x = 12;
+    putc(sm.in.x + sm.x == 23 ? 78 : 88);
+    putc(o2.in.y == 2 && o2.arr[2].a == 6 && o2.v == 8 ? 79 : 88);
+    putc(sizeof(BKT) == 40 ? 80 : 88);
+    putc(sizeof(struct outer) == 80 ? 81 : 88);
+    putc(sizeof(MPOOL) == 96 ? 82 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/bdb_anonmem.c" > "$TMP/bdb_anonmem.bin" || fail "BDB段6: 匿名構造体メンバが訳せない"
+check_tail "$TMP/bdb_anonmem.bin" ABCDEFGHIJKLMNOPQR "BDB段6: 匿名構造体メンバ"
+# 名前自体が無い C11 の匿名メンバは対象外
+check_error 'struct S { struct { int x; }; }; int main(void) { return 0; }' "BDB段6: 名前なし匿名メンバ"
+check_error 'struct S { union { int i; }; }; int main(void) { return 0; }' "BDB段6: 名前なし匿名 union メンバ"
+check_error 'struct S { struct { int x; } in; int in; }; int main(void) { return 0; }' "BDB段6: メンバ名の重なり"
+check_error 'struct S { struct { int x; } in; }; struct S { struct { int y; } in; }; int main(void) { return 0; }' "BDB段6: 違う構成の再定義"
+
 # --- BDB 段6: 複数行コメント ---
 # hash.h の #define NCACHED 32 の行内コメントが
 # 次の行へ続き、2行目が本文に残っていた。
