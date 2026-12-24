@@ -108,6 +108,30 @@ static int preset_by_name(char *s) {
     return -1;
 }
 
+/* -std=値 の読み取り (doc/std-option-design.md 段0)。
+ * -std= で始まらなければ 0、知らない値なら -1、
+ * 受け付ける値なら版番号を返す。c89 と c90 は
+ * 同じものとして受ける。gnu 系と iso9899: 等の
+ * 別名は受けない (設計メモの未決事項 2) */
+static int std_option_value(char *a) {
+    char *v;
+    if (a[0] != '-' || a[1] != 's' || a[2] != 't' ||
+        a[3] != 'd' || a[4] != '=')
+        return 0;
+    v = a + 5;
+    if (str_eq(v, "c89") || str_eq(v, "c90"))
+        return STD_C89;
+    if (str_eq(v, "c99"))
+        return STD_C99;
+    if (str_eq(v, "c11"))
+        return STD_C11;
+    if (str_eq(v, "c17"))
+        return STD_C17;
+    if (str_eq(v, "c23"))
+        return STD_C23;
+    return -1;
+}
+
 static void print_stats(int src_len) {
     stats_line("src", src_len);
     stats_line("exp", exp_len);
@@ -216,11 +240,28 @@ int main(int argc, char **argv) {
     }
     /* -I <dir> / -I<dir>: #include の探索経路を足す
      * (libc 段1)。繰り返し書ける。探す順は
-     * 取り込む側のディレクトリ、カレント、-I の順 */
+     * 取り込む側のディレクトリ、カレント、-I の順。
+     * -std=値: 入力の版の宣言 (段0)。繰り返し
+     * 書けたら最後を採る。段0では版番号を保持
+     * するだけで、振る舞いは切り替えない。
+     * __STDC_VERSION__ はまだ足さない (既定で
+     * 新しく見えるマクロが移植コードの条件分岐を
+     * 変えないかの確認が先、設計メモ未決事項 3) */
     while (argc >= argi + 1) {
         char *a;
         char *dir;
+        int sv;
         a = argv[argi];
+        sv = std_option_value(a);
+        if (sv != 0) {
+            if (sv < 0) {
+                print_str(2, "iwac: -std は c89 / c90 / c99 / c11 / c17 / c23 のどれかです\n");
+                return 1;
+            }
+            std_version = sv;
+            argi++;
+            continue;
+        }
         if (a[0] != '-' || a[1] != 'I')
             break;
         if (a[2] != '\0') {
@@ -245,7 +286,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (argc < argi + 1) {
-        print_str(2, "usage: iwac <ファイル.c>   (KosabaOS 用の ELF を出す。例: iwac hello.c)\n       iwac <ファイル1.c> <ファイル2.c> ...   (複数ファイルはつないで読む)\n       iwac '<プログラム>'   (従来の形: 引数そのものをコンパイル)\n       iwac --bare <ファイル.c>   (ベアメタル用の生バイナリを出す)\n       iwac --asari <ファイル.c>   (Asari 形式 (命令列のテキスト) を出す\n       iwac --elf <ファイル.c>   (ELF オブジェクトを出す (複数ファイルは連結して1つに)\n       iwac --out <名前> <ファイル.c>   (OS 上の出力名を指定)\n       iwac --stats <ファイル.c>   (成功時に各表の使用量を標準エラーへ出す)\n       iwac --kosaba <ファイル.c>   (既定と同じ。互換のために残してある)\n       iwac -I <dir> <ファイル.c>   (#include の探索経路を足す。繰り返し可)\n");
+        print_str(2, "usage: iwac <ファイル.c>   (KosabaOS 用の ELF を出す。例: iwac hello.c)\n       iwac <ファイル1.c> <ファイル2.c> ...   (複数ファイルはつないで読む)\n       iwac '<プログラム>'   (従来の形: 引数そのものをコンパイル)\n       iwac --bare <ファイル.c>   (ベアメタル用の生バイナリを出す)\n       iwac --asari <ファイル.c>   (Asari 形式 (命令列のテキスト) を出す\n       iwac --elf <ファイル.c>   (ELF オブジェクトを出す (複数ファイルは連結して1つに)\n       iwac --out <名前> <ファイル.c>   (OS 上の出力名を指定)\n       iwac --stats <ファイル.c>   (成功時に各表の使用量を標準エラーへ出す)\n       iwac --kosaba <ファイル.c>   (既定と同じ。互換のために残してある)\n       iwac -I <dir> <ファイル.c>   (#include の探索経路を足す。繰り返し可)\n       iwac -std=c17 <ファイル.c>   (入力の版の宣言。c89 / c90 / c99 / c11 / c17 / c23、既定 c17)\n");
         return 1;
     }
     if (target_kosaba)

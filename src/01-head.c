@@ -1209,6 +1209,17 @@ int PRESET_SHIRASU = 0;
 int PRESET_FRAG = 1;
 int PRESET_STD = 2;
 int PRESET_BIG = 3;
+
+/* -std で宣言された入力の版 (doc/std-option-design.md)。
+ * 値は年の数で、順序比較 (std_version >= STD_C99 等)
+ * がそのまま書ける。既定は C17 相当。段0では保持
+ * するだけで、振る舞いは切り替えない */
+int STD_C89 = 1989;
+int STD_C99 = 1999;
+int STD_C11 = 2011;
+int STD_C17 = 2017;
+int STD_C23 = 2023;
+int std_version = 2017;
 static int caps_preset = 2;  /* 効いているプリセット */
 
 /* 確保の帳簿: xalloc の戻り値を全部記録する。
