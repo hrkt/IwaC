@@ -22,6 +22,14 @@
  * (gcc 拡張) は対象外。
  *   - 置き換えは単語 (識別子) 単位。文字列・文字・
  *     コメントの中は置き換えない (C と同じ)
+ *   - コメントは空白1つと同じ扱い (C17 5.1.1.2
+ *     翻訳フェーズ3、BDB 段6)。複数行にまたがる
+ *     ブロックコメントの中の改行は指令行の終わり
+ *     にならず、閉じた行の残りも同じ指令に属する。
+ *     #define 本体ではコメントを空白1つに置き換え、
+ *     // コメントは本体に入らない。文字列・文字
+ *     リテラルの中のコメントの始まりは数えない。
+ *     閉じていないブロックコメントはエラー
  *   - 実引数は事前に展開し、置き換えた結果も再走査する
  *     (関数マクロ。自己参照は印で止める)。ただし
  *     文字列化 # と連結 ## の相手は展開前の実引数
@@ -1097,11 +1105,9 @@ static int expand_fragment(char *src, int len, int depth) {
                     return 0;
                 continue;
             }
-            /* 関数マクロ: 後ろの空白の先が ( なら呼び出し */
-            int j = i;
-            while (j < len && (src[j] == ' ' || src[j] == '\t' ||
-                               src[j] == '\n' || src[j] == '\r'))
-                j++;
+            /* 関数マクロ: 後ろの空白とコメントの先が
+             * ( なら呼び出し (コメントは空白1つ) */
+            int j = pp_skip_ws(src, len, i);
             if (j >= len || src[j] != '(') {
                 exp_str(src + s, wlen);
                 continue;
@@ -1123,6 +1129,13 @@ static int expand_fragment(char *src, int len, int depth) {
             int closed = 0;
             while (j < len) {
                 char ch = src[j];
+                if (ch == '/' && j + 1 < len &&
+                    (src[j + 1] == '*' || src[j + 1] == '/')) {
+                    /* コメントの中の括弧とコンマは
+                     * 数えない (段6) */
+                    j = pp_skip_ws(src, len, j);
+                    continue;
+                }
                 if (ch == '"' || ch == '\'') {
                     j++;
                     while (j < len && src[j] != ch) {
@@ -1320,6 +1333,10 @@ static int pp_collect(char *src, int j) {
                 state = 0;
             }
         }
+    }
+    if (state == 1) {
+        errmsg = "ブロックコメントが閉じていません";
+        return 0;
     }
     pp_line[n] = '\0';
     pp_line_len = n;
@@ -1906,6 +1923,69 @@ static int eval_if_expr(char *src, int j, int *result) {
     return 1;
 }
 
+/* 指令行の中の空白とブロックコメントを読み飛ばす。
+ * コメントは空白1つと同じ扱い (C17 5.1.1.2 翻訳
+ * フェーズ3) なので、複数行にまたがるコメントの
+ * 中の改行は指令行の終わりにならず、コメントが
+ * 閉じた行の残りも同じ指令に属する (BDB 段6:
+ * hash.h の #define NCACHED 32 の行内コメント)。
+ * // コメントは行末までなので、ここでは飛ばさない。
+ * 閉じていないブロックコメントはエラーで -1 */
+static int pp_skip_inline(char *src, int j) {
+    for (;;) {
+        while (src[j] == ' ' || src[j] == '\t' || src[j] == '\r')
+            j++;
+        if (src[j] != '/' || src[j + 1] != '*')
+            return j;
+        j += 2;
+        while (src[j] != '\0' &&
+               !(src[j] == '*' && src[j + 1] == '/'))
+            j++;
+        if (src[j] == '\0') {
+            errmsg = "ブロックコメントが閉じていません";
+            return -1;
+        }
+        j += 2;
+    }
+}
+
+/* 指令行の終わり (改行かファイル末尾の位置) を返す。
+ * ブロックコメントの中の改行は終わりではなく、
+ * 文字列・文字リテラル・// コメントの中の
+ * コメントの始まりは数えない。閉じていない
+ * ブロックコメントはエラーで -1 */
+static int pp_directive_end(char *src, int j) {
+    while (src[j] != '\0' && src[j] != '\n') {
+        if (src[j] == '/' && src[j + 1] == '*') {
+            j = pp_skip_inline(src, j);
+            if (j < 0)
+                return -1;
+            continue;
+        }
+        if (src[j] == '/' && src[j + 1] == '/') {
+            while (src[j] != '\0' && src[j] != '\n')
+                j++;
+            break;
+        }
+        if (src[j] == '"' || src[j] == '\'') {
+            int q = src[j];
+            j++;
+            while (src[j] != '\0' && src[j] != q &&
+                   src[j] != '\n') {
+                if (src[j] == '\\' && src[j + 1] != '\0' &&
+                    src[j + 1] != '\n')
+                    j++;
+                j++;
+            }
+            if (src[j] == q)
+                j++;
+            continue;
+        }
+        j++;
+    }
+    return j;
+}
+
 /* 前処理の本体: 1つのテキストを走査し、#define の展開と
  * #ifdef 等の枝選びをしながら exp_buf へ書く。#include は
  * do_include 経由でこの関数を再帰に呼ぶ。成功したら 1 */
@@ -1919,14 +1999,18 @@ static int expand_text(char *src, char *dir, int depth) {
     int in_comment = 0;  /* ブロックコメントの中か (v18) */
     while (src[i] != '\0') {
         if (sol && !in_comment) {
-            /* 行頭の空白の先が # なら指令行として処理する */
-            int j = i;
-            while (src[j] == ' ' || src[j] == '\t')
-                j++;
-            if (src[j] == '#') {
-                j++;
-                while (src[j] == ' ' || src[j] == '\t')
-                    j++;
+            /* 行頭の空白とコメントの先が # なら指令行と
+             * して処理する (コメントは空白1つと同じ
+             * 扱いなので、その後ろの # も行頭の指令)。
+             * # でなければ通常の文字として写す側へ
+             * 落とすので、先読みだけして i は動かさない。
+             * 閉じていないコメントは通常側でエラーに
+             * なる形に任せる */
+            int j = pp_skip_inline(src, i);
+            if (j >= 0 && src[j] == '#') {
+                j = pp_skip_inline(src, j + 1);
+                if (j < 0)
+                    return 0;
                 if (kw_eq(src, j, "if", 2)) {
                     /* #if 式 (段0、C17 6.10.1)。親が無効な
                      * 範囲では式を評価しない */
@@ -1953,8 +2037,9 @@ static int expand_text(char *src, char *dir, int depth) {
                     int on = 0;
                     if (parent) {
                         j += negate ? 6 : 5;
-                        while (src[j] == ' ' || src[j] == '\t')
-                            j++;
+                        j = pp_skip_inline(src, j);
+                        if (j < 0)
+                            return 0;
                         if (!is_ident_start(src[j])) {
                             errmsg = "#ifdef には名前が必要です";
                             return 0;
@@ -2024,8 +2109,9 @@ static int expand_text(char *src, char *dir, int depth) {
                     /* 有効な範囲の中の #define だけを登録する */
                     if (cond_active()) {
                         j += 6;
-                        while (src[j] == ' ' || src[j] == '\t')
-                            j++;
+                        j = pp_skip_inline(src, j);
+                        if (j < 0)
+                            return 0;
                         if (!is_ident_start(src[j])) {
                             errmsg = "#define には名前が必要です";
                             return 0;
@@ -2050,8 +2136,9 @@ static int expand_text(char *src, char *dir, int depth) {
                             nparams = 0;
                             j++;
                             for (;;) {
-                                while (src[j] == ' ' || src[j] == '\t')
-                                    j++;
+                                j = pp_skip_inline(src, j);
+                                if (j < 0)
+                                    return 0;
                                 if (src[j] == ')') {
                                     j++;
                                     break;
@@ -2078,9 +2165,9 @@ static int expand_text(char *src, char *dir, int depth) {
                                     plens[nparams] = 11;
                                     nparams++;
                                     variadic = 1;
-                                    while (src[j] == ' ' ||
-                                           src[j] == '\t')
-                                        j++;
+                                    j = pp_skip_inline(src, j);
+                                    if (j < 0)
+                                        return 0;
                                     if (src[j] != ')') {
                                         errmsg = "... は #define の引数の最後に書きます";
                                         return 0;
@@ -2112,8 +2199,9 @@ static int expand_text(char *src, char *dir, int depth) {
                                         src[ps + k];
                                 plens[nparams] = plen;
                                 nparams++;
-                                while (src[j] == ' ' || src[j] == '\t')
-                                    j++;
+                                j = pp_skip_inline(src, j);
+                                if (j < 0)
+                                    return 0;
                                 if (src[j] == '.') {
                                     errmsg = "名前付き可変長マクロは対応していません";
                                     return 0;
@@ -2130,18 +2218,65 @@ static int expand_text(char *src, char *dir, int depth) {
                                 return 0;
                             }
                         }
-                        while (src[j] == ' ' || src[j] == '\t')
-                            j++;
-                        /* 置き換え: 行継続 (\ + 改行) を
-                         * 空白1つに畳んで集める */
+                        j = pp_skip_inline(src, j);
+                        if (j < 0)
+                            return 0;
+                        /* 置き換えを集める。コメントは空白
+                         * 1つに置き換える (翻訳フェーズ3)。
+                         * ブロックコメントは複数行にまた
+                         * がってもよく、その中の改行は本体の
+                         * 終わりにならず、閉じた行の残りも
+                         * 本体に入る。// コメントは行末まで
+                         * で本体に入らない。文字列・文字
+                         * リテラルの中のコメントの始まりは
+                         * 数えない。コメントの長さは本体の
+                         * 上限に数えない */
                         char tbuf[512];
                         int tlen = 0;
                         int tlong = 0;
                         while (src[j] != '\0' && src[j] != '\n') {
-                            if (src[j] == '\\' && src[j + 1] == '\n') {
+                            if (src[j] == '/' && src[j + 1] == '*') {
                                 if (tlen < 511)
                                     tbuf[tlen++] = ' ';
-                                j += 2;
+                                j = pp_skip_inline(src, j);
+                                if (j < 0)
+                                    return 0;
+                                continue;
+                            }
+                            if (src[j] == '/' && src[j + 1] == '/') {
+                                while (src[j] != '\0' &&
+                                       src[j] != '\n')
+                                    j++;
+                                break;
+                            }
+                            if (src[j] == '"' || src[j] == '\'') {
+                                int q = src[j];
+                                if (tlen < 511)
+                                    tbuf[tlen++] = src[j];
+                                else
+                                    tlong = 1;
+                                j++;
+                                while (src[j] != '\0' &&
+                                       src[j] != '\n') {
+                                    int c = src[j];
+                                    if (tlen < 511)
+                                        tbuf[tlen++] = c;
+                                    else
+                                        tlong = 1;
+                                    j++;
+                                    if (c == '\\' &&
+                                        src[j] != '\0' &&
+                                        src[j] != '\n') {
+                                        if (tlen < 511)
+                                            tbuf[tlen++] = src[j];
+                                        else
+                                            tlong = 1;
+                                        j++;
+                                        continue;
+                                    }
+                                    if (c == q)
+                                        break;
+                                }
                                 continue;
                             }
                             if (tlen < 511)
@@ -2169,8 +2304,9 @@ static int expand_text(char *src, char *dir, int depth) {
                      * 有効な範囲の中だけ効く */
                     if (cond_active()) {
                         j += 5;
-                        while (src[j] == ' ' || src[j] == '\t')
-                            j++;
+                        j = pp_skip_inline(src, j);
+                        if (j < 0)
+                            return 0;
                         if (!is_ident_start(src[j])) {
                             errmsg = "#undef には名前が必要です";
                             return 0;
@@ -2185,8 +2321,9 @@ static int expand_text(char *src, char *dir, int depth) {
                      * ファイルを読む (v51) */
                     if (cond_active()) {
                         j += 7;
-                        while (src[j] == ' ' || src[j] == '\t')
-                            j++;
+                        j = pp_skip_inline(src, j);
+                        if (j < 0)
+                            return 0;
                         int angled = 0;
                         if (src[j] == '<') {
                             angled = 1;
@@ -2212,6 +2349,7 @@ static int expand_text(char *src, char *dir, int depth) {
                         for (int k = 0; k < plen; k++)
                             inc_path[k] = src[ps + k];
                         inc_path[plen] = '\0';
+                        j++;  /* 閉じ記号の後ろから残りを読む */
                         if (!do_include(dir, depth, angled))
                             return 0;
                     }
@@ -2221,9 +2359,12 @@ static int expand_text(char *src, char *dir, int depth) {
                 }
                 /* 指令行そのものは出力しない。行末まで進み、
                  * 改行だけ残す (行の区切りを保つため)。
-                 * 無効な範囲での知らない指令は読み飛ばす */
-                while (src[j] != '\0' && src[j] != '\n')
-                    j++;
+                 * 残りに複数行コメントがあれば、その中の
+                 * 改行は行末ではない (段6)。無効な範囲
+                 * での知らない指令も同じ形で読み飛ばす */
+                j = pp_directive_end(src, j);
+                if (j < 0)
+                    return 0;
                 i = j;
                 if (src[i] == '\n') {
                     exp_ch('\n');
@@ -2373,9 +2514,16 @@ static int expand_text(char *src, char *dir, int depth) {
                 /* 関数マクロ: 呼び出しの範囲を数えて
                  * 断片として展開する */
                 int j = i;
-                while (src[j] == ' ' || src[j] == '\t' ||
-                       src[j] == '\n' || src[j] == '\r')
-                    j++;
+                for (;;) {
+                    while (src[j] == ' ' || src[j] == '\t' ||
+                           src[j] == '\n' || src[j] == '\r')
+                        j++;
+                    if (src[j] != '/' || src[j + 1] != '*')
+                        break;
+                    j = pp_skip_inline(src, j);
+                    if (j < 0)
+                        return 0;
+                }
                 if (src[j] != '(') {
                     exp_str(src + s, len);
                 } else {
@@ -2383,6 +2531,19 @@ static int expand_text(char *src, char *dir, int depth) {
                     int k = j;
                     while (src[k] != '\0') {
                         char ch = src[k];
+                        if (ch == '/' && src[k + 1] == '*') {
+                            /* コメントの中の括弧は数えない */
+                            k = pp_skip_inline(src, k);
+                            if (k < 0)
+                                return 0;
+                            continue;
+                        }
+                        if (ch == '/' && src[k + 1] == '/') {
+                            while (src[k] != '\0' &&
+                                   src[k] != '\n')
+                                k++;
+                            continue;
+                        }
                         if (ch == '"' || ch == '\'') {
                             k++;
                             while (src[k] != '\0' && src[k] != ch) {

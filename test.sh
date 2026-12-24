@@ -9303,4 +9303,96 @@ check_error 'struct S { union { int i; }; }; int main(void) { return 0; }' "BDB�
 check_error 'struct S { struct { int x; } in; int in; }; int main(void) { return 0; }' "BDB段6: メンバ名の重なり"
 check_error 'struct S { struct { int x; } in; }; struct S { struct { int y; } in; }; int main(void) { return 0; }' "BDB段6: 違う構成の再定義"
 
+# --- BDB 段6: 複数行コメント ---
+# hash.h の #define NCACHED 32 の行内コメントが
+# 次の行へ続き、2行目が本文に残っていた。
+# コメントは空白1つと同じ扱い (C17 5.1.1.2
+# 翻訳フェーズ3) で、複数行コメントの中の改行は
+# 指令行の終わりにならず、閉じた行の残りも同じ
+# 指令に属する。旧ビルドでは本文に残った
+# 「* points */」で落ちる
+cat > "$TMP/bdb_mlc_inc.h" <<'EOF'
+#define INCVAL 73
+EOF
+{
+cat <<'EOF'
+typedef struct {
+    int high_mask;  /* Mask to modulo into entire table */
+    int low_mask;   /* Mask to modulo into lower half of
+                     * table */
+#define NCACHED 32          /* number of bit maps and spare
+                     * points */
+    int spares[NCACHED];    /* spare pages for overflow */
+    int bitmaps[NCACHED];   /* address of overflow page
+                             * bitmaps */
+} HASHHDR;
+#define V1 1 /* x
+y */ + 2
+/* x
+y */ #define V2 68
+# /* x
+y */ define V3 0
+#define /* x
+y */ V4 69
+#define ADD(a, /* x
+y */ b) ((a) + (b))
+#define OBJ /*x*/ (5)
+#define STR "/* not comment */"
+#define SLASH '/'
+#define V5 1 // line comment
+#include /* x
+y */ "bdb_mlc_inc.h" /* x
+y */
+#ifdef V2 /* x
+y */
+int dummy1;
+#else /* x
+y */
+int dummy2;
+#endif /* x
+y */
+#undef V3 /* x
+y */
+int main(void) {
+    HASHHDR h;
+    char *s = STR;
+    /* multi
+       line */ h.spares[31] = 65;
+    putc(h.spares[31]);
+    putc(sizeof(h.spares) / sizeof(h.spares[0]) == 32 ? 66 : 88);
+    putc(V1 == 3 ? 67 : 88);
+    putc(V2);
+    putc(V4);
+    putc(ADD(30, 40) == 70 ? 70 : 88);
+    putc(OBJ == 5 ? 71 : 88);
+    putc(s[0] == SLASH && s[1] == '*' ? 72 : 88);
+    putc(INCVAL);
+    putc(V5 + 73 == 74 ? 74 : 88);
+    putc(ADD(1 /* ),
+        , */ , 74) == 75 ? 75 : 88);
+    putc(LONGC == 1 ? 76 : 88);
+    return 0;
+}
+EOF
+} > "$TMP/bdb_mlc.c"
+# 本体の上限 (511文字) を超える長さのコメントでも
+# 本体に入らないので通る形を先頭に足す
+{
+printf '#define LONGC 1 /* '
+printf 'x%.0s' $(seq 600)
+printf ' */\n'
+cat "$TMP/bdb_mlc.c"
+} > "$TMP/bdb_mlc2.c"
+"$IWAC" --bare -I "$TMP" "$TMP/bdb_mlc2.c" > "$TMP/bdb_mlc.bin" || fail "BDB段6: 複数行コメントが訳せない"
+check_tail "$TMP/bdb_mlc.bin" ABCDEFGHIJKL "BDB段6: 複数行コメント"
+# 閉じていないブロックコメントはエラー
+check_error '#define A 1 /* x
+int main(void) { return A; }' "BDB段6: #define 本体の未終了コメント"
+check_error '#ifdef X /* x
+int main(void) { return 0; }' "BDB段6: 指令行の未終了コメント"
+check_error '#if 1 /* x
+int main(void) { return 0; }' "BDB段6: #if の未終了コメント"
+check_error 'int main(void) { return 1; } /* x' "BDB段6: 本文の未終了コメント"
+
+
 echo "PASS"
