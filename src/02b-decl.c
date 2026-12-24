@@ -157,17 +157,42 @@ int parse_stmt_list(int in_brace) {
             }
             if (ident_is("struct") || ident_is("union")) {
                 /* struct / union タグ { なら定義 (v37、
-                 * union は v47)。それ以外 (struct タグ
-                 * 名前 ; の宣言など) は下の is_type の
-                 * 判定に委ねる */
+                 * union は v47)。struct タグ ; は前方
+                 * 宣言で、タグを未完成のまま登録する
+                 * だけ。それ以外 (struct タグ 名前 ; の
+                 * 宣言など) は下の is_type の判定に委ねる */
+                int is_union = ident_is("union");
                 skip_spaces();
                 int is_def = 0;
+                int is_fwd = 0;
                 if (parse_ident()) {
                     skip_spaces();
                     if (*cur == '{')
                         is_def = 1;
+                    else if (*cur == ';')
+                        is_fwd = 1;
                 }
                 cur = save;
+                if (is_fwd) {
+                    if (!parse_ident())  /* struct を読み直す */
+                        return -2;
+                    skip_spaces();
+                    if (!parse_ident())
+                        return -2;
+                    int tg = register_struct_tag(ident_buf,
+                                                 ident_len,
+                                                 is_union);
+                    if (tg < 0)
+                        return -2;
+                    if (is_union != (stag_union[tg] != 0)) {
+                        errmsg = "struct と union のタグが食い違っています";
+                        return -2;
+                    }
+                    skip_spaces();
+                    if (!expect_char(';', "前方宣言の終わりには ; が必要です"))
+                        return -2;
+                    continue;
+                }
                 if (is_def) {
                     if (in_brace) {
                         errmsg = "構造体と union の定義は関数の外でだけ書けます";
@@ -534,6 +559,7 @@ int eval_const(int node, long *out) {
 }
 
 int struct_def_no_semi;  /* typedef 内の定義では ; を読まない */
+int struct_def_tag;      /* 直近の parse_struct_def のタグ番号 */
 int enum_def_no_semi;    /* typedef 内の enum 定義でも同じ */
 int enum_def_tag;        /* 直近の parse_enum_def のタグ番号 */
 
@@ -585,7 +611,7 @@ int parse_typedef(void) {
                 td_ok = parse_struct_def();
                 struct_def_no_semi = 0;
                 if (td_ok >= 0)
-                    td_struct = find_struct_tag(tag_buf, tag_len);
+                    td_struct = struct_def_tag;
             }
             if (td_ok < 0)
                 return -1;
@@ -796,34 +822,31 @@ int parse_struct_def(void) {
     cur++;
     int existing = find_struct_tag(tag_buf, tag_len);
     int tg;
+    int completing = 0;  /* 前方宣言されたタグの完成か */
     if (existing >= 0) {
-        if (!stag_complete[existing]) {
+        if (stag_complete[existing] == 2) {
             errmsg = "その構造体は定義の途中です";
             return -1;
         }
-        tg = existing;  /* メンバは仮置きに読んで比べる */
+        if (is_union != (stag_union[existing] != 0)) {
+            errmsg = "struct と union のタグが食い違っています";
+            return -1;
+        }
+        tg = existing;
+        /* 未完成 (前方宣言だけ) ならこの定義で完成
+         * させる。完成済みならメンバは仮置きに読んで
+         * 同じ構成か比べる (再定義の作法) */
+        completing = stag_complete[existing] == 0;
     } else {
-        if (find_enum_tag(tag_buf, tag_len) >= 0) {
-            /* タグの名前空間は enum と共有 (v47) */
-            errmsg = "そのタグ名は enum で使われています";
+        tg = register_struct_tag(tag_buf, tag_len, is_union);
+        if (tg < 0)
             return -1;
-        }
-        if (nstag >= 32) {
-            errmsg = "構造体は32個までです";
-            return -1;
-        }
-        tg = nstag++;
-        for (int i = 0; i < tag_len; i++)
-            stag_names[tg][i] = tag_buf[i];
-        stag_names[tg][tag_len] = '\0';
-        stag_name_len[tg] = tag_len;
-        stag_mfirst[tg] = nsmem;
-        stag_mcount[tg] = 0;
-        stag_size[tg] = 0;
-        stag_align[tg] = 1;
-        stag_complete[tg] = 0;
-        stag_union[tg] = (char)is_union;
     }
+    struct_def_tag = tg;
+    /* メンバを読む間は「定義の途中」にする。自分の
+     * タグへのポインタメンバは受け、値メンバは
+     * stag_complete != 1 で止まる */
+    stag_complete[tg] = 2;
     int mstart = nsmem;
     int offset = 0;
     int maxalign = 1;
@@ -945,7 +968,7 @@ int parse_struct_def(void) {
             esz = 8;
             eal = 8;
         } else if (mst >= 0) {
-            if (!stag_complete[mst]) {
+            if (stag_complete[mst] != 1) {
                 errmsg = "未完成の構造体は値メンバにできません (ポインタなら可)";
                 return -1;
             }
@@ -1053,7 +1076,7 @@ int parse_struct_def(void) {
     int total = offset;
     if (total % maxalign)
         total += maxalign - (total % maxalign);
-    if (existing >= 0) {
+    if (existing >= 0 && !completing) {
         /* 同じ構成か比べ、違えば食い違いとして止める。
          * 同じなら仮置きしたメンバを捨てる */
         int same = (mcount == stag_mcount[tg] &&
@@ -1089,8 +1112,13 @@ int parse_struct_def(void) {
             errmsg = "構造体が違う構成で再定義されています";
             return -1;
         }
+        stag_complete[tg] = 1;  /* 定義の途中から戻す */
         return 0;
     }
+    /* 新規か、前方宣言されたタグの完成。メンバの
+     * 置き場は今読んだ範囲 (前方宣言の時点の
+     * nsmem ではない) */
+    stag_mfirst[tg] = mstart;
     stag_size[tg] = total;
     stag_align[tg] = maxalign;
     stag_mcount[tg] = mcount;
@@ -2450,6 +2478,20 @@ static int decl_static_fptr_array_init(char *name, int len,
     return nd;
 }
 
+/* 未完成の構造体の実体化を止める。前方宣言された
+ * タグはポインタなら宣言できるが、値の変数・配列は
+ * 完成後でなければ大きさが決まらない。extern 宣言も
+ * 同じ扱いにする (置き場のスロット数が宣言時点で
+ * 決まるため。完成後に実体を宣言する形で書く) */
+static int decl_check_complete(int strct, int plevel) {
+    if (strct >= 0 && plevel == 0 &&
+        stag_complete[strct] != 1) {
+        errmsg = "未完成の構造体の変数は宣言できません (ポインタなら可)";
+        return -1;
+    }
+    return 0;
+}
+
 /* コンマ区切りの宣言 (v75):
  *   型 名前 [= 式], *名前, 名前[大きさ], ... ;
  * 移植元のソース (OpenBSD wc など) が普通に書く形。
@@ -2494,6 +2536,8 @@ static int parse_decl_comma(void) {
         int name_len = ident_len;
         for (int i = 0; i < name_len; i++)
             name_buf[i] = ident_buf[i];
+        if (decl_check_complete(strct, plevel) < 0)
+            return -1;
         skip_spaces();
         int nd;
         if (*cur == '[') {
@@ -2794,6 +2838,8 @@ int parse_decl_stmt(void) {
     int name_len = ident_len;
     for (int i = 0; i < name_len; i++)
         name_buf[i] = ident_buf[i];
+    if (decl_check_complete(strct, plevel) < 0)
+        return -1;
     skip_spaces();
     if (*cur == '[') {
         /* 配列の宣言: [ 大きさ ] または [ 行 ] [ 列 ] (v23)。

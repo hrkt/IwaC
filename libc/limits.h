@@ -19,8 +19,11 @@
 #define INT_MAX 2147483647
 #define INT_MIN (-2147483647 - 1)
 /* 10進リテラルでは書けない大きさなので
- * 16進で書く (chmod 移植 2026-12-24) */
-#define UINT_MAX ((unsigned int)0xffffffff)
+ * 16進で書く (chmod 移植 2026-12-24)。キャストの
+ * 形だと #if の式で評価できない (Berkeley DB の
+ * db.h が #if UINT_MAX > 65535 と書く) ため、
+ * 接尾辞 U の形にする (前方 typedef 2026-12-25) */
+#define UINT_MAX 0xffffffffU
 #define LONG_MAX ((1 << 62) * 2 - 1)
 #define LONG_MIN (-((1 << 62) * 2 - 1) - 1)
 #define ULONG_MAX ((unsigned long)-1)

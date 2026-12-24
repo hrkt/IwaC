@@ -843,7 +843,8 @@ int stag_size[32];
 int stag_align[32];
 int stag_mfirst[32];
 int stag_mcount[32];
-int stag_complete[32];  /* 定義が閉じたか (定義中は 0) */
+int stag_complete[32];  /* 0 = 未完成 (前方宣言だけ)、
+                             * 1 = 完成、2 = 定義の途中 */
 char stag_union[32];    /* union のタグなら 1 (v47) */
 int nstag;
 char smem_names[224][32];
@@ -919,6 +920,43 @@ int find_enum_tag(char *name, int len) {
             return i;
     }
     return -1;
+}
+
+/* 構造体タグを未完成のまま名簿へ登録し、番号を返す。
+ * 前方構造体 typedef (typedef struct sqlite3 sqlite3;
+ * の形。Berkeley DB 1.85 の BUFHEAD、SQLite の
+ * 最大の壁) と、定義前のタグへのポインタ使用のため。
+ * C17 6.7.2.3: タグの宣言だけでは型は未完成で、
+ * 後から struct タグ { ... }; で完成する。完成する
+ * まではポインタ・引数・戻り値の型としてだけ使え、
+ * 実体 (変数・sizeof・メンバアクセス・値メンバ) は
+ * 完成後。既にあるタグならその番号を返す。タグの
+ * 名前空間は enum と共有する (v47)。失敗は -1 で
+ * 理由は errmsg に入れる */
+int register_struct_tag(char *name, int len, int is_union) {
+    int existing = find_struct_tag(name, len);
+    if (existing >= 0)
+        return existing;
+    if (find_enum_tag(name, len) >= 0) {
+        errmsg = "そのタグ名は enum で使われています";
+        return -1;
+    }
+    if (nstag >= 32) {
+        errmsg = "構造体は32個までです";
+        return -1;
+    }
+    int tg = nstag++;
+    for (int i = 0; i < len; i++)
+        stag_names[tg][i] = name[i];
+    stag_names[tg][len] = '\0';
+    stag_name_len[tg] = len;
+    stag_mfirst[tg] = nsmem;
+    stag_mcount[tg] = 0;
+    stag_size[tg] = 0;
+    stag_align[tg] = 1;
+    stag_complete[tg] = 0;
+    stag_union[tg] = (char)is_union;
+    return tg;
 }
 
 /* 名前から列挙子を探す。あれば番号、無ければ -1
@@ -1836,8 +1874,13 @@ static int parse_sizeof_value(void) {
                 cur++;
                 if (parse_type_plevel >= 1)
                     return 8;
-                if (parse_type_struct >= 0)
+                if (parse_type_struct >= 0) {
+                    if (stag_complete[parse_type_struct] != 1) {
+                        errmsg = "未完成の構造体の sizeof はできません";
+                        return -1;
+                    }
                     return stag_size[parse_type_struct];
+                }
                 return parse_type_etype & 15;
             }
         }
@@ -1847,6 +1890,12 @@ static int parse_sizeof_value(void) {
     if (operand < 0)
         return -1;
     int sz = expr_size(operand);
+    if (sz == 0) {
+        /* 大きさ 0 は未完成の構造体 (完成した型の
+         * 大きさは 1 以上)。*ポインタ の形もここ */
+        errmsg = "未完成の構造体の sizeof はできません";
+        return -1;
+    }
     if (sz < 0) {
         errmsg = "sizeof で大きさが分からない式です";
         return -1;
@@ -2249,7 +2298,9 @@ static int parse_postfix_expr(void) {
                 return -1;
             int mi = find_member(ts, ident_buf, ident_len);
             if (mi < 0) {
-                errmsg = "そのメンバはありません";
+                errmsg = stag_complete[ts] != 1
+                    ? "未完成の構造体のメンバは使えません"
+                    : "そのメンバはありません";
                 return -1;
             }
             node = new_node(NODE_MEMBER, mi, node, 0);
@@ -2275,7 +2326,9 @@ static int parse_postfix_expr(void) {
             }
             int mi = find_member(ts, ident_buf, ident_len);
             if (mi < 0) {
-                errmsg = "そのメンバはありません";
+                errmsg = stag_complete[ts] != 1
+                    ? "未完成の構造体のメンバは使えません"
+                    : "そのメンバはありません";
                 return -1;
             }
             node = new_node(NODE_MEMBER, mi, node, 1);
@@ -3109,7 +3162,10 @@ int parse_type(void) {
             struct_def_no_semi = 0;
             if (ok < 0)
                 return 0;
-            int tg = nstag - 1;
+            /* メンバの中で前方タグが登録されると
+             * 最後のタグが自分とは限らないので、
+             * 定義側が残した番号を使う */
+            int tg = struct_def_tag;
             skip_spaces();
             int stars = 0;
             while (*cur == '*') {
@@ -3127,8 +3183,17 @@ int parse_type(void) {
         if (!parse_ident())
             return 0;
         int tg = find_struct_tag(ident_buf, ident_len);
-        if (tg < 0)
-            return 0;
+        if (tg < 0) {
+            /* 定義前のタグは未完成のまま登録する
+             * (前方 typedef・相互参照のため)。
+             * 大きさは完成するまで 0 で、実体化する
+             * 場所 (宣言・sizeof・値メンバ等) が
+             * stag_complete を見て止める */
+            tg = register_struct_tag(ident_buf, ident_len,
+                                     want_union);
+            if (tg < 0)
+                return 0;
+        }
         if (want_union != (stag_union[tg] != 0))
             return 0;
         skip_spaces();
@@ -3188,6 +3253,11 @@ int parse_type(void) {
                              * 付いた修飾子を引き継ぐ (v64) */
         parse_type_etype = tdef_etype[td];
         parse_type_bsize = tdef_bsize[td];
+        if (tdef_struct[td] > 0)
+            /* 前方 typedef の時点では大きさが 0 だった
+             * 可能性があるので、今の大きさを引き直す
+             * (完成前なら 0 のまま) */
+            parse_type_bsize = stag_size[tdef_struct[td] - 1];
         parse_type_plevel = tdef_plevel[td] + stars;
         parse_type_decl_stars = stars;
         parse_type_struct = tdef_struct[td] - 1;
@@ -3517,6 +3587,21 @@ int parse_funcdef(void) {
     if (func_has_body[f]) {
         errmsg = "同じ名前の関数が二つあります";
         return 0;
+    }
+    /* 定義では値の引数・戻り値の構造体が完成して
+     * いなければならない (宣言だけなら未完成でも
+     * よい。ポインタはどちらでもよい) */
+    if (ret_st >= 0 && ret_pl == 0 &&
+        stag_complete[ret_st] != 1) {
+        errmsg = "未完成の構造体を値で返す関数は定義できません";
+        return 0;
+    }
+    for (int k = 0; k < np; k++) {
+        if (pst[k] >= 0 && ppl[k] == 0 &&
+            stag_complete[pst[k]] != 1) {
+            errmsg = "未完成の構造体を値で受ける関数は定義できません";
+            return 0;
+        }
     }
     /* 定義: 引数の変数を登録する (名前が必須) */
     int save_cur_func = parse_cur_func;

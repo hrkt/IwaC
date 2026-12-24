@@ -3551,3 +3551,39 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   PASS (exp の余り 10,981・94%、従来どおり)。
   gcc 全断片の個別コンパイルも通過。
   KosabaOS ゲストでの実行確認は追随側。
+
+## 2026-12-25 前方構造体 typedef (BDB 段5)
+
+- 本人の「前方構造体 typedef から行って
+  みよう」を受けて、未完成型を実装した。
+  BDB の6ファイル (BUFHEAD) と SQLite の
+  最大の壁 (202件) に共通する形。
+  `typedef struct タグ 名前;` と
+  `struct タグ;` で未完成のまま登録し、
+  後から定義で同じタグ番号のまま完成させる
+  (C17 6.7.2.3)。完成前はポインタ・引数・
+  戻り値の型として使え、相互参照も通る。
+  実体 (値の変数・配列・sizeof・メンバ
+  アクセス・値メンバ、値で受ける/返す
+  関数の定義) は完成後だけとし、未完成の
+  ままならエラー。typedef 名経由の大きさは
+  使用時点で引き直すので、再定義判定は
+  完成の前後で同じになる
+- あわせて `UINT_MAX` をキャスト形から
+  `0xffffffffU` へ変えた。chmod 束の変更で
+  db.h の `#if UINT_MAX > 65535` が評価
+  できなくなっていた退行の修正
+- 再実測: BDB は通過 0/31 のまま、6ファイルが
+  BUFHEAD を越えて `#define` 行内の複数行
+  コメントで止まる形に進んだ (残りは queue
+  匿名構造体メンバ 22、K&R 3)。SQLite は
+  gcc 前処理委譲形で先頭9行目から
+  sqlite3_io_methods の `void volatile**`
+  まで進んだ (通過 0)。doc/bdb-probe.md と
+  doc/sqlite-probe.md に記録
+- 検証: test.sh「BDB 段5」節を追加
+  (SQLite / BUFHEAD の形、相互参照、完成前
+  ポインタ、union、未完成実体のエラー10件)
+  して PASS。BDB 段2〜段4・容量も
+  PARTIAL PASS (7/108節)。gcc 全断片の
+  個別コンパイルも段5節の前段で通過

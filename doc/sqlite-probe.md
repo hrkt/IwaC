@@ -121,3 +121,48 @@ __gnuc_va_list 等で止まる。前処理委任する
 SQLITE_OMIT_LOAD_EXTENSION）でも、OS の
 ファイルまわり（ロック、fsync、mmap）と
 時刻取得が要る見立て。
+
+## 再実測（2026-12-25）
+
+本人の「意外と、SQLite コンパイルできたり
+する？」を受けて再実測し、続けて前方構造体
+typedef を実装した (BDB 段5、
+doc/bdb-probe.md)。位置づけは「メモのみ・
+再開は本人の合図から」のまま。
+
+直接 iwac に通す場合 (amalgamation、
+`--caps big`): プリプロセッサ段0〜2で
+前回の壁 (#if 式・#elif・#undef・マクロ名の
+長さ・文字列化/連結/可変長マクロ) は消えた。
+残るのは上限系3種: #define の置き換え
+511文字超 11件・7種類 (最初の壁は
+OPFLG_INITIALIZER)、引数8個超 3件、
+展開後の実引数511文字超 (長い assert)。
+sqlite3.h 単体は `extern const char
+sqlite3_version[];` (大きさ省略の extern
+配列) で止まる。
+
+gcc 前処理委譲の場合 (前回と同じ形、
+2,421,218 バイト・87,005 行): 前方構造体
+typedef (202件) の実装前は先頭9行目
+`typedef struct sqlite3 sqlite3;` で停止。
+実装後は sqlite3_file / sqlite3_io_methods
+の定義を越え、43行目付近の
+`int (*xShmMap)(..., void volatile**);`
+(名前なし引数の `void volatile**`) で
+止まる。通過はまだ 0。
+
+その先の壁 (前処理済みテキスト中の件数):
+__attribute__ 140 (noinline / fallthrough で
+読み捨て可能)、__builtin 29 (bswap が
+大半)、匿名 union メンバ 26、入れ子 struct
+メンバ 27、複雑な関数ポインタ宣言子、
+`char * const *` 形。long long typedef は
+符号付きも通る。指示付き初期化子・_Bool・
+restrict・typeof は 0 件。タグ表32・
+typedef 64・メンバ合計224の上限も、
+言語の壁の先で当たる見立て。
+
+BDB と重なる壁は型の幅と実行側の口
+(ロック・mmap・時刻)。queue と K&R は
+SQLite には無い。

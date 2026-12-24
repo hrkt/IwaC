@@ -9132,4 +9132,83 @@ check_error 'struct S { int (*f)(int); }; int g(int a, int b) { return a; } int 
 check_error 'struct S { int (*f)(void) : 3; }; int main(void) { return 0; }' "BDB段4: 関数ポインタメンバのビットフィールド"
 check_error 'struct S { int (*f)(); }; int main(void) { return 0; }' "BDB段4: 引数の型を書かない関数ポインタメンバ"
 
+# --- BDB 段5: 前方構造体 typedef (未完成型) ---
+# Berkeley DB 1.85 の BUFHEAD と SQLite の最大の壁
+# (doc/bdb-probe.md、doc/sqlite-probe.md)。
+# typedef struct タグ 名前; で未完成のまま登録し、
+# 後から struct タグ { ... }; で完成させる。完成前は
+# ポインタ・引数・戻り値の型として使え、実体
+# (変数・sizeof・メンバアクセス) は完成後。
+# 旧ビルドでは typedef の後には型が必要です、で落ちる
+cat > "$TMP/bdb_fwd.c" <<'EOF'
+#include <limits.h>
+#if UINT_MAX > 65535
+typedef struct sqlite3 sqlite3;
+int sqlite3_close(sqlite3 *db);
+struct sqlite3 { int a; sqlite3 *next; };
+typedef struct sqlite3 sqlite3;
+typedef struct _bufhead BUFHEAD;
+struct _bufhead { BUFHEAD *next; int flags; };
+struct A { struct B *b; int x; };
+struct B { struct A *a; int y; };
+struct Foo;
+struct Foo *foo_of(struct Foo *p);
+struct Foo { int v; };
+struct Foo *foo_of(struct Foo *p) { return p; }
+typedef union U U;
+union U { int i; char c; };
+typedef struct Opaque Opaque;
+typedef struct { struct Inner *p; int n; } Holder;
+struct Inner { int v; };
+struct V;
+struct V make_v(void);
+struct V { int x; };
+struct V make_v(void) { struct V v; v.x = 72; return v; }
+int main(void) {
+    sqlite3 s;
+    sqlite3 *sp;
+    BUFHEAD bh;
+    struct A a;
+    struct B b;
+    struct Foo f;
+    U u;
+    Opaque *op;
+    Holder h;
+    struct Inner in;
+    struct V v;
+    s.a = 65; s.next = 0; sp = &s;
+    putc(sp->a);
+    bh.flags = 66; bh.next = &bh;
+    putc(bh.next->flags);
+    a.b = &b; b.a = &a; b.y = 67;
+    putc(a.b->y);
+    f.v = 68;
+    putc(foo_of(&f)->v);
+    u.i = 69;
+    putc(u.i);
+    op = 0;
+    putc(op == 0 ? 70 : 88);
+    in.v = 71; h.p = &in; h.n = 1;
+    putc(h.p->v);
+    v = make_v();
+    putc(v.x);
+    putc(sizeof(sqlite3) == 16 && sizeof(BUFHEAD) == 16 ? 73 : 88);
+    return 0;
+}
+#endif
+EOF
+"$IWAC" --bare -I libc "$TMP/bdb_fwd.c" > "$TMP/bdb_fwd.bin" || fail "BDB段5: 前方構造体 typedef が訳せない"
+check_tail "$TMP/bdb_fwd.bin" ABCDEFGHI "BDB段5: 前方構造体 typedef (未完成型)"
+# 未完成のままの実体化はエラー
+check_error 'typedef struct S S; int main(void) { S s; return 0; }' "BDB段5: 未完成の変数"
+check_error 'struct S; struct S a[3]; int main(void) { return 0; }' "BDB段5: 未完成の配列"
+check_error 'struct S; int main(void) { return sizeof(struct S); }' "BDB段5: 未完成の sizeof (型)"
+check_error 'typedef struct S S; int main(void) { S *p; return sizeof(*p); }' "BDB段5: 未完成の sizeof (式)"
+check_error 'typedef struct S S; int main(void) { S *p; return p->x; }' "BDB段5: 未完成のメンバアクセス"
+check_error 'struct S; struct T { struct S s; }; int main(void) { return 0; }' "BDB段5: 未完成の値メンバ"
+check_error 'struct S; union S { int a; }; int main(void) { return 0; }' "BDB段5: struct と union の食い違い"
+check_error 'typedef struct S x; typedef struct T x; int main(void) { return 0; }' "BDB段5: タグの違う typedef 再定義"
+check_error 'struct S; int f(struct S s) { return 0; } int main(void) { return 0; }' "BDB段5: 未完成を値で受ける定義"
+check_error 'struct S; struct S f(void) { struct S s; return s; } int main(void) { return 0; }' "BDB段5: 未完成を値で返す定義"
+
 echo "PASS"
