@@ -277,6 +277,8 @@ extern int stag_complete[32];
 extern char stag_union[32];
 extern int nstag;
 extern int struct_def_no_semi;
+extern int enum_def_no_semi;
+extern int enum_def_tag;
 extern char smem_names[224][32];
 extern int smem_name_len[224];
 extern int smem_off[224];

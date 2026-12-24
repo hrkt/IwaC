@@ -534,6 +534,8 @@ int eval_const(int node, long *out) {
 }
 
 int struct_def_no_semi;  /* typedef 内の定義では ; を読まない */
+int enum_def_no_semi;    /* typedef 内の enum 定義でも同じ */
+int enum_def_tag;        /* 直近の parse_enum_def のタグ番号 */
 
 /* typedef を読む (v36): typedef <型> <名前> ;
  * ファイルの範囲でだけ呼ばれる (振り分けは
@@ -544,27 +546,49 @@ int parse_typedef(void) {
         return -1;
     skip_spaces();
     /* typedef struct タグ { ... } 名前; の形 (tail 移植):
-     * 定義を先に登録してから型として扱う */
+     * 定義を先に登録してから型として扱う。enum も同じで、
+     * typedef enum [タグ] { ... } 名前; を受ける
+     * (Berkeley DB 1.85 の DBTYPE。匿名 enum は
+     * parse_enum_def が合成タグを付ける) */
     char *td_save = cur;
     int td_struct = -1;
+    int td_enum = -1;
     if (is_ident_start(*cur) && parse_ident() &&
-        (ident_is("struct") || ident_is("union"))) {
+        (ident_is("struct") || ident_is("union") ||
+         ident_is("enum"))) {
+        int is_enum = ident_is("enum");
         skip_spaces();
-        if (parse_ident()) {
-            char tag_buf[32];
-            int tag_len = ident_len;
+        int is_def = 0;
+        char tag_buf[32];
+        int tag_len = 0;
+        if (is_enum && *cur == '{') {
+            is_def = 1;  /* 匿名 enum */
+        } else if (parse_ident()) {
+            tag_len = ident_len;
             for (int i = 0; i < tag_len; i++)
                 tag_buf[i] = ident_buf[i];
             skip_spaces();
-            if (*cur == '{') {
-                cur = td_save;
+            if (*cur == '{')
+                is_def = 1;
+        }
+        if (is_def) {
+            cur = td_save;
+            int td_ok;
+            if (is_enum) {
+                enum_def_no_semi = 1;
+                td_ok = parse_enum_def();
+                enum_def_no_semi = 0;
+                if (td_ok >= 0)
+                    td_enum = enum_def_tag;
+            } else {
                 struct_def_no_semi = 1;
-                int td_ok = parse_struct_def();
+                td_ok = parse_struct_def();
                 struct_def_no_semi = 0;
-                if (td_ok < 0)
-                    return -1;
-                td_struct = find_struct_tag(tag_buf, tag_len);
+                if (td_ok >= 0)
+                    td_struct = find_struct_tag(tag_buf, tag_len);
             }
+            if (td_ok < 0)
+                return -1;
         }
     }
     int et;
@@ -582,6 +606,23 @@ int parse_typedef(void) {
         fs = 0;
         qu = 0;
         tid = 0;
+    } else if (td_enum >= 0) {
+        /* enum の中身は int と同じ扱い (型タグ 8、
+         * 大きさ 8。列挙子の値は符号つき 32 ビット
+         * の範囲で、変数には 8 バイトで入る)。
+         * tid は parse_type の enum と同じ符号化
+         * (TID_ENUM_BASE = 100 + タグ番号) で、
+         * typedef 再定義の判定に使う。匿名 enum は
+         * 定義のたびに別の合成タグになるので、
+         * 同じ形の付け直しはエラーになる
+         * (匿名 struct と同じで、C でも別の型) */
+        et = 8;
+        bs = 8;
+        pl = 0;
+        st = -1;
+        fs = 0;
+        qu = 0;
+        tid = 100 + td_enum;
     } else {
         cur = td_save;
         if (!parse_type()) {
@@ -1040,15 +1081,40 @@ int parse_struct_def(void) {
  * 同じ作法): 既にあるタグなら登録せず並びだけ
  * 比べる。列挙子単体は、同名・別値の登録だけが
  * エラーで、同名・同値は並べて登録する (タグの
- * 並びを連続に保つため)。成功したら 0、失敗は -1 */
+ * 並びを連続に保つため)。匿名 enum には合成タグ
+ * (__anonE + 番号、匿名 struct の __anon と同じ
+ * 作法) を付けてタグ表に登録する。typedef の
+ * 型の同一性 (tid) がタグ番号で決まるためで、
+ * 定義のたびに別の型になる。typedef の中では
+ * enum_def_no_semi で末尾の ; を読まず、タグ番号を
+ * enum_def_tag に残す。成功したら 0、失敗は -1 */
 int parse_enum_def(void) {
+    enum_def_tag = -1;
     if (!parse_ident())  /* "enum" 自体を読み直す */
         return -1;
     skip_spaces();
     char tag_buf[32];
     int tag_len = 0;
     int tg = -1;
-    if (is_ident_start(*cur)) {
+    if (*cur == '{') {
+        /* 匿名 enum: 合成タグを付ける */
+        char *pre = "__anonE";
+        while (pre[tag_len] != '\0') {
+            tag_buf[tag_len] = pre[tag_len];
+            tag_len++;
+        }
+        int n = netag;
+        char dig[8];
+        int nd = 0;
+        if (n == 0)
+            dig[nd++] = '0';
+        while (n > 0) {
+            dig[nd++] = (char)('0' + n % 10);
+            n = n / 10;
+        }
+        while (nd > 0)
+            tag_buf[tag_len++] = dig[--nd];
+    } else if (is_ident_start(*cur)) {
         if (!parse_ident())
             return -1;
         tag_len = ident_len;
@@ -1154,7 +1220,8 @@ int parse_enum_def(void) {
         errmsg = "列挙子は , か } で区切ります";
         return -1;
     }
-    if (!expect_char(';', "enum の定義の終わりには ; が必要です"))
+    if (!enum_def_no_semi &&
+        !expect_char(';', "enum の定義の終わりには ; が必要です"))
         return -1;
     if (ecount == 0) {
         errmsg = "列挙子の無い enum は作れません";
@@ -1165,6 +1232,7 @@ int parse_enum_def(void) {
             errmsg = "enum が違う構成で再定義されています";
             return -1;
         }
+        enum_def_tag = tg;
         return 0;
     }
     if (tag_len > 0) {
@@ -1179,6 +1247,7 @@ int parse_enum_def(void) {
         etag_name_len[tg] = tag_len;
         etag_efirst[tg] = estart;
         etag_ecount[tg] = ecount;
+        enum_def_tag = tg;
     }
     return 0;
 }

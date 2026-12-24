@@ -3477,3 +3477,22 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
 - 検証: test.sh「BDB 段2」節を追加し PASS。
   BDB 31ファイル再実測では全部が次の壁
   匿名 enum typedef まで進んだ (通過 0/31)。
+
+## 2026-12-24 BDB 段3 (匿名 enum の typedef)
+
+- 本人の「匿名 enum typedef も行ってみよう」を
+  受けて、Berkeley DB 1.85 までの壁3を実装した
+  (doc/bdb-probe.md)。土台は typedef 重複の
+  branch `typedef-redefinition` (133038a) で、
+  マージ順序はそちらが先。
+- `typedef enum { ... } 名前;` とタグ付きの
+  `typedef enum タグ { ... } 名前;` を受ける。
+  匿名 enum には合成タグ (`__anonE` + 番号) を
+  付けて登録し、定義のたびに別の型として扱う
+  (匿名 struct と同じ)。中身は int と同じ
+  (大きさ 8 バイト、列挙子は符号つき 32 ビット
+  の範囲)。
+- 検証: test.sh「BDB 段3」節を追加し PASS
+  (v47・BDB 段2 も PASS)。BDB 31ファイル
+  再実測では全部が次の壁、関数ポインタの
+  構造体メンバまで進んだ (通過 0/31)。

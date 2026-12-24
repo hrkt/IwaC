@@ -8849,4 +8849,41 @@ check_error 'typedef struct { int a; } x; typedef struct { int a; } x; int main(
 check_error 'enum E { A }; typedef enum E x; typedef int x; int main(void) { return 0; }' "BDB段2: enum と int の再定義"
 check_error 'typedef const int x; typedef int x; int main(void) { return 0; }' "BDB段2: 修飾子の違う再定義"
 
+# --- BDB 段3: 匿名 enum の typedef ---
+# Berkeley DB 1.85 の次の壁 (doc/bdb-probe.md)。
+# typedef enum { ... } 名前; と、タグ付きの
+# typedef enum タグ { ... } 名前; を受ける。
+# 中身は int と同じ扱い (大きさ 8、列挙子の値は
+# 符号つき 32 ビットの範囲)。匿名 enum は定義の
+# たびに別の型になる (匿名 struct と同じ)。
+# 旧ビルドでは typedef の後には型が必要です、で落ちる
+cat > "$TMP/bdb_aenum.c" <<'EOF'
+typedef enum { DB_BTREE, DB_HASH, DB_RECNO } DBTYPE;
+typedef enum Kind { K_A = 10, K_B = 67, K_C, } Kind;
+typedef enum Kind Kind;
+struct Holder { DBTYPE t; int n; };
+DBTYPE pick(DBTYPE t) { return t; }
+int main(void) {
+    DBTYPE t;
+    Kind k;
+    struct Holder h;
+    t = DB_HASH;
+    putc(t == 1 ? 65 : 88);
+    putc(DB_RECNO == 2 ? 66 : 88);
+    k = K_B;
+    putc(k);
+    h.t = DB_RECNO; h.n = 68;
+    putc(h.t == 2 ? h.n : 88);
+    putc(pick(DB_BTREE) == 0 ? 69 : 88);
+    putc(sizeof(DBTYPE) == 8 && K_C == 68 ? 70 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/bdb_aenum.c" > "$TMP/bdb_aenum.bin" || fail "BDB段3: 匿名 enum typedef が訳せない"
+check_tail "$TMP/bdb_aenum.bin" ABCDEF "BDB段3: 匿名 enum の typedef"
+check_error 'typedef enum { A } x; typedef enum { A } x; int main(void) { return 0; }' "BDB段3: 匿名 enum の再定義"
+check_error 'typedef enum { A } x; typedef int x; int main(void) { return 0; }' "BDB段3: 匿名 enum と int の再定義"
+check_error 'typedef enum { } x; int main(void) { return 0; }' "BDB段3: 列挙子の無い匿名 enum"
+check_error 'typedef enum E { A } x; typedef enum F { B } x; int main(void) { return 0; }' "BDB段3: enum タグの違う再定義"
+
 echo "PASS"
