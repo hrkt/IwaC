@@ -172,6 +172,7 @@ static int inl_is_stmt(int k) {
            k == NODE_RETURN || k == NODE_FORSTEP ||
            k == NODE_VDECL || k == NODE_DECL ||
            k == NODE_ELEM_STORE || k == NODE_SWITCH ||
+           k == NODE_CASSIGN ||
            k == NODE_DOWHILE || k == NODE_ARR_INIT;
 }
 
@@ -278,6 +279,7 @@ static void inl_walk(int n) {
     } else if (k == NODE_MEMBER) {
         inl_walk(node_lhs[n]);
     } else if (k == NODE_MELEM || k == NODE_INDEX2 ||
+               k == NODE_CASSIGN ||
                k == NODE_ELEM_STORE || k == NODE_STORE ||
                k == NODE_INDEX_STORE || k == NODE_ADD ||
                k == NODE_SUB || k == NODE_MUL ||
@@ -529,6 +531,7 @@ static int clone_node(int n, int depth) {
     } else if (k == NODE_MEMBER) {
         lhs = clone_node(lhs, depth);
     } else if (k == NODE_MELEM || k == NODE_INDEX2 ||
+               k == NODE_CASSIGN ||
                k == NODE_ELEM_STORE || k == NODE_STORE ||
                k == NODE_INDEX_STORE || k == NODE_ADD ||
                k == NODE_SUB || k == NODE_MUL ||
