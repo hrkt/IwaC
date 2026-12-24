@@ -3352,6 +3352,28 @@ int parse_type(void) {
 /* 関数定義、またはプロトタイプ (宣言) を読む:
  *   型 名前 ( [引数の並び] ) { 文の並び }   定義
  *   型 名前 ( [引数の並び] ) ;              宣言だけ (v24)
+ *   型 名前 ( 引数名の並び ) 引数の型宣言... { 文の並び }
+ *     K&R 形式の定義 (-std 段1、設計は
+ *     doc/std-option-design.md)。C17 6.9.1 の
+ *     identifier-list と declaration-list の形で、
+ *     C89〜C17 モードで受けて警告し、C23 モード
+ *     ではエラーにする (C23 で削除された形)。
+ *     読み取った型は通常のプロトタイプ付き定義と
+ *     同じ内部表現に落とす。暗黙 int は受けない:
+ *     戻り値の型・引数の型宣言・変数の型の省略は
+ *     どのモードでもエラーである。
+ *     引数昇格の意味: K&R 形式では呼び出し側が
+ *     char / short を int に、float を double に
+ *     昇格して渡し (C17 6.5.2.2 の既定の引数
+ *     昇格)、定義側は昇格後の値を宣言の型へ
+ *     変換して受け取る。iwac は plain な
+ *     char / short / int が全部8バイトの値で、
+ *     float 型自体がまだ無く double だけのため、
+ *     この昇格は現行の表現では何もしない
+ *     (呼び出し側も定義側も8バイトのまま)。
+ *     型の幅を入れる将来の変更と衝突しないよう、
+ *     意味はここと man に明記し、char / short /
+ *     double 引数の受け渡しをテストで固定する。
  * 成功したら 1、失敗したら 0。関数は本体を読む前に名簿へ
  * 載せるので、自分自身を呼ぶ (再帰の) 形も読める。
  * 宣言が先にあれば、定義はその名簿の続きとして読む。
@@ -3427,6 +3449,7 @@ int parse_funcdef(void) {
     int np = 0;
     int variadic = 0;  /* 可変長 (v66) */
     int params_done = 0;  /* (void) は引数なしと同義 (v25) */
+    int kr = 0;  /* K&R 形式の定義 (-std 段1) */
     skip_spaces();
     if (*cur == ')') {
         cur++;  /* 引数なし */
@@ -3445,9 +3468,40 @@ int parse_funcdef(void) {
         if (!params_done)
             cur = save_v;  /* (void) でなければ読み直す */
     }
+    if (!params_done) {
+        /* K&R 形式の見分け (-std 段1): 括弧の中の
+         * 最初の言葉が型 (型の言葉・修飾子・struct /
+         * union / enum・typedef 名) でなければ、
+         * 引数名の並びとみなす。typedef 名と同名の
+         * 引数は型として読まれる (C の名前の隠蔽と
+         * 同じ) ので、プロトタイプの読み方になる */
+        skip_spaces();
+        char *save_kr = cur;
+        if (is_ident_start(*cur) && parse_ident() &&
+            !is_type_word() && !ident_is("const") &&
+            !ident_is("static") && !ident_is("volatile") &&
+            !ident_is("extern") && !ident_is("register") &&
+            !ident_is("struct") && !ident_is("union") &&
+            !ident_is("enum") && !is_typedef_name())
+            kr = 1;
+        cur = save_kr;
+    }
     if (params_done) {
         if (*cur == ')')
             cur++;  /* ')' を消費する */
+    } else if (kr) {
+        int pinfo[56];  /* 引数ごとに7個 (parse_kr_params) */
+        if (!parse_kr_params(&pnames[0][0], pinfo, &np))
+            return 0;
+        for (int k = 0; k < np; k++) {
+            plens[k] = pinfo[k * 7 + 0];
+            pbs[k] = pinfo[k * 7 + 1];
+            pet[k] = pinfo[k * 7 + 2];
+            ppl[k] = pinfo[k * 7 + 3];
+            pst[k] = pinfo[k * 7 + 4];
+            pfs[k] = pinfo[k * 7 + 5];
+            pqu[k] = pinfo[k * 7 + 6];
+        }
     } else {
         /* 引数の並び: 型 [名前] (, 型 [名前])* (v22 で複数) */
         for (;;) {
@@ -3651,6 +3705,10 @@ int parse_funcdef(void) {
     func_body[f] = body;
     func_has_body[f] = 1;
     func_file[f] = (char)parse_file_idx;
+    if (kr)
+        /* 受けるが警告する (-std 段1の決定)。
+         * 本体まで読めた定義ごとに1回出す */
+        warn_msg("K&R形式の関数定義を受けました (C23ではエラーになります。プロトタイプ付きの定義への書き換えを勧めます)");
     return 1;
 }
 

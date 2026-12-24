@@ -1212,8 +1212,9 @@ int PRESET_BIG = 3;
 
 /* -std で宣言された入力の版 (doc/std-option-design.md)。
  * 値は年の数で、順序比較 (std_version >= STD_C99 等)
- * がそのまま書ける。既定は C17 相当。段0では保持
- * するだけで、振る舞いは切り替えない */
+ * がそのまま書ける。既定は C17 相当。段1では
+ * K&R 形式の関数定義の受け付けだけを切り替える
+ * (C89〜C17 で受けて警告、C23 でエラー) */
 int STD_C89 = 1989;
 int STD_C99 = 1999;
 int STD_C11 = 2011;
@@ -1386,6 +1387,18 @@ void print_str(int fd, char *s) {
     while (s[len] != '\0')
         len++;
     write(fd, s, len);
+}
+
+/* 警告を標準エラー (fd = 2) に出す最小の枠組み
+ * (-std 段1)。受けるが古い書き方への注意で、
+ * コンパイルは止めない。-W 系の制御はまだ無く、
+ * 出すかどうかは呼び側が決める。文面は
+ * 「iwac: warning: ...」で、エラー表示の
+ * 「iwac: ...」と見分けられる形にする */
+void warn_msg(char *s) {
+    print_str(2, "iwac: warning: ");
+    print_str(2, s);
+    print_str(2, "\n");
 }
 
 /* 1バイトを標準出力 (fd = 1) に書く。第3層だけが使う */
