@@ -854,17 +854,45 @@ int parse_struct_def(void) {
         int mst = parse_type_struct;
         int mfs = parse_type_fsig;
         skip_spaces();
-        int named = parse_ident();
         char mname[32];
         int mlen = 0;
-        if (named) {
-            mlen = ident_len;
-            for (int i = 0; i < mlen; i++)
-                mname[i] = ident_buf[i];
-        }
         int marr = 0;
+        int named;
+        if (*cur == '(') {
+            /* 関数ポインタのメンバ (BDB 段4):
+             * 戻り値 (*名前) (引数の型の並び) ;
+             * Berkeley DB 1.85 の DB 構造体
+             * (int (*close)(struct __db *); 等) と
+             * BTREEINFO / HASHINFO / mpool の形。
+             * typedef 経由のメンバは v44 から通っていて
+             * (smem_fsig に署名が入る)、宣言・代入・
+             * 呼び出し (dbp->close(dbp)) の下流は
+             * そちらと共通。ここでは宣言子を直接読んで
+             * 同じ表現 (型タグ 8・段数 0・署名番号 + 1)
+             * に落とす。(*名前[N]) の配列も受ける。
+             * 名前なしは下の名前検査で落とす */
+            int arr;
+            int sig;
+            if (!parse_fptr_decl(met, mpl, mst, mfs,
+                                 mname, &mlen, &arr, &sig))
+                return -1;
+            named = mlen > 0;
+            if (arr >= 0)
+                marr = arr;
+            met = 8;
+            mpl = 0;
+            mst = -1;
+            mfs = sig + 1;
+        } else {
+            named = parse_ident();
+            if (named) {
+                mlen = ident_len;
+                for (int i = 0; i < mlen; i++)
+                    mname[i] = ident_buf[i];
+            }
+        }
         skip_spaces();
-        if (named && *cur == '[') {
+        if (named && marr == 0 && *cur == '[') {
             cur++;
             skip_spaces();
             marr = parse_const_value();
@@ -897,7 +925,8 @@ int parse_struct_def(void) {
         if (!expect_char(';', "メンバの終わりには ; が必要です"))
             return -1;
         if (bitw >= 0) {
-            if (mpl >= 1 || mst >= 0 || (met & 64) || marr > 0) {
+            if (mpl >= 1 || mst >= 0 || (met & 64) || marr > 0 ||
+                mfs > 0) {
                 errmsg = "ビットフィールドは整数型のメンバにだけ付けられます";
                 return -1;
             }

@@ -53,6 +53,10 @@ int step(struct Z80 *z, int opcode) {
   直接の形 `int (*fp)(int);` の両方
 - 配列: typedef 経由 (`handler table[256];`) と、
   直接の形 `int (*table[256])(int);`
+- 構造体メンバ: typedef 経由と、直接の形
+  `int (*close)(struct __db *);` の両方
+  (直接の形は 2026-12-24、BDB 段4。
+  `int (*ops[2])(int);` の配列メンバも)
 - 引数: typedef 経由と直接の形の両方。引数としての
   関数ポインタは「関数ポインタへのポインタ」では
   なく関数ポインタそのもの (C の調整はしない。

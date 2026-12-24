@@ -8886,4 +8886,62 @@ check_error 'typedef enum { A } x; typedef int x; int main(void) { return 0; }' 
 check_error 'typedef enum { } x; int main(void) { return 0; }' "BDB段3: 列挙子の無い匿名 enum"
 check_error 'typedef enum E { A } x; typedef enum F { B } x; int main(void) { return 0; }' "BDB段3: enum タグの違う再定義"
 
+# --- BDB 段4: 関数ポインタの構造体メンバ ---
+# Berkeley DB 1.85 の次の壁 (doc/bdb-probe.md)。
+# DB 構造体の int (*close)(struct __db *); の形と
+# BTREEINFO / HASHINFO / mpool の形を直接書ける
+# ようにする。typedef 経由のメンバは v44 から
+# 通っていて、宣言・代入・呼び出しの下流は共通。
+# 旧ビルドでは メンバには名前が必要です、で落ちる
+cat > "$TMP/bdb_fpmem.c" <<'EOF'
+typedef unsigned int u_int;
+typedef struct { void *data; int size; } DBT;
+typedef struct __db {
+    int type;
+    int (*close)(struct __db *);
+    int (*del)(const struct __db *, const DBT *, u_int);
+    int (*get)(const struct __db *, const DBT *, DBT *, u_int);
+    void *internal;
+    int (*fd)(const struct __db *);
+} DB;
+typedef struct {
+    u_int cachesize;
+    int (*compare)(const DBT *, const DBT *);
+    int (*ops[2])(int);
+    void (*notify)(void *, int, void *);
+    int lorder;
+} INFO;
+int my_close(struct __db *db) { return db->type + 1; }
+int my_cmp(const DBT *a, const DBT *b) { return a->size - b->size; }
+int inc(int v) { return v + 1; }
+int dbl(int v) { return v * 2; }
+int main(void) {
+    DB db;
+    DB *dbp;
+    INFO info;
+    DBT a;
+    DBT b;
+    db.type = 64;
+    db.close = my_close;
+    dbp = &db;
+    putc(dbp->close(dbp));
+    a.size = 70; b.size = 4;
+    info.compare = my_cmp;
+    putc(info.compare(&a, &b));
+    info.ops[0] = inc;
+    info.ops[1] = dbl;
+    putc(info.ops[0](66));
+    putc(info.ops[1](34));
+    putc(sizeof(DB) == 48 ? 69 : 88);
+    putc(db.close == my_close ? 70 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/bdb_fpmem.c" > "$TMP/bdb_fpmem.bin" || fail "BDB段4: 関数ポインタの構造体メンバが訳せない"
+check_tail "$TMP/bdb_fpmem.bin" ABCDEF "BDB段4: 関数ポインタの構造体メンバ"
+check_error 'struct S { int (*)(int); }; int main(void) { return 0; }' "BDB段4: 名前なし関数ポインタメンバ"
+check_error 'struct S { int (*f)(int); }; int g(int a, int b) { return a; } int main(void) { struct S s; s.f = g; return 0; }' "BDB段4: 署名の違う代入"
+check_error 'struct S { int (*f)(void) : 3; }; int main(void) { return 0; }' "BDB段4: 関数ポインタメンバのビットフィールド"
+check_error 'struct S { int (*f)(); }; int main(void) { return 0; }' "BDB段4: 引数の型を書かない関数ポインタメンバ"
+
 echo "PASS"
