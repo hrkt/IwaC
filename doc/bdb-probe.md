@@ -210,3 +210,45 @@ KosabaOS main 790e022)。libc 側も差し替えた。
   取った
 - BDB の壁の位置は変わらない (次は typedef
   重複と型の幅)
+
+## 2026-12-24 typedef の重複 (段2)
+
+本人の「Typedef重複行ってみようか」を受けて、
+壁2のうち typedef 重複を実装した。型の幅
+(short / int が 8 バイト) 自体は別問題として
+残す。
+
+実体は、libc stdint.h の `typedef int16 int16_t;`
+と db.h の `typedef short int16_t;` のように、
+名目上は同じ型でも iwac の内部表現
+(etype / bsize) が違うため「違う型」と弾かれて
+いたこと。判定を名目上の型 (名目幅・符号・
+種別) で行う形に変えた (C17 6.7.3、同じ型への
+typedef 再定義は可)。
+
+- 整数は名目幅 (char 1 / short 2 / int 4 /
+  long 8) と符号で比べ、幅つき型 (int16 等) と
+  古典スペル (short 等) は同じ型として通す。
+  先に登録された表現を残すので、libc が先なら
+  幅つきの表現が効く
+- ポインタ段数・構造体タグ・enum タグ・
+  関数ポインタ署名・修飾子も含めて比べる。
+  幅・符号・種別 (void / double / enum) が違う
+  再定義はエラー。配列の typedef は従来どおり
+  未対応。匿名 struct の typedef は定義のたびに
+  別の型なので再定義はエラー (C でも同じ)
+- char と signed char / __signed char は
+  区別しない (iwac の char は 1 バイトで符号の
+  区別が表現に無いため。libc int8_t = char と
+  db.h の __signed char の二重定義が入口)
+- 関数ポインタ署名の中の int と long は
+  区別しない (署名表が内部表現で持つため)
+
+再実測 (同じ31ファイル、`--elf --caps big`):
+通過はまだ 0/31 だが、31ファイル全部が db.h の
+typedef 重複を越えて、次の壁
+`typedef enum { DB_BTREE, DB_HASH, DB_RECNO }
+DBTYPE;` (匿名 enum typedef) まで進んだ。
+次の壁は上の一覧の 3 である。型の幅による
+構造体配置の問題は、コンパイルが通るように
+なった後の段で効いてくる。

@@ -8790,4 +8790,63 @@ EOF
 "$IWAC" --bare -I libc "$TMP/bdb_uio.c" libc/uio.c > "$TMP/bdb_uio.bin" || fail "BDB段1: readv/writev が訳せない"
 check_tail "$TMP/bdb_uio.bin" ABACDCEDF "BDB段1: readv / writev"
 
+# --- BDB 段2: typedef の再定義 ---
+# Berkeley DB 1.85 の次の壁 (doc/bdb-probe.md)。
+# libc の幅つき型 (int16 等) と db.h の古典スペル
+# (short 等) の二重定義を、名目上の型が同じなら
+# 受ける (C17 6.7.3)。先に登録された表現を残す。
+# 旧ビルドでは int16 / short の食い違いで落ちる
+cat > "$TMP/bdb_tdef.c" <<'EOF'
+typedef int16 int16_t;
+typedef short int16_t;
+typedef uint16 u_int16_t;
+typedef unsigned short u_int16_t;
+typedef int32 int32_t;
+typedef int int32_t;
+typedef char int8_t;
+typedef __signed char int8_t;
+typedef long off_t;
+typedef int64 off_t;
+typedef int *intptr;
+typedef int32 *intptr;
+struct S { int a; };
+typedef struct S S;
+typedef struct S S;
+enum E { EA, EB };
+typedef enum E E;
+typedef enum E E;
+typedef int (*op)(int);
+typedef int (*op)(int);
+int inc(int x) { return x + 1; }
+int main(void) {
+    int16_t h;
+    u_int16_t u;
+    S s;
+    E e;
+    op f;
+    h = 32767; h = h + 1;
+    putc(h == -32767 - 1 ? 65 : 88);
+    u = 65535; u = u + 1;
+    putc(u == 0 ? 66 : 88);
+    s.a = 67; putc(s.a);
+    e = EB; putc(67 + e);
+    f = inc; putc(f(68));
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/bdb_tdef.c" > "$TMP/bdb_tdef.bin" || fail "BDB段2: typedef 再定義が訳せない"
+check_tail "$TMP/bdb_tdef.bin" ABCDE "BDB段2: 同じ型への typedef 再定義"
+# 違う型への付け直しはエラー (名目幅・符号・種別・
+# ポインタ段数・構造体タグ・修飾子の食い違い)
+check_error 'typedef int x; typedef long x; int main(void) { return 0; }' "BDB段2: int と long の再定義"
+check_error 'typedef short x; typedef int x; int main(void) { return 0; }' "BDB段2: short と int の再定義"
+check_error 'typedef int x; typedef unsigned int x; int main(void) { return 0; }' "BDB段2: 符号の違う再定義"
+check_error 'typedef void x; typedef long x; int main(void) { return 0; }' "BDB段2: void と long の再定義"
+check_error 'typedef double x; typedef long x; int main(void) { return 0; }' "BDB段2: double と long の再定義"
+check_error 'typedef int *x; typedef int x; int main(void) { return 0; }' "BDB段2: ポインタ段数の違う再定義"
+check_error 'struct S { int a; }; struct T { int a; }; typedef struct S x; typedef struct T x; int main(void) { return 0; }' "BDB段2: 構造体タグの違う再定義"
+check_error 'typedef struct { int a; } x; typedef struct { int a; } x; int main(void) { return 0; }' "BDB段2: 匿名 struct の再定義"
+check_error 'enum E { A }; typedef enum E x; typedef int x; int main(void) { return 0; }' "BDB段2: enum と int の再定義"
+check_error 'typedef const int x; typedef int x; int main(void) { return 0; }' "BDB段2: 修飾子の違う再定義"
+
 echo "PASS"

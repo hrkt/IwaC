@@ -573,6 +573,7 @@ int parse_typedef(void) {
     int st;
     int fs;
     int qu;
+    int tid;
     if (td_struct >= 0) {
         et = 8;
         bs = stag_size[td_struct];
@@ -580,6 +581,7 @@ int parse_typedef(void) {
         st = td_struct;
         fs = 0;
         qu = 0;
+        tid = 0;
     } else {
         cur = td_save;
         if (!parse_type()) {
@@ -592,6 +594,7 @@ int parse_typedef(void) {
         st = parse_type_struct;
         fs = parse_type_fsig;
         qu = parse_type_quals;  /* 修飾子 (v64) */
+        tid = parse_type_tid;
     }
     if (qu & 1) {
         errmsg = "typedef に static は書けません";
@@ -621,6 +624,7 @@ int parse_typedef(void) {
         pl = 0;
         st = -1;
         fs = sig + 1;
+        tid = 0;  /* 関数ポインタは署名 (fs) で区別 */
         /* 名前の衝突検査が ident_buf を見るので戻しておく */
         ident_len = name_len;
         for (int i = 0; i < name_len; i++)
@@ -649,10 +653,20 @@ int parse_typedef(void) {
     }
     int existing = find_typedef(name_buf, name_len);
     if (existing >= 0) {
-        /* 同じ型への付け直しは受ける (C11 と同じ。ヘッダを
+        /* 同じ型への付け直しは受ける (C17 6.7.3。ヘッダを
          * 複数のファイルで共有する形のため)。違う型への
-         * 付け直しはエラー */
-        if (tdef_etype[existing] == et && tdef_bsize[existing] == bs &&
+         * 付け直しはエラー。判定は内部表現 (etype /
+         * bsize) でなく名目上の型 (tid) で行う:
+         * libc の幅つき型 (int16) と移植元の古典スペル
+         * (short) は同じ型として通し、先に登録された
+         * 表現を残す (Berkeley DB 1.85 の db.h と
+         * libc sys/types.h / stdint.h の二重定義)。
+         * ポインタ段数・構造体タグ・関数ポインタ署名・
+         * 修飾子も含めて比べる。配列の typedef は
+         * そもそも受け付けていない。匿名 struct の
+         * typedef は定義のたびに別のタグになるので
+         * 再定義はエラー (C でも別の型) */
+        if (tdef_tid[existing] == tid &&
             tdef_plevel[existing] == pl && tdef_struct[existing] == st + 1 &&
             tdef_fsig[existing] == fs &&
             tdef_qual[existing] == (qu & 6))
@@ -682,6 +696,7 @@ int parse_typedef(void) {
     tdef_fsig[td] = (char)fs;
     tdef_qual[td] = (char)(qu & 6);  /* const / volatile の
                              * 生ビットだけ残す (v64) */
+    tdef_tid[td] = tid;
     return 0;
 }
 

@@ -389,6 +389,14 @@ https://www.open-std.org/JTC1/sc22/wg14/www/docs/n2176.pdf)
 doc/missing-features.md と
 doc/roadmap.md を見る。
 
+同じ型への typedef の再定義は
+受け付ける (C17 6.7.3)。判定は
+名目上の型 (幅・符号・種別) で
+行うので、幅つき型 `int16` と
+古典スペル `short` の二重定義も
+通る。違う型への付け直しは
+エラーになる。
+
 ## POSIX 準拠と割り切り
 
 iwac は POSIX のコマンドではなく、

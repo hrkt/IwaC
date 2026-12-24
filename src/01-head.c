@@ -1321,7 +1321,12 @@ void caps_apply(int preset) {
         cap_labels = 256;
         cap_arrs = 192; cap_arrpool = 1024; cap_fref = 512;
         cap_fpbits = 512; cap_econ = 32; cap_sl = 64;
-        cap_defs = 18; cap_strpool = 12288; cap_strs = 256;
+        cap_defs = 18; cap_strpool = 12288;
+        /* cap_strs は typedef 再定義の名目幅判定
+         * (02-parse) で断片 TU の文字列が 258 に
+         * なり 256 を超えたので 288 へ (実測に
+         * 合わせる v65 の流儀) */
+        cap_strs = 288;
         /* cap_insts は代数的恒等式の簡約 (定数の
          * 結合、断片 TU の命令 22,772) と帰納変数
          * の除去 (同 23,095) が両方入ると 23,636

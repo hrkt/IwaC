@@ -324,6 +324,26 @@ char tdef_fsig[64];    /* 関数ポインタの typedef なら
 char tdef_qual[64];    /* typedef に付けられた修飾子
                              * (v64、生のビット: 1 = static、
                              * 2 = const、4 = volatile) */
+int tdef_tid[64];      /* 型の同一性コード。typedef の
+                             * 再定義 (C17 6.7.3、同じ型への
+                             * 付け直しは可) の判定に使う。
+                             * etype / bsize は iwac の内部
+                             * 表現 (short も int も 8 バイト)
+                             * なので、名目上の型で比べる:
+                             * 整数は名目幅 (char 1 / short 2 /
+                             * int 4 / long 8) + 符号なし 16、
+                             * double 72、void 90、
+                             * enum 100 + タグ番号、
+                             * struct / union / 関数ポインタは
+                             * 0 で、tdef_struct / tdef_fsig が
+                             * 区別する。幅つき型 (int16 等) と
+                             * 古典スペル (short 等) は同じ
+                             * コードになる (Berkeley DB 1.85
+                             * の db.h と libc の二重定義が
+                             * 入口)。char と signed char は
+                             * 区別しない (iwac の char は
+                             * 1 バイトで符号の区別が表現に
+                             * 無いため) */
 int ntdef;
 
 /* 名前の一致だけを見る小物 */
@@ -2998,6 +3018,23 @@ static int sized_type_etype(void) {
     return 0;
 }
 
+/* 型の言葉1つで名目幅を更新する (typedef 再定義の
+ * 同一性コード用)。char 1 / short 2 / int 4 /
+ * long 8。short int や long int の並びでは
+ * short / long が勝つ。言葉が幅を決めなければ
+ * 今の値をそのまま返す */
+static int nominal_width_word(int nw) {
+    if (ident_is("char"))
+        return 1;
+    if (ident_is("short"))
+        return 2;
+    if (ident_is("long"))
+        return 8;
+    if (ident_is("int") && nw == 0)
+        return 4;
+    return nw;
+}
+
 /* 直前に読んだ型の情報 (v21): 宣言が変数を作るときに使う。
  * 先読みで呼ばれた場合は上書きされるが、本読みで最後に
  * 残るのが正しい値になる */
@@ -3009,6 +3046,15 @@ int is_typedef_name(void) {
 int parse_type_bsize;   /* char を含めば 1、それ以外は 8 */
 int parse_type_fsig;    /* 型そのものが関数ポインタなら
                                 * その署名番号 + 1 (v44、0 = なし) */
+int parse_type_tid;     /* 型の同一性コード (名簿の
+                                * tdef_tid と同じ符号化。
+                                * typedef 再定義の判定用) */
+enum {
+    TID_NONE = 0,       /* struct / union / 関数ポインタ */
+    TID_DOUBLE = 72,
+    TID_VOID = 90,
+    TID_ENUM_BASE = 100
+};
 /* parse_type_struct は前方で宣言済み (v37) */
 /* parse_type_plevel と parse_type_etype は前方で宣言済み */
 
@@ -3020,6 +3066,7 @@ int parse_type(void) {
     parse_type_struct = -1;
     parse_type_fsig = 0;
     parse_type_quals = 0;
+    parse_type_tid = TID_NONE;
     if (!is_ident_start(*cur))
         return 0;
     if (!parse_ident())
@@ -3119,6 +3166,7 @@ int parse_type(void) {
         parse_type_etype = 8;
         parse_type_bsize = 8;
         parse_type_plevel = stars;
+        parse_type_tid = TID_ENUM_BASE + tg;
             parse_type_decl_stars = stars;
         return 1;
     }
@@ -3144,6 +3192,7 @@ int parse_type(void) {
         parse_type_decl_stars = stars;
         parse_type_struct = tdef_struct[td] - 1;
         parse_type_fsig = tdef_fsig[td];
+        parse_type_tid = tdef_tid[td];
         return 1;
     }
     int has_char = ident_is("char");
@@ -3152,6 +3201,8 @@ int parse_type(void) {
                              * 型の言葉の並びのどこかに
                              * unsigned があれば拾う */
     int sized = sized_type_etype();  /* 幅つきの型 (v35) */
+    int nw = nominal_width_word(0);  /* 名目幅 */
+    int is_void = ident_is("void");
     int dbl = ident_is("double") ? 8 + 64 : 0;  /* double
                              * (v46)。型タグは大きさ 8 +
                              * 浮動小数点の印 64 */
@@ -3174,6 +3225,7 @@ int parse_type(void) {
             has_char = 1;
         if (ident_is("unsigned"))
             uns = 1;
+        nw = nominal_width_word(nw);
         int sk = sized_type_etype();
         if (sk)
             sized = sk;
@@ -3192,10 +3244,16 @@ int parse_type(void) {
          * double のような並びも double として受ける) */
         parse_type_etype = dbl;
         parse_type_bsize = 8;
+        parse_type_tid = TID_DOUBLE;
     } else if (sized) {
         /* 幅つきの型があれば、それが型そのもの */
         parse_type_etype = sized;
         parse_type_bsize = sized & 15;
+        parse_type_tid = (sized & 15) + (sized & 16);
+    } else if (is_void) {
+        parse_type_bsize = 8;
+        parse_type_etype = 8;
+        parse_type_tid = TID_VOID;
     } else {
         parse_type_bsize = has_char ? 1 : 8;
         parse_type_etype = parse_type_bsize;
@@ -3208,6 +3266,9 @@ int parse_type(void) {
              * 印 (32) だけを立てる。これで比較・
              * 除算・剰余・右シフトが符号なしになる */
             parse_type_etype = parse_type_bsize + 16 + 32;
+        if (nw == 0)
+            nw = 4;  /* unsigned / signed だけの形 */
+        parse_type_tid = nw + (uns ? 16 : 0);
     }
     parse_type_plevel = stars;
             parse_type_decl_stars = stars;
