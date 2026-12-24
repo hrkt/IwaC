@@ -500,3 +500,31 @@ MAXPATHLEN)。残り22ファイルは queue
 である。K&R 警告は合計10件出た。
 `-std=c23` では通過 0/31 で、9ファイルは
 C23 エラーになる。
+
+## 2026-12-25 再実測 (main 844c19c)
+
+匿名構造体メンバと K&R 形式定義が両方
+main に入った形 (844c19c、libc 0.20.0) で
+再実測した。`--elf --caps big -std=c89`
+(c17 も同じ) で通過 6/31 (hash_buf、
+hash_log2、bt_debug、bt_get、bt_page、
+rec_utils)。K&R 警告は合計31件。
+`-std=c23` では 1/31 (bt_debug のみ)。
+
+残り25ファイルの壁は、大きい順に:
+`->` メンバへの複合代入 9 (代表は F_CLR
+マクロの `(p)->flags &= ~(f)`。変数と
+`.` メンバへの `&=` は通る)、libc に無い
+名前 6 (errno、LITTLE_ENDIAN、
+O_EXLOCK / O_SHLOCK、MAXPATHLEN 等)、
+構造体の代入 2 (bt_search、rec_search)、
+未定義関数の呼び出し 2 (M_32_SWAP
+マクロ、abort)、その他 1件ずつ
+(`&(bufp->page)`、switch 外の case、
+for 更新部の `*p++ = ch` 等)。
+
+通過ファイルは ET_REL オブジェクトになるが、
+未解決シンボルに宣言だけの関数も全部並ぶ
+形で、リンクの可否はまだ測れない。型の幅
+(plain short / int が8バイト) の配置問題は
+通過数とは別に残る。
