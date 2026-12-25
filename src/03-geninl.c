@@ -172,7 +172,7 @@ static int inl_is_stmt(int k) {
            k == NODE_RETURN || k == NODE_FORSTEP ||
            k == NODE_VDECL || k == NODE_DECL ||
            k == NODE_ELEM_STORE || k == NODE_SWITCH ||
-           k == NODE_CASSIGN ||
+           k == NODE_CASSIGN || k == NODE_COMMA ||
            k == NODE_DOWHILE || k == NODE_ARR_INIT;
 }
 
@@ -290,7 +290,7 @@ static void inl_walk(int n) {
                k == NODE_GT || k == NODE_LE ||
                k == NODE_GE || k == NODE_SHL ||
                k == NODE_SHR || k == NODE_LAND ||
-               k == NODE_LOR) {
+               k == NODE_LOR || k == NODE_COMMA) {
         inl_walk(node_lhs[n]);
         inl_walk(node_rhs[n]);
     } else if (k == NODE_INDEX || k == NODE_ROWADDR ||
@@ -542,7 +542,7 @@ static int clone_node(int n, int depth) {
                k == NODE_GT || k == NODE_LE ||
                k == NODE_GE || k == NODE_SHL ||
                k == NODE_SHR || k == NODE_LAND ||
-               k == NODE_LOR) {
+               k == NODE_LOR || k == NODE_COMMA) {
         lhs = clone_node(lhs, depth);
         rhs = clone_node(rhs, depth);
     } else if (k == NODE_INDEX || k == NODE_ROWADDR ||

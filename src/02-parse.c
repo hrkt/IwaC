@@ -121,7 +121,10 @@ int NODE_CAST = 54;   /* 型変換 (v35)。node_val =
                              * 変換先の型タグ、node_lhs =
                              * 相手の式、node_rhs =
                              * ポインタ段数 + (構造体番号+1)*16
-                             * (v74)。キャストは常にノードに
+                             * (v74)。関数ポインタへのキャスト
+                             * ((int (*)())f の形) は node_val =
+                             * -(署名番号+1)、node_rhs = 1 と
+                             * する。キャストは常にノードに
                              * する: 読み捨てると (long)ptr の
                              * ような変換でポインタ演算の倍率が
                              * 残ってしまうため */
@@ -200,6 +203,13 @@ int NODE_CASSIGN = 69; /* 変数以外の左辺への複合代入。
                              * 1回だけ評価される。Berkeley
                              * DB 1.85 の (p)->flags &= ~(f)
                              * が入口) */
+int NODE_COMMA = 70;   /* カンマ演算子 (C17 6.5.17)。
+                             * node_lhs = 先に評価して値を
+                             * 捨てる式、node_rhs = 後で評価
+                             * して値になる式。for の3つの欄と
+                             * かっこの中で読む (引数の区切りと
+                             * 取り違えないため、式の最上位
+                             * parse_expr には載せない) */
 int NODE_ADDR = 44;    /* 単項 & (住所、v21)。
                              * node_lhs = 変数か配列のノード */
 int NODE_INDEX_STORE = 20; /* 配列の要素への書き込み文。
@@ -1744,6 +1754,7 @@ int parse_string_node(void) {
  * 式全体なので、互いに呼び合う)。先に宣言だけ置く。
  * expect_char も下で定義する道具の先行宣言 */
 int parse_expr(void);
+int parse_comma_expr(void);
 int parse_type(void);
 int parse_struct_def(void);
 int struct_def_no_semi;  /* キャストの判定で先に使う (v25) */
@@ -1808,8 +1819,11 @@ static int parse_call_list_n(int nparams, int variadic,
     }
     if (!expect_char(')', "呼び出しの後には ) が必要です"))
         return 0;
-    if (variadic ? n < nparams : n != nparams) {
-        /* 可変長 (v66) では名前つきの数以上ならよい */
+    if (variadic == 1 ? n < nparams :
+        variadic == 2 ? 0 : n != nparams) {
+        /* 可変長 (v66) では名前つきの数以上ならよい。
+         * 引数の型を書かない形 (variadic == 2、C89 の
+         * int (*)()) では数は検査しない */
         errmsg = "引数の数が関数の定義と合いません";
         return 0;
     }
@@ -1962,7 +1976,7 @@ int parse_primary_node(void) {
         /* かっこ: 中身は式全体。かっこ自体は木を作らず、
          * 中身の木をそのまま返す (優先順位の指定だけが役目) */
         cur++;
-        int inner = parse_expr();
+        int inner = parse_comma_expr();
         if (inner < 0)
             return -1;
         if (!expect_char(')', "かっこの閉じ ) が必要です"))
@@ -2289,9 +2303,17 @@ static int parse_postfix_expr(void) {
             tf = func_sig[node_val[node]] + 1;
         } else if (k == NODE_CAST) {
             /* キャスト先の型で追う (v74):
-             * ((struct S *)addr)->m の形 */
-            ts = node_rhs[node] / 16 - 1;
-            tp = node_rhs[node] & 15;
+             * ((struct S *)addr)->m の形。関数
+             * ポインタへのキャストは node_val が
+             * -(署名番号+1) で、呼び出しが続く */
+            if (node_val[node] < 0) {
+                tf = -node_val[node];
+                ts = -1;
+                tp = 0;
+            } else {
+                ts = node_rhs[node] / 16 - 1;
+                tp = node_rhs[node] & 15;
+            }
         } else if (k == NODE_ASSIGN) {
             /* (tl = tl->next)->len の形 (tail 移植):
              * 代入式の型は左辺の変数の型 */
@@ -2359,6 +2381,30 @@ static int parse_postfix_expr(void) {
                     tp = 0;
             } else if (node_kind[o] == NODE_FADDR) {
                 tf = func_sig[node_val[o]] + 1;
+            } else if (node_kind[o] == NODE_MEMBER ||
+                       node_kind[o] == NODE_MELEM) {
+                /* (*t->bt_cmp)(...) の形 (Berkeley DB
+                 * 1.85 bt_utils.c): 関数ポインタ
+                 * メンバの * は関数そのもの */
+                tf = smem_fsig[node_val[o]];
+                tp = 0;
+            } else if (node_kind[o] == NODE_INDEX ||
+                       node_kind[o] == NODE_INDEX2) {
+                tf = arr_fsig[node_val[o]];
+                tp = 0;
+            } else if (node_kind[o] == NODE_PINDEX) {
+                tf = var_fsig[node_val[o]];
+                tp = 0;
+            } else if (node_kind[o] == NODE_CALL) {
+                tf = sig_ret_fsig[func_sig[node_val[o]]];
+                tp = 0;
+            } else if (node_kind[o] == NODE_ICALL) {
+                tf = sig_ret_fsig[node_val[o]];
+                tp = 0;
+            } else if (node_kind[o] == NODE_CAST &&
+                       node_val[o] < 0) {
+                tf = -node_val[o];
+                tp = 0;
             }
         }
         if (tp < 0) {
@@ -2543,15 +2589,71 @@ static int parse_unary_expr(void) {
         cur++;
         skip_spaces();
         if (parse_type()) {
+            int et = parse_type_etype;
+            int pl = parse_type_plevel;
+            int st = parse_type_struct;
+            int fs = parse_type_fsig;
             skip_spaces();
+            /* 関数ポインタへのキャスト
+             * ((int (*)())f、(int (*)(int))f の形)。
+             * 型の後に (*)(引数) が続く形を先読みで
+             * 見分ける: (int)(*p) の相手の (*p) と
+             * 取り違えないため、(* の後に名前が
+             * あっても ) の後に ( が来る形だけを
+             * 宣言子として読む */
+            if (*cur == '(') {
+                char *p = cur + 1;
+                while (*p == ' ' || *p == '\t')
+                    p++;
+                int is_fptr = 0;
+                if (*p == '*') {
+                    p++;
+                    while (*p == ' ' || *p == '\t')
+                        p++;
+                    while (is_ident_start(*p) || is_digit(*p))
+                        p++;
+                    while (*p == ' ' || *p == '\t')
+                        p++;
+                    if (*p == ')') {
+                        p++;
+                        while (*p == ' ' || *p == '\t')
+                            p++;
+                        is_fptr = *p == '(';
+                    }
+                }
+                if (is_fptr) {
+                    char dummy[32];
+                    int dlen;
+                    int darr;
+                    int sig;
+                    if (!parse_fptr_decl(et, pl, st, fs,
+                                         dummy, &dlen,
+                                         &darr, &sig))
+                        return -1;
+                    if (dlen > 0 || darr >= 0) {
+                        errmsg = "キャストの関数ポインタ型に名前や配列は書けません";
+                        return -1;
+                    }
+                    if (!expect_char(')',
+                                     "キャストの閉じ ) が必要です"))
+                        return -1;
+                    int operand = parse_unary_expr();
+                    if (operand < 0)
+                        return -1;
+                    return new_node(NODE_CAST, -(sig + 1),
+                                    operand, 1);
+                }
+            }
             if (*cur == ')') {
-                int et = parse_type_etype;
-                int pl = parse_type_plevel;
-                int st = parse_type_struct;
                 cur++;
                 int operand = parse_unary_expr();
                 if (operand < 0)
                     return -1;
+                if (fs > 0)
+                    /* typedef した関数ポインタ型への
+                     * キャストも同じ符号化にする */
+                    return new_node(NODE_CAST, -fs,
+                                    operand, 1);
                 /* キャストは常にノードにする (v74)。
                  * 以前は幅つき・浮動小数点以外を読み
                  * 捨てていたため、(long)ptr + n で
@@ -3037,6 +3139,33 @@ int parse_expr(void) {
         return new_node(NODE_STORE, 0, node_lhs[lhs], rhs);
     }
     return new_node(NODE_ELEM_STORE, 0, lhs, rhs);
+}
+
+/* カンマ演算子の段 (C17 6.5.17): 代入の段よりゆるく、
+ * 左結合。左を評価して値を捨て、右の値が全体の値に
+ * なる。式の最上位には載せない: 引数・添字・初期化子
+ * のカンマは区切りであり、そこでは parse_expr
+ * (代入の段) を読む。カンマ演算子として読むのは、
+ * 文法上「式」全体が来る場所のうち、for の3つの欄と
+ * かっこの中だけである (範囲は doc/bdb-probe.md)。
+ * 代入の右辺も代入の段なので、a = b, c は
+ * (a = b), c と読める (C と同じ) */
+int parse_comma_expr(void) {
+    int lhs = parse_expr();
+    if (lhs < 0)
+        return -1;
+    for (;;) {
+        skip_spaces();
+        if (*cur != ',')
+            return lhs;
+        cur++;
+        int rhs = parse_expr();
+        if (rhs < 0)
+            return -1;
+        lhs = new_node(NODE_COMMA, 0, lhs, rhs);
+        if (lhs < 0)
+            return -1;
+    }
 }
 
 /* 読み取ったばかりの識別子 (ident_buf) が、指定した単語と
@@ -3867,122 +3996,83 @@ int parse_funcdef(void) {
 }
 
 
-/* for の更新部を読む (v20): ')' の手前まで。
- * 無ければ -1、エラーは -2、読めたら文のノードを返す。
- * 形は「代入」「複合代入」「++/--」で、カンマ区切りで
- * 複数並べられる (cat の for (off = 0; nr; nr -= nw,
- * off += nw) の形)。複数は node_next で繋いで返す */
-static int parse_for_step_one(void) {
+/* for の初期化部・更新部の1つ分を読む。
+ * 形は式 (代入の段) そのもの: 変数・メンバ (. と ->)・
+ * 要素・*ポインタへの代入と複合代入、++/--、呼び出し、
+ * キャスト越しの書き込みまで、式として書けるものは
+ * 全部書ける (Berkeley DB 1.85 hash.c の
+ * bucket++, hashp->cndx = 1 が入口。以前は変数への
+ * 代入と ++/-- と *先 だけの専用の読み方だった)。
+ * 式でないものが2つ残る:
+ *   putc ( 式 ) -- 組み込みの出力文 (初期化部では
+ *     以前から書けた)
+ *   未宣言の名前 = 式 -- 代入文と同じく、その場で
+ *     変数として名簿に載せる (右辺を読んでから)。
+ *     宣言済みの名前は式の代入として読むので、
+ *     構造体の丸ごと代入も同じ道を通る
+ * 失敗したら -1 */
+static int parse_for_piece(void) {
     skip_spaces();
-    if (*cur == ')')
-        return -1;  /* 更新なし */
-    if ((cur[0] == '+' && cur[1] == '+') ||
-        (cur[0] == '-' && cur[1] == '-')) {
-        int e = parse_unary_expr();
-        if (e < 0)
-            return -2;
-        return e;  /* 前置の増減 */
-    }
-    if (*cur == '*') {
-        /* *先 = 式 の形 (キャスト越し含む)。
-         * 代入式としてそのまま読む */
-        int e = parse_expr();
-        if (e < 0)
-            return -2;
-        return e;
-    }
-    if (!is_ident_start(*cur)) {
-        errmsg = "for の更新は 代入 か ++/-- で書きます";
-        return -2;
-    }
-    if (!parse_ident())
-        return -2;
-    char name_buf[32];
-    int name_len = ident_len;
-    for (int i = 0; i < name_len; i++)
-        name_buf[i] = ident_buf[i];
-    skip_spaces();
-    if ((cur[0] == '+' && cur[1] == '+') ||
-        (cur[0] == '-' && cur[1] == '-')) {
-        int var = find_var(name_buf, name_len);
-        if (var < 0) {
-            errmsg = "代入されていない変数が使われました";
-            return -2;
-        }
-        int kind = cur[0] == '+' ? NODE_POSTINC : NODE_POSTDEC;
-        cur += 2;
-        int n = new_node(kind, var, 0, 0);
-        if (n < 0)
-            return -2;
-        return n;
-    }
-    {
-        int cop = -1;
-        int clen = 0;
-        if (cur[0] == '+' && cur[1] == '=') { cop = NODE_ADD; clen = 2; }
-        else if (cur[0] == '-' && cur[1] == '=') { cop = NODE_SUB; clen = 2; }
-        else if (cur[0] == '*' && cur[1] == '=') { cop = NODE_MUL; clen = 2; }
-        else if (cur[0] == '/' && cur[1] == '=') { cop = NODE_DIV; clen = 2; }
-        else if (cur[0] == '%' && cur[1] == '=') { cop = NODE_MOD; clen = 2; }
-        else if (cur[0] == '<' && cur[1] == '<' && cur[2] == '=') { cop = NODE_SHL; clen = 3; }
-        else if (cur[0] == '>' && cur[1] == '>' && cur[2] == '=') { cop = NODE_SHR; clen = 3; }
-        else if (cur[0] == '&' && cur[1] == '=') { cop = NODE_AND; clen = 2; }
-        else if (cur[0] == '|' && cur[1] == '=') { cop = NODE_OR; clen = 2; }
-        else if (cur[0] == '^' && cur[1] == '=') { cop = NODE_XOR; clen = 2; }
-        if (cop >= 0) {
-            cur += clen;
-            int cvar = find_var(name_buf, name_len);
-            if (cvar < 0) {
-                errmsg = "代入されていない変数が使われました";
-                return -2;
+    if (is_ident_start(*cur)) {
+        char *save = cur;
+        if (parse_ident()) {
+            char name_buf[32];
+            int name_len = ident_len;
+            for (int i = 0; i < name_len; i++)
+                name_buf[i] = ident_buf[i];
+            int is_putc = ident_is("putc");
+            skip_spaces();
+            if (is_putc && *cur == '(') {
+                cur++;
+                int expr = parse_expr();
+                if (expr < 0)
+                    return -1;
+                if (!expect_char(')',
+                                 "putc の式の後には ) が必要です"))
+                    return -1;
+                return new_node(NODE_PUTC, 0, expr, 0);
             }
-            int cexpr = parse_expr();
-            if (cexpr < 0)
-                return -2;
-            int self = new_node(NODE_VAR, cvar, 0, 0);
-            if (self < 0)
-                return -2;
-            int comb = new_node(cop, 0, self, cexpr);
-            if (comb < 0)
-                return -2;
-            return new_node(NODE_ASSIGN, cvar, comb, 0);
+            if (*cur == '=' && cur[1] != '=' &&
+                find_var(name_buf, name_len) < 0 &&
+                find_array(name_buf, name_len) < 0 &&
+                find_func(name_buf, name_len) < 0 &&
+                find_enum_const(name_buf, name_len) < 0) {
+                cur++;
+                int expr = parse_expr();
+                if (expr < 0)
+                    return -1;
+                int var = define_var(name_buf, name_len);
+                if (var < 0)
+                    return -1;
+                return new_node(NODE_ASSIGN, var, expr, 0);
+            }
         }
+        cur = save;
     }
-    if (*cur == '=' && cur[1] != '=') {
-        /* 代入: 右辺を読んでから名簿に載せる (代入文と同じ) */
-        cur++;
-        int expr = parse_expr();
-        if (expr < 0)
-            return -2;
-        int var = define_var(name_buf, name_len);
-        if (var < 0)
-            return -2;
-        int n = new_node(NODE_ASSIGN, var, expr, 0);
-        if (n < 0)
-            return -2;
-        return n;
-    }
-    errmsg = "for の更新は 代入 か ++/-- で書きます";
-    return -2;
+    return parse_expr();
 }
 
-static int parse_for_step(void) {
-    int head = parse_for_step_one();
-    if (head < 0)
-        return head;
-    int tail = head;
+/* for の初期化部・更新部を読む: 1つ分をカンマで
+ * 繋いだもの (カンマ演算子)。値は捨てる場所なので、
+ * 繋ぎは NODE_COMMA で表す。1つだけならそのまま返す
+ * (更新部の ++ や代入を最適化が見分けられる形を
+ * 保つため)。失敗したら -1 */
+static int parse_for_clause(void) {
+    int lhs = parse_for_piece();
+    if (lhs < 0)
+        return -1;
     for (;;) {
         skip_spaces();
         if (*cur != ',')
-            break;
+            return lhs;
         cur++;
-        int n = parse_for_step_one();
-        if (n < 0)
-            return -2;
-        node_next[tail] = n;
-        tail = n;
+        int rhs = parse_for_piece();
+        if (rhs < 0)
+            return -1;
+        lhs = new_node(NODE_COMMA, 0, lhs, rhs);
+        if (lhs < 0)
+            return -1;
     }
-    return head;
 }
 
 /* 文を1つ読み、その AST ノードを返す。失敗したら -1。
@@ -4288,7 +4378,9 @@ int parse_stmt(void) {
         /* for ( 初期化 ; 条件 ; 更新 ) { 本体 } (v20)。
          * while への読み替えで作る: 初期化は for の前に1回、
          * 更新は本体の最後に (NODE_FORSTEP で包んで) 繋ぐ。
-         * 条件が空なら「数の 1」(= 常に成り立つ) にする */
+         * 条件が空なら「数の 1」(= 常に成り立つ) にする。
+         * 3つの欄はどれも式で、カンマ演算子で繋げる
+         * (C17 6.8.5.3)。初期化だけは宣言でもよい */
         if (!expect_char('(', "for の後には ( が必要です"))
             return -1;
         int init = -1;
@@ -4297,15 +4389,23 @@ int parse_stmt(void) {
             cur++;  /* 初期化なし */
         } else {
             /* 型で始まれば宣言つきの初期化 (for (int i = 0; …)、
-             * v21 で対応)。それ以外は普通の文 (代入文など) */
+             * v21 で対応。typedef 名・struct / union / enum
+             * で始まる宣言も同じ)。それ以外は式
+             * (カンマ演算子で繋げる) */
             char *save = cur;
             int is_decl = is_ident_start(*cur) && parse_ident() &&
-                          (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern") || ident_is("register"));
+                          (is_type_word() || ident_is("const") || ident_is("static") || ident_is("volatile") || ident_is("extern") || ident_is("register") ||
+                           is_typedef_name() || ident_is("struct") ||
+                           ident_is("union") || ident_is("enum"));
             cur = save;
             if (is_decl) {
                 init = parse_decl_stmt();  /* ';' まで読む */
             } else {
-                init = parse_stmt();  /* ';' まで読む (代入文など) */
+                init = parse_for_clause();
+                if (init >= 0 &&
+                    !expect_char(';',
+                                 "for の初期化の後には ; が必要です"))
+                    return -1;
             }
             if (init < 0)
                 return -1;
@@ -4318,15 +4418,19 @@ int parse_stmt(void) {
                 return -1;
             cur++;  /* 条件なし = 常に成り立つ */
         } else {
-            cond = parse_expr();
+            cond = parse_comma_expr();
             if (cond < 0)
                 return -1;
             if (!expect_char(';', "for の条件の後には ; が必要です"))
                 return -1;
         }
-        int step = parse_for_step();
-        if (step == -2)
-            return -1;
+        skip_spaces();
+        int step = -1;
+        if (*cur != ')') {
+            step = parse_for_clause();
+            if (step < 0)
+                return -1;
+        }
         if (!expect_char(')', "for の後には ) が必要です"))
             return -1;
         parse_loop_depth++;
@@ -4334,11 +4438,11 @@ int parse_stmt(void) {
         parse_loop_depth--;
         if (body == -2)
             return -1;
-        while (step >= 0) {
+        if (step >= 0) {
             /* 更新は本体の最後に繋ぐ。continue の飛び先が
-             * この文の頭になる (生成側の約束) */
-            int next_step = node_next[step];
-            node_next[step] = -1;
+             * この文の頭になる (生成側の約束)。カンマで
+             * 繋いだ更新も1つの式 (NODE_COMMA) なので
+             * 包みは1つでよい */
             int wrap = new_node(NODE_FORSTEP, step, 0, 0);
             if (wrap < 0)
                 return -1;
@@ -4350,7 +4454,6 @@ int parse_stmt(void) {
                     tail = node_next[tail];
                 node_next[tail] = wrap;
             }
-            step = next_step;
         }
         return new_node(NODE_FOR, init, cond, body);
     }

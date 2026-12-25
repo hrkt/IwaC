@@ -169,10 +169,13 @@ void free(void *p);
  *           | ident ("++" | "--") ";"          (後置の増減文、v19)
  *           | ident "[" expr "]" [ "[" expr "]" ] ("++" | "--") ";"
  *             (要素への増減文、v25)
- *           | "for" "(" [ stmt ] [ expr ] ";" [ step ] ")"
- *             body                  (繰り返し、v20。初期化は
- *             文 (代入など)、条件が空なら常に真、更新 step は
- *             代入か ++/--。宣言つき初期化は v21)
+ *           | "for" "(" [ decl | cexpr ] ";" [ cexpr ] ";"
+ *             [ cexpr ] ")" body  (繰り返し、v20。3つの欄は
+ *             式で、カンマ演算子で繋げる。初期化は宣言でも
+ *             よく、条件が空なら常に真。宣言つき初期化は
+ *             v21。cexpr はカンマ演算子まで含む式で、
+ *             かっこの中でも同じ。引数などのカンマは
+ *             区切りなので、そちらは expr のまま)
  *           | "switch" "(" expr ")" "{" { case 群 } "}"
  *             (振り分け、v43。本体は { } 必須。case 群は
  *              "case" 定数 ":" か "default" ":" のラベルに
@@ -1360,8 +1363,13 @@ void caps_apply(int preset) {
          * (03-gen) になり 23,552 を超えるので
          * 24,576 へ。再配置も 2,322 になり 2,304
          * を超えるので 2,560 へ (実測に合わせる
-         * v65 の流儀) */
-        cap_insts = 24576;
+         * v65 の流儀)。for の欄の式・カンマ
+         * 演算子・関数ポインタのキャスト
+         * (2026-12-25) で 03-gen の命令が最終
+         * 24,552 (圧縮前は上限を超える) になり
+         * 24,576 では足りないので 26,112 へ。
+         * std も同じ値にする */
+        cap_insts = 26112;
         cap_relocs = 2560; cap_dfaddr = 1024; cap_inls = 288;
         /* ループ変換の表は std と同じ大きさにする:
          * 小さいと 06-preproc (関数マクロで育った)
@@ -1391,7 +1399,7 @@ void caps_apply(int preset) {
         cap_arrs = 192; cap_arrpool = 49152; cap_fref = 1024;
         cap_fpbits = 1024; cap_econ = 256; cap_sl = 256;
         cap_defs = 258; cap_strpool = 24576; cap_strs = 768;
-        cap_insts = 24576; cap_relocs = 6144; cap_dfaddr = 1024; cap_inls = 288; cap_xloops = 256;
+        cap_insts = 26112; cap_relocs = 6144; cap_dfaddr = 1024; cap_inls = 288; cap_xloops = 256;
         cap_xptrs = 512; cap_xmods = 1024;
     }
 }

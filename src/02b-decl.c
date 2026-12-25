@@ -546,6 +546,14 @@ int eval_const(int node, long *out) {
         *out = ~*out;
         return 1;
     }
+    if (k == NODE_COMMA) {
+        /* カンマ演算子: 左が定数 (副作用なし) の
+         * ときだけ、右の定数が全体の値になる */
+        long c;
+        if (eval_const(node_lhs[node], &c) != 1)
+            return 0;
+        return eval_const(node_rhs[node], out);
+    }
     if (k == NODE_COND) {
         /* 三項も定数同士なら畳める (v25)。文字列の枝は
          * 選ばれた側がそのまま答えになる */
@@ -2288,9 +2296,13 @@ int parse_fptr_decl(int ret_et, int ret_pl, int ret_st,
 }
 
 /* 関数ポインタの引数の型の並びを読む (v44): カーソルは
- * 引数の '(' の位置。(void) は引数なし、() だけの形
- * (型を書かない宣言) は断る。引数の名前はあっても
- * 捨てる。署名を引いて *sig_out に入れる */
+ * 引数の '(' の位置。(void) は引数なし。() だけの形は
+ * 引数の型を書かない C89 の形で、署名の variadic 欄に
+ * 2 を入れて区別する (呼び出しの引数の数は検査せず、
+ * 渡し方は通常のレジスタ渡し。可変長 ... の 1 とは別。
+ * Berkeley DB 1.85 db.c の (int (*)())__dberr が入口)。
+ * 引数の名前はあっても捨てる。署名を引いて *sig_out に
+ * 入れる */
 static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
                              int ret_fs, int *sig_out) {
     int pet[8];
@@ -2303,8 +2315,13 @@ static int parse_fptr_params(int ret_et, int ret_pl, int ret_st,
         return 0;
     skip_spaces();
     if (*cur == ')') {
-        errmsg = "関数ポインタの引数は型を書きます ((void) は引数なし)";
-        return 0;
+        cur++;
+        int s = sig_intern(ret_et, ret_pl, ret_st, ret_fs,
+                           0, 2);
+        if (s < 0)
+            return 0;
+        *sig_out = s;
+        return 1;
     }
     {
         /* (void) の先読み (parse_funcdef と同じやり方) */
@@ -3641,8 +3658,10 @@ int size_type_of(int node) {
     }
     if (k == NODE_CAST) {
         /* 変換先の型そのもの (v74)。node_rhs に
-         * 段数と構造体番号が詰めてある */
-        sot_etype = node_val[node];
+         * 段数と構造体番号が詰めてある。関数
+         * ポインタへのキャスト (node_val < 0) は
+         * 住所として扱う */
+        sot_etype = node_val[node] < 0 ? 8 : node_val[node];
         sot_plevel = node_rhs[node] & 15;
         sot_struct = node_rhs[node] / 16 - 1;
         return 1;
@@ -3658,6 +3677,8 @@ int size_type_of(int node) {
     }
     if (k == NODE_EPRE || k == NODE_EPOST)
         return size_type_of(node_lhs[node]);
+    if (k == NODE_COMMA)
+        return size_type_of(node_rhs[node]);
     if (k == NODE_COND) {
         int tet; int tpl; int tst;
         int eet; int epl; int est;
