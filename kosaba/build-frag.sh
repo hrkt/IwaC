@@ -20,6 +20,13 @@
 # frag のピーク実測 (v65、ホストでの wrap 実測):
 #   段1 (前処理) 約381KB / 段2 (解析・生成) 約877KB
 #   → ARENA_BYTES = 917,504 (ピーク + 約40KB)
+# その後 cap の引き上げ (ノード・命令・ソース) に
+# アリーナが追随せず、ピークは 1,133,776 バイト
+# (2026-12-26 wrap 実測、全断片で同じ) まで増えて
+# 917,504 を超え、通常の形では固定点が回らなく
+# なった (doc/int-width-design.md 段4)。本人の
+# 「アリーナを広げよう」で ARENA_BYTES =
+# 1,310,720 (ピーク + 約177KB) へ広げた
 # 既定では std から始めて、入らなければ小さい
 # プリセットへ自動で落ちる (setup_tables の自動
 # 適合。段2まで含めて判定する)。この ELF は
@@ -85,20 +92,29 @@ echo "build-frag: 全断片のオブジェクトが std と frag で一致"
 # KosabaOS 用の ELF を組む (アリーナは frag のピークに合わせる)
 "$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding \
     -nostdlib -no-pie -Wl,--build-id=none -O2 \
-    -DARENA_BYTES=917504 \
+    -DARENA_BYTES=1310720 \
     -I ../src -T kosaba.ld -o iwac-frag.elf "$WORK/iwac_all.c" kosaba_lib.c kosaba_crt.S
 echo "build-frag: iwac-frag.elf を作りました"
 
-# 段6 の判定: データセグメントが 1MB 未満か
+# 段6 の判定: データセグメントが 1.5MB 未満か。
+# 元は K210 のデータ領域 1MB が狙いだったが、
+# cap の引き上げで frag ピークが 1,133,776 バイト
+# になり、アリーナを 1,310,720 へ広げた時点で
+# 1MB には収まらなくなった (2026-12-26、本人の
+# 判断)。判定は新しい実測 (アリーナ + 静的表)
+# に余裕を乗せた 1.5MB へ移し、データ量の
+# 膨れを検知する役目は残す。K210 級の小容量は
+# shirasu (build-shirasu.sh、1MB 判定のまま) が
+# 担う
 memsz=$(readelf -l iwac-frag.elf | grep -A1 'LOAD.*0x0000000040200000' | tail -1 | awk '{print $2}')
 if [ -n "$memsz" ]; then
     dec=$(printf '%d' "$memsz")
     echo "build-frag: データ $dec バイト"
-    if [ "$dec" -ge 1048576 ]; then
-        echo "build-frag: データが 1MB 以上あります。段6 の狙いに届いていません" >&2
+    if [ "$dec" -ge 1572864 ]; then
+        echo "build-frag: データが 1.5MB 以上あります。段6 の判定を超えています" >&2
         exit 1
     fi
-    echo "build-frag: 1MB 未満に収まりました"
+    echo "build-frag: 1.5MB 未満に収まりました"
 else
     echo "build-frag: データ量が読めませんでした (readelf の出力形式を確認)" >&2
     exit 1
