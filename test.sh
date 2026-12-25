@@ -10184,4 +10184,67 @@ if "$IWAC" --bare 'struct E{int x;int y;}; struct H{struct E *dir;}; int main(vo
 fi
 echo "ok: BDB段11: 構造体の要素への増減はエラー"
 
+# --- int幅段0: 物差し (設計は doc/int-width-design.md) ---
+# LP64 化 (short 2 / int 4 / enum 4) の前に、現行の
+# 幅・配置・溢れを現行の期待値で固定する。段1・段2で
+# 期待値を LP64 の形へ書き換えるのが、この節の役目。
+# 各確認は A (現行どおり) / X (食い違い) を1文字出す
+cat > "$TMP/intwidth0.c" <<'EOF'
+enum E { E0, E1 };
+struct A { char c; int i; char d; };
+struct B { char c; short s; char d; };
+struct C { char c; long l; };
+union U { char c[9]; int i; };
+struct BF { unsigned int a:3; unsigned int b:5; };
+int arr[3];
+short sarr[3];
+int f(int x) { return x + 1; }
+int main(void) {
+    struct A a;
+    int i;
+    unsigned int u;
+    short s;
+    char c;
+    long l;
+    /* sizeof: char だけ1、それ以外は全部8が現行 */
+    putc(sizeof(char) == 1 ? 65 : 88);
+    putc(sizeof(short) == 8 ? 65 : 88);
+    putc(sizeof(int) == 8 ? 65 : 88);
+    putc(sizeof(long) == 8 ? 65 : 88);
+    putc(sizeof(long long) == 8 ? 65 : 88);
+    putc(sizeof(unsigned int) == 8 ? 65 : 88);
+    putc(sizeof(unsigned short) == 8 ? 65 : 88);
+    putc(sizeof(char *) == 8 ? 65 : 88);
+    putc(sizeof(enum E) == 8 ? 65 : 88);
+    putc(sizeof(double) == 8 ? 65 : 88);
+    /* 配置: LP64 では A 12 / B 6 / U 12 になる */
+    putc(sizeof(struct A) == 24 ? 65 : 88);
+    putc(sizeof(struct B) == 24 ? 65 : 88);
+    putc(sizeof(struct C) == 16 ? 65 : 88);
+    putc(sizeof(union U) == 16 ? 65 : 88);
+    putc(sizeof(arr) == 24 ? 65 : 88);
+    putc(sizeof(sarr) == 24 ? 65 : 88);
+    putc(sizeof(struct BF) == 8 ? 65 : 88);
+    putc((char *)&a.i - (char *)&a == 8 ? 65 : 88);
+    /* 溢れ: 現行はどれも溢れない */
+    i = 2147483647;
+    putc(i + 1 > 0 ? 65 : 88);
+    u = 0xffffffffU;
+    putc(u + 1 > u ? 65 : 88);
+    s = 32767;
+    putc(s + 1 == 32768 ? 65 : 88);
+    /* char は符号なし (RISC-V の ABI どおり) */
+    c = 255;
+    putc(c == 255 ? 65 : 88);
+    /* キャストは現行、切り詰めない */
+    l = 0xffffffffL + 1;
+    putc((int)l == l ? 65 : 88);
+    /* 引数越しでも溢れない */
+    putc(f(2147483647) > 0 ? 65 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/intwidth0.c" > "$TMP/intwidth0.bin" || fail "int幅段0: 物差しが訳せない"
+check_tail "$TMP/intwidth0.bin" AAAAAAAAAAAAAAAAAAAAAAAA "int幅段0: 現行の幅・配置・溢れの物差し"
+
 echo "PASS"
