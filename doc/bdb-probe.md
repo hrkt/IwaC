@@ -650,3 +650,32 @@ __hash_open / __bt_open / __dbpanic の
 かっこの形。-D オプション (プリプロセッサ
 段3の隣接項目) が入ると前者は消える見込み。
 型の幅の配置問題は通過数とは別に残る。
+
+## -D / -U 実装後の再実測 (2026-12-25)
+
+プリプロセッサ段3の -D / -U を実装
+(branch preproc-d-option、bdb-libc-names の
+上)。値なしは 1、関数マクロ形式も受ける。
+再定義はコマンドライン側が絡む場合だけ
+警告して置き換える (gcc 互換)。
+
+再実測 (同じ31ファイル、`--elf --caps big
+-std=c89 -D__DBINTERFACE_PRIVATE`、c17 も
+同じ): 通過 26/31 (21/31 から)。K&R 警告は
+合計123件。-D なしでは 21/31 のまま、
+c23 は 1/31。
+
+残り5の壁:
+
+- hash.c: for 更新部のメンバ代入
+  (`bucket++, hashp->cndx = 1`)
+- hash_page.c / bt_open.c: libc に
+  sigset_t / sigfillset / sigprocmask が
+  無い (名前の補充の続き)
+- bt_utils.c: 関数ポインタメンバの
+  間接呼び出し `(*t->bt_cmp)(k1, &k2)`
+- db.c: 引数なし関数ポインタへの
+  キャスト `(int (*)())__dberr`
+
+型の幅の配置問題と、リンク・実行
+(mmap 書き戻し等) は通過数とは別に残る。

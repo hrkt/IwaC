@@ -1446,6 +1446,16 @@ char *kosaba_out_name;
 char *inc_dirs[8];
 int inc_ndirs;
 
+/* コマンドラインの -D / -U (プリプロセッサ段3)。
+ * 順序どおりに効かせるため、並びのまま持つ。
+ * cmd_defs は argv の中 (-D の後ろ) を指し、
+ * cmd_def_undef が 1 なら -U。入れるのは
+ * 07-main.c、効かせるのは 06-preproc.c の
+ * expand_defines (定義済みマクロの後、ソースの前) */
+char *cmd_defs[64];
+int cmd_def_undef[64];
+int cmd_def_n;
+
 /* 字句レベルの失敗の印 (v16)。skip_spaces は戻り値で失敗を
  * 伝えられないので、ブロックコメントの閉じ忘れはこちらに
  * 印を置き、parse_program が最後に確認する */
