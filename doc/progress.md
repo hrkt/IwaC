@@ -3955,3 +3955,27 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   型の幅の配置とリンク・実行
   (mmap 書き戻し等)。詳細は
   doc/bdb-probe.md
+
+## 2026-12-26 int 4バイト化 (LP64 化) の設計メモ
+
+- 本人の「int 4バイト化の設計メモから
+  書こう」を受けて doc/int-width-design.md
+  を置いた。実装はまだで、着手は合図から
+- 現行の実測 (main f820d2d、QEMU virt):
+  char 1、short / int / long / long long /
+  enum / ポインタ / double は全部8。
+  幅つき型 (int16_t 等) は名目どおり。
+  float は未実装。構造体配置と溢れも
+  8バイト前提で、limits.h だけ先行して
+  名目どおりに書いてある
+- 目標は LP64 (int 4、long 8、ポインタ 8)。
+  C 規格は幅を決めておらず ABI の約束で
+  あること、KosabaOS カーネルは gcc 製で
+  -mabi=lp64 明示済みでユーザーランドだけ
+  食い違っていることを明記
+- 段の候補は段0 物差し、段1 short、
+  段2 int、段3 libc 追随、段4 固定点。
+  一気にやる形との比較も置いた。
+  未決事項は enum の幅、符号拡張の置き場、
+  変数の枠、char の符号、移行互換、
+  バージョン、float の8件
