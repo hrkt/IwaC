@@ -10115,5 +10115,73 @@ if "$IWAC" --bare 'int f(int a){return a;} int main(){int (*fp)(int); fp=f; retu
 fi
 echo "ok: BDB段10: 署名・引数の数の検査は残っている"
 
+# --- BDB段11: メンバの先の要素への書き込み文 ---
+# hash.c の hashp->dir[i] = &store[...]; 文として
+# 書いた形だけが止まっていた (if の条件式の中は
+# 通っていた)。複合代入・++/-- も合わせて見る。
+# 旧ビルドは最初の書き込み文で止まる
+cat > "$TMP/bdb_melem.c" <<'EOF'
+typedef int *SEGMENT;
+struct H {
+    SEGMENT *dir;
+    int *vals;
+    char *buf;
+    int **rows;
+};
+int store[8];
+int vals[4];
+char buf[4];
+int *rows[2];
+int main(void) {
+    struct H h;
+    struct H *p;
+    int i;
+    p = &h;
+    p->dir = rows;
+    /* BDB の形: ポインタメンバの要素へ住所を書く */
+    for (i = 0; i < 2; i++)
+        p->dir[i] = &store[i * 4];
+    putc(p->dir[1] == &store[4] ? 65 : 88);
+    p->vals = vals;
+    p->vals[1] = 40;
+    p->vals[1] += 2;
+    putc(p->vals[1] == 42 ? 65 : 88);
+    p->vals[1]++;
+    ++p->vals[1];
+    p->vals[1]--;
+    --p->vals[1];
+    putc(p->vals[1] == 42 ? 65 : 88);
+    /* 左辺の添字は1回だけ評価される */
+    i = 1;
+    p->vals[i++] += 1;
+    putc(i == 2 && p->vals[1] == 43 && p->vals[2] == 0
+         ? 65 : 88);
+    /* char の要素は1バイト幅で書く */
+    p->buf = buf;
+    p->buf[0] = 65;
+    p->buf[0]++;
+    putc(buf[0] == 66 && buf[1] == 0 ? 65 : 88);
+    /* 二重添字の書き込み文と複合代入・後置 */
+    p->rows = rows;
+    rows[1] = vals;
+    p->rows[1][2] = 10;
+    p->rows[1][2] += 5;
+    p->rows[1][2]++;
+    putc(vals[2] == 16 ? 65 : 88);
+    /* . の形と (*p)++ / ++*p も同じ道 */
+    h.vals[3] = 7;
+    (*p->vals)++;
+    ++*p->vals;
+    putc(h.vals[3] == 7 && vals[0] == 2 ? 65 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/bdb_melem.c" > "$TMP/bdb_melem.bin" || fail "BDB段11: メンバの先の要素への書き込み文が訳せない"
+check_tail "$TMP/bdb_melem.bin" AAAAAAA "BDB段11: p->dir[i] = 値; と複合代入・++/--"
+# 要素が構造体のときの増減はエラー
+if "$IWAC" --bare 'struct E{int x;int y;}; struct H{struct E *dir;}; int main(void){struct H h;struct H*p;p=&h;p->dir[1]++;return 0;}' > "$TMP/bdb_melem_err.bin" 2>/dev/null; then
+    fail "BDB段11: 構造体の要素への ++ が通ってしまった"
+fi
+echo "ok: BDB段11: 構造体の要素への増減はエラー"
 
 echo "PASS"

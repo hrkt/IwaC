@@ -2231,11 +2231,17 @@ int parse_primary_node(void) {
  * 相手は変数だけ (今のところ)。*p++ の p や、添字の中の
  * i++ がここで読まれる */
 /* 要素を表すノードか (添字読みの3種)。++ / -- と
- * 単項 & の相手の判定に使う (v25) */
+ * 単項 & の相手の判定に使う (v25)。
+ * NODE_DEREF も含める: ポインタメンバの要素
+ * p->dir[i] は *(p->dir + i) として読まれるので、
+ * その ++ / -- の相手はこの形になる
+ * (Berkeley DB 1.85 hash.c の hashp->dir[i]。
+ * 2026-12-25)。(*p)++ や ++*p も同じ道で受ける */
 static int is_elem_node(int node) {
     int k = node_kind[node];
     return k == NODE_INDEX || k == NODE_INDEX2 || k == NODE_PINDEX ||
-           k == NODE_MEMBER || k == NODE_MELEM;
+           k == NODE_MEMBER || k == NODE_MELEM ||
+           k == NODE_DEREF;
 }
 
 /* メンバを表すノードが「数値として増減できる」か (v37):
@@ -4866,7 +4872,8 @@ int parse_stmt(void) {
                 if (!expect_char(';', "書き込み文の終わりには ; が必要です"))
                     return -1;
                 if (node_kind[d] != NODE_MEMBER &&
-                    node_kind[d] != NODE_MELEM) {
+                    node_kind[d] != NODE_MELEM &&
+                    node_kind[d] != NODE_DEREF) {
                     errmsg = "メンバへの書き込みの形が違います";
                     return -1;
                 }
@@ -4874,6 +4881,17 @@ int parse_stmt(void) {
                     /* 複合代入は住所を1回だけ作る
                      * 専用ノード (左辺評価1回) */
                     return new_node(NODE_CASSIGN, mcop, d, val);
+                if (node_kind[d] == NODE_DEREF)
+                    /* ポインタメンバの要素への書き込み文
+                     * (p->dir[i] = 値;): 左辺は
+                     * *(p->dir + i) なので、式としての
+                     * 代入と同じく住所への書き込み
+                     * (NODE_STORE) にする。if の条件式の
+                     * 中では以前から通っていた形
+                     * (Berkeley DB 1.85 hash.c。
+                     * 2026-12-25) */
+                    return new_node(NODE_STORE, 0,
+                                    node_lhs[d], val);
                 return new_node(NODE_ELEM_STORE, 0, d, val);
             }
             if (!expect_char(';', "文の終わりには ; が必要です"))
