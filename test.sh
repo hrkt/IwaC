@@ -9177,7 +9177,8 @@ check_tail "$TMP/bdb_fpmem.bin" ABCDEF "BDB段4: 関数ポインタの構造体�
 check_error 'struct S { int (*)(int); }; int main(void) { return 0; }' "BDB段4: 名前なし関数ポインタメンバ"
 check_error 'struct S { int (*f)(int); }; int g(int a, int b) { return a; } int main(void) { struct S s; s.f = g; return 0; }' "BDB段4: 署名の違う代入"
 check_error 'struct S { int (*f)(void) : 3; }; int main(void) { return 0; }' "BDB段4: 関数ポインタメンバのビットフィールド"
-check_error 'struct S { int (*f)(); }; int main(void) { return 0; }' "BDB段4: 引数の型を書かない関数ポインタメンバ"
+# 引数の型を書かない関数ポインタメンバ int (*f)(); は
+# BDB段10 で受けるようになった (そちらで確認する)
 
 # --- BDB 段5: 前方構造体 typedef (未完成型) ---
 # Berkeley DB 1.85 の BUFHEAD と SQLite の最大の壁
@@ -9974,6 +9975,7 @@ cat > "$TMP/bdb_fptr.c" <<'EOF'
 struct T {
     int (*bt_cmp)(int, int);
     int (*del)(int, int, int);
+    int (*any)();
 };
 int cmpf(int a, int b) { return a - b; }
 int errf(void) { return 7; }
@@ -9997,11 +9999,15 @@ int main(void) {
     /* 引数の型を書かない宣言でも引数を渡して呼べる */
     fp = cmpf;
     putc(fp(10, 3) == 7 ? 65 : 88);
+    /* 引数の型を書かないメンバも同じ (BDB段4 の
+     * エラー期待はここで受け付ける形に変わった) */
+    t.any = cmpf;
+    putc(t.any(10, 3) == 7 ? 65 : 88);
     return 0;
 }
 EOF
 "$IWAC" --bare "$TMP/bdb_fptr.c" > "$TMP/bdb_fptr.bin" || fail "BDB段10: 関数ポインタの間接呼び出し・キャストが訳せない"
-check_tail "$TMP/bdb_fptr.bin" AAAAAA "BDB段10: (*t->bt_cmp)(...) と (int (*)())f"
+check_tail "$TMP/bdb_fptr.bin" AAAAAAA "BDB段10: (*t->bt_cmp)(...) と (int (*)())f"
 # 署名の食い違いと引数の数は従来どおりエラー
 if "$IWAC" --bare 'int f(int a){return a;} int main(){int (*fp)(int,int); fp=f; return fp(1,2);}' > "$TMP/bdb_fptr_err.bin" 2>/dev/null; then
     fail "BDB段10: 署名の食い違いが通ってしまった"
