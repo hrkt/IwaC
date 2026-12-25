@@ -1317,8 +1317,11 @@ void caps_apply(int preset) {
          * K&R 形式の関数定義が両方入ると、最大の
          * 断片 TU (iwac.h + 02-parse.c) の展開後
          * が 213,884 になり 208KB を超えたので
-         * 216KB へ (実測に合わせる v65 の流儀) */
-        cap_src = 221184; cap_inc = 32768;
+         * 216KB へ。BDB段8 (キャスト越し書き込み・
+         * 構造体代入・Duff's device、2026-12-25)
+         * で 223,583 になり超えたので 224KB へ
+         * (実測に合わせる v65 の流儀) */
+        cap_src = 229376; cap_inc = 32768;
         /* cap_nodes は v75 (代入式ほか) で断片 TU の
          * ノードが 10,265 (02-parse) になり 10,240 を
          * 超えたので 10,752 へ。cat 移植で 10,784 に
@@ -1328,10 +1331,13 @@ void caps_apply(int preset) {
          * 8,200 になり 8,192 を超えたので 12,288 へ。
          * 匿名構造体メンバと K&R 形式の関数定義が
          * 両方入ると 11,890 (02-parse) になり
-         * 11,776 を超えたので 12,288 へ。数字の
+         * 11,776 を超えたので 12,288 へ。
+         * キャスト越し書き込みと構造体代入の
+         * 手当て (2026-12-25) で 12,331 になり
+         * 超えたので 12,800 へ。数字の
          * 引き上げは限界に近く、次は
          * doc/caps-growth.md の動的成長へ進む */
-        cap_nodes = 12288;
+        cap_nodes = 12800;
         /* cap_vars は v73 (スコープ) で断片 TU の
          * 変数が 820 (02b-decl) になり 768 を超えた
          * ので 896 へ。匿名構造体メンバと K&R 形式
@@ -1375,7 +1381,11 @@ void caps_apply(int preset) {
         cap_strs = 8192; cap_insts = 524288; cap_relocs = 65536; cap_dfaddr = 8192; cap_inls = 4096;
         cap_xloops = 256; cap_xptrs = 512; cap_xmods = 1024;
     } else {
-        cap_src = 475136; cap_inc = 131072; cap_nodes = 12288;
+        /* cap_nodes は BDB段8 (2026-12-25) で
+         * 断片 TU のノードが 12,589 (02-parse) に
+         * なり 12,288 を超えたので frag と同じ
+         * 12,800 へ */
+        cap_src = 475136; cap_inc = 131072; cap_nodes = 12800;
         cap_vars = 1280; cap_funcs = 384; cap_sigs = 128;
         cap_labels = 512;
         cap_arrs = 192; cap_arrpool = 49152; cap_fref = 1024;

@@ -44,6 +44,8 @@ char *strerror(int errnum) {
         return "Operation not supported";
     if (errnum == EILSEQ)
         return "Invalid or incomplete multibyte or wide character";
+    if (errnum == EFTYPE)
+        return "Inappropriate file type or format";
     if (errnum == ENOSYS)
         return "Function not implemented";
     return "Unknown error";

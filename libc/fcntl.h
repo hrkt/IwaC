@@ -11,11 +11,40 @@
 #define O_RDONLY 0
 #define O_WRONLY 1
 #define O_RDWR 2
+/* アクセスモードの取り出しマスク (POSIX)。
+ * Berkeley DB 1.85 が flags & O_ACCMODE と
+ * 書く (2026-12-25) */
+#define O_ACCMODE (O_RDONLY | O_WRONLY | O_RDWR)
 #define O_CREAT 64
+/* O_CREAT と一緒のとき、既にあれば失敗する
+ * (POSIX)。実体は kosaba_io.c の open で、
+ * 存在確認と作成の間は原子性が無い
+ * (man/open.md) */
+#define O_EXCL 128
 #define O_TRUNC 512
 #define O_APPEND 1024
 #define O_NONBLOCK 2048
 #define O_NOFOLLOW 131072
+
+/* 開くときのファイルロック (BSD 拡張)。
+ * 値は BSD の並び。KosabaOS に flock 相当が
+ * 無いので、open は黙って無視せず
+ * errno = ENOSYS で失敗する。ロックの約束を
+ * 黙って落とさないため (man/open.md)。
+ * Berkeley DB 1.85 の dbopen が名前を使う */
+#define O_SHLOCK 16
+#define O_EXLOCK 32
+
+/* fcntl のコマンド (POSIX)。実体は
+ * kosaba_io.c で、F_GETFD / F_SETFD の
+ * FD_CLOEXEC だけを libc の表で持つ。
+ * 子起動 (exec 系) で実際に閉じるかは
+ * OS 側の対応待ち (man/fcntl.md) */
+#define F_GETFD 1
+#define F_SETFD 2
+#define F_GETFL 3
+#define F_SETFL 4
+#define FD_CLOEXEC 1
 
 /* *at 系の基準。fd 相対は無く、AT_FDCWD
  * (カレント) だけを受ける (libc/file.c) */
@@ -26,5 +55,6 @@
  * KosabaOS には mode の概念が無いので受けて
  * 捨てる */
 int open(char *path, int flags, ...);
+int fcntl(int fd, int cmd, ...);
 
 #endif

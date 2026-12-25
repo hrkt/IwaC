@@ -137,6 +137,11 @@ mode_t umask(mode_t mask) {
     return old;
 }
 
+/* fcntl の FD_CLOEXEC を控える表 (下の
+ * fcntl 参照)。open / close でも触るので
+ * ここに置く */
+static int kosaba_cloexec[256];
+
 int open(char *path, int flags, ...) {
     int fd;
     int mode;
@@ -146,7 +151,23 @@ int open(char *path, int flags, ...) {
     va_start(ap, flags);
     mode = va_arg(ap, int);
     va_end(ap);
+    /* ファイルロックは OS に実体が無い。
+     * 黙って無視するとロックの約束が消える
+     * ので、ENOSYS で失敗させる (man/open.md、
+     * Berkeley DB 1.85 対応 2026-12-25) */
+    if (flags & (O_SHLOCK | O_EXLOCK)) {
+        errno = ENOSYS;
+        return -1;
+    }
     existed = (stat(path, &sb) == 0);
+    /* O_CREAT | O_EXCL は既にあれば失敗する
+     * (POSIX)。存在確認と作成の間に原子性は
+     * 無い (OS に口が無いため。man/open.md) */
+    if ((flags & O_CREAT) && (flags & O_EXCL) &&
+        existed) {
+        errno = EEXIST;
+        return -1;
+    }
     if (flags & O_CREAT) {
         /* create の第2引数: 0 = 同名があれば空に
          * する、1 = 中身を保って書き込み用に開く
@@ -167,7 +188,34 @@ int open(char *path, int flags, ...) {
      * 既存ファイルの mode は変えない */
     if ((flags & O_CREAT) && !existed && mode != 0)
         syscall3(60, path, mode & 07777 & ~kosaba_umask, 0);
+    if (fd >= 0 && fd < 256)
+        kosaba_cloexec[fd] = 0;
     return fd;
+}
+
+/* fcntl: F_GETFD / F_SETFD の FD_CLOEXEC
+ * だけを libc の表 (kosaba_cloexec) で持つ。
+ * 子起動で実際に閉じるのは OS 側の対応待ち
+ * (man/fcntl.md) */
+int fcntl(int fd, int cmd, ...) {
+    va_list ap;
+    int arg;
+    if (fd < 0 || fd >= 256) {
+        errno = EBADF;
+        return -1;
+    }
+    if (cmd == F_GETFD)
+        return kosaba_cloexec[fd] ? FD_CLOEXEC : 0;
+    if (cmd == F_SETFD) {
+        va_start(ap, cmd);
+        arg = va_arg(ap, int);
+        va_end(ap);
+        kosaba_cloexec[fd] = (arg & FD_CLOEXEC) != 0;
+        return 0;
+    }
+    /* F_GETFL / F_SETFL 等はまだ実体が無い */
+    errno = ENOSYS;
+    return -1;
 }
 
 int close(int fd) {
@@ -175,6 +223,8 @@ int close(int fd) {
     r = syscall3(6, fd, 0, 0);
     if (r < 0)
         errno = EBADF;
+    else if (fd >= 0 && fd < 256)
+        kosaba_cloexec[fd] = 0;
     return r;
 }
 

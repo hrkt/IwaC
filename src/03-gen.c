@@ -1552,8 +1552,38 @@ int value_struct(int node) {
         return 0;
     }
     if (k == NODE_MEMBER || k == NODE_MELEM) {
+        /* 配列メンバそのもの (NODE_MEMBER で
+         * smem_count > 0) は先頭要素への
+         * ポインタに化けるので構造体の値では
+         * ない。Berkeley DB の BT_CLR
+         * (t->bt_sp = t->bt_stack、bt_stack は
+         * EPGNO の配列メンバ) がここで止まって
+         * いた (2026-12-25)。要素 (NODE_MELEM)
+         * は構造体の値 */
+        if (k == NODE_MEMBER && smem_count[node_val[node]] > 0)
+            return 0;
         if (smem_plevel[node_val[node]] == 0)
             return smem_struct[node_val[node]];
+        return 0;
+    }
+    /* 連鎖代入 (z = y = x) の右辺: 代入式の値は
+     * 左辺の構造体 (2026-12-25) */
+    if (k == NODE_ASSIGN) {
+        if (var_plevel[node_val[node]] == 0)
+            return var_struct[node_val[node]];
+        return 0;
+    }
+    if (k == NODE_ELEM_STORE)
+        return value_struct(node_lhs[node]);
+    if (k == NODE_STORE) {
+        int b = node_lhs[node];
+        if (node_kind[b] == NODE_VAR &&
+            var_plevel[node_val[b]] == 1)
+            return var_struct[node_val[b]];
+        if ((node_kind[b] == NODE_MEMBER ||
+             node_kind[b] == NODE_MELEM) &&
+            smem_plevel[node_val[b]] == 1)
+            return smem_struct[node_val[b]];
         return 0;
     }
     if (k == NODE_PINDEX) {
@@ -3593,6 +3623,43 @@ int gen_struct_copy_rhs(int rhs, int tag) {
         asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
         asm_push(OP_SD, 0, REG_SP, REG_T2, 0);
         return gen_b_call(rhs, 0);
+    }
+    /* 連鎖代入 (z = y = x、2026-12-25): 先に
+     * 右辺の代入を実行してから、その左辺を
+     * 送り元にする */
+    if (node_kind[rhs] == NODE_ASSIGN ||
+        node_kind[rhs] == NODE_ELEM_STORE ||
+        node_kind[rhs] == NODE_STORE) {
+        asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
+        asm_push(OP_SD, 0, REG_SP, REG_T2, 0);
+        if (!gen_stmt(rhs))
+            return 0;
+        int src = rhs;
+        if (node_kind[rhs] == NODE_ASSIGN) {
+            gen_var_addr(REG_T2, node_val[rhs]);
+            asm_push(OP_LD, REG_A0, REG_SP, 0, 0);
+            asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
+            gen_copy_slots(struct_slots(tag));
+            return 1;
+        }
+        if (node_kind[rhs] == NODE_ELEM_STORE)
+            src = node_lhs[rhs];
+        else if (node_kind[rhs] == NODE_STORE) {
+            /* *p = x の値は *p。住所は p の値 */
+            if (!gen_expr(node_lhs[rhs]))
+                return 0;
+            asm_push(OP_ADDI, REG_T2, REG_T1, 0, 0);
+            asm_push(OP_LD, REG_A0, REG_SP, 0, 0);
+            asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
+            gen_copy_slots(struct_slots(tag));
+            return 1;
+        }
+        if (!gen_lvalue_addr(src))
+            return 0;
+        asm_push(OP_LD, REG_A0, REG_SP, 0, 0);
+        asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
+        gen_copy_slots(struct_slots(tag));
+        return 1;
     }
     /* 送り先の住所 (t2) を退避してから送り元の住所を作る */
     asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);

@@ -9568,5 +9568,199 @@ check_tail "$TMP/bdb_cassign2.bin" AAAAA "BDB段7: 複合代入の左辺評価�
 "$IWAC" --bare 'struct S{double d; int f:5; char c; int *q;}; int main(){struct S s; struct S*p; p=&s; s.d=1.5; p->d += 2.5; if(s.d==4.0) putc(65); else putc(66); s.f=3; p->f += 4; putc(58+s.f); s.c=200; p->c += 100; putc(64+s.c/44); int a[4]; a[0]=65; a[2]=66; s.q=a; p->q += 2; putc(*p->q); p->q -= 2; putc(*p->q); return 0;}' > "$TMP/bdb_cassign3.bin"
 check_tail "$TMP/bdb_cassign3.bin" AAABA "BDB段7: double・ビットフィールド・char・ポインタメンバの複合代入"
 
+# --- BDB段8: libc の名前・キャスト越し書き込み・構造体の代入 ---
+# libc に無い名前 (O_ACCMODE / O_EXCL / O_EXLOCK /
+# O_SHLOCK / MAXPATHLEN / BYTE_ORDER / EFTYPE /
+# abort / fcntl) の補充。旧ビルドは名前が無くて止まる
+cat > "$TMP/bdb_names.c" <<'EOF'
+#include <fcntl.h>
+#include <errno.h>
+#include <sys/param.h>
+#include <endian.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+int main(void) {
+    char path[MAXPATHLEN];
+    path[0] = 65;
+    putc(path[0]);
+    putc((O_RDWR & O_ACCMODE) == O_RDWR ? 66 : 88);
+    putc(O_EXCL != 0 && O_EXLOCK != 0 && O_SHLOCK != 0 &&
+         O_EXLOCK != O_SHLOCK ? 67 : 88);
+    putc(BYTE_ORDER == LITTLE_ENDIAN &&
+         LITTLE_ENDIAN != BIG_ENDIAN ? 68 : 88);
+    putc(MAXPATHLEN == 1024 ? 69 : 88);
+    putc(EFTYPE != EINVAL &&
+         strcmp(strerror(EFTYPE),
+                "Inappropriate file type or format") == 0
+         ? 70 : 88);
+    putc(SIGABRT == 6 ? 71 : 88);
+    putc(F_GETFD != F_SETFD && FD_CLOEXEC == 1 ? 72 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/bdb_names.c" libc/errno.c libc/string.c > "$TMP/bdb_names.bin" || fail "BDB段8: libc の名前が訳せない"
+check_tail "$TMP/bdb_names.bin" ABCDEFGH "BDB段8: libc の名前の補充"
+# open の O_EXCL / ロックの ENOSYS と fcntl の実体は
+# kosaba_io.c (syscall3 を使うので ELF として訳せる
+# ことだけ見る。振る舞いはゲスト確認)
+cat > "$TMP/bdb_open.c" <<'EOF'
+#include <fcntl.h>
+#include <errno.h>
+#include <stdlib.h>
+int main(void) {
+    int fd = open("f", O_CREAT | O_EXCL | O_RDWR, 0600);
+    if (fd < 0)
+        return 1;
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0)
+        return 2;
+    if (fcntl(fd, F_GETFD) != FD_CLOEXEC)
+        return 3;
+    if (open("f", O_RDWR | O_EXLOCK, 0) >= 0)
+        return 4;
+    if (errno != ENOSYS)
+        return 5;
+    return 0;
+}
+EOF
+"$IWAC" -I libc "$TMP/bdb_open.c" libc/kosaba_io.c libc/errno.c libc/string.c libc/malloc.c libc/stat.c libc/abort.c libc/signal.c > "$TMP/bdb_open.elf" || fail "BDB段8: open / fcntl / abort の ELF が出ない"
+echo "ok: BDB段8: open / fcntl / abort の ELF が出た"
+# キャスト越しの書き込み文 (*(int *)p = 42;)。
+# 文の頭・while 本体1文・for 更新部・複合代入と、
+# 書く幅がキャスト先の型で決まること
+cat > "$TMP/bdb_cast.c" <<'EOF'
+#include <sys/types.h>
+#include <stdint.h>
+int main(void) {
+    int x;
+    char *p;
+    char buf[8];
+    int i;
+    p = (char *)&x;
+    *(int *)p = 65;
+    putc(x);
+    i = 0;
+    while (i < 1) {
+        *(int *)p = 66;
+        i = i + 1;
+    }
+    putc(x);
+    if (1)
+        *(int *)p = 67;
+    putc(x);
+    for (i = 0; i < 1; i = i + 1)
+        *(int *)p = 68;
+    putc(x);
+    *(int *)p += 1;
+    putc(x);
+    for (i = 0; i < 8; i = i + 1)
+        buf[i] = 0;
+    buf[4] = 69;
+    *(uint32_t *)buf = 65;
+    putc(buf[0]);
+    putc(buf[4]);
+    return 0;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/bdb_cast.c" > "$TMP/bdb_cast.bin" || fail "BDB段8: キャスト越し書き込みが訳せない"
+check_tail "$TMP/bdb_cast.bin" ABCDEAE "BDB段8: キャスト越しの書き込み文と幅"
+# 構造体の代入: 変数・メンバ・連鎖・配列メンバの
+# decay (BT_CLR の形)・値渡し・戻り値
+cat > "$TMP/bdb_struct.c" <<'EOF'
+typedef struct _epg { int pgno; int index; } EPG;
+struct T { EPG cur; EPG stack[4]; EPG *sp; };
+static int get_pgno(EPG e) { return e.pgno; }
+static EPG make_epg(int pgno) {
+    EPG e;
+    e.pgno = pgno;
+    e.index = 0;
+    return e;
+}
+int main(void) {
+    struct T t;
+    struct T *p;
+    EPG e;
+    EPG f;
+    p = &t;
+    e.pgno = 65;
+    e.index = 66;
+    p->cur = e;
+    putc(t.cur.pgno);
+    putc(t.cur.index);
+    f = p->cur = e;
+    putc(f.pgno);
+    p->sp = p->stack;
+    p->sp->pgno = 67;
+    putc(t.stack[0].pgno);
+    putc(get_pgno(e));
+    f = make_epg(68);
+    putc(f.pgno);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/bdb_struct.c" > "$TMP/bdb_struct.bin" || fail "BDB段8: 構造体の代入が訳せない"
+check_tail "$TMP/bdb_struct.bin" ABACAD "BDB段8: 構造体の代入・連鎖・decay・値渡し・戻り値"
+# Duff's device: case ラベルが do ループの中に
+# 入る形 (Berkeley DB hash3)。len 0〜20 で
+# 数えた回数が len と一致すること
+cat > "$TMP/bdb_duff.c" <<'EOF'
+int count(int len) {
+    int n;
+    int loop;
+    n = 0;
+    if (len > 0) {
+        loop = (len + 7) >> 3;
+        switch (len & 7) {
+        case 0: do { n = n + 1;
+        case 7:      n = n + 1;
+        case 6:      n = n + 1;
+        case 5:      n = n + 1;
+        case 4:      n = n + 1;
+        case 3:      n = n + 1;
+        case 2:      n = n + 1;
+        case 1:      n = n + 1;
+                } while (--loop);
+        }
+    }
+    return n;
+}
+int main(void) {
+    int len;
+    for (len = 0; len <= 20; len = len + 1)
+        putc(count(len) == len ? 65 : 88);
+    switch (2) {
+    case 1: putc(88); break;
+    default: putc(66); break;
+    }
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/bdb_duff.c" > "$TMP/bdb_duff.bin" || fail "BDB段8: Duff's device が訳せない"
+check_tail "$TMP/bdb_duff.bin" AAAAAAAAAAAAAAAAAAAAAB "BDB段8: Duff's device (case がループの中)"
+# &ポインタメンバ[i] と for 更新部の *p++ = ch
+cat > "$TMP/bdb_addr.c" <<'EOF'
+struct S { char *buf; };
+int main(void) {
+    struct S s;
+    struct S *sp;
+    char b[8];
+    char *p;
+    int i;
+    sp = &s;
+    sp->buf = b;
+    p = &sp->buf[2];
+    *p = 65;
+    putc(b[2]);
+    p = b;
+    for (i = 0; i < 2; *p++ = 66 + i, i = i + 1)
+        ;
+    putc(b[0]);
+    putc(b[1]);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/bdb_addr.c" > "$TMP/bdb_addr.bin" || fail "BDB段8: &メンバ[i] / for 更新部の *p++ が訳せない"
+check_tail "$TMP/bdb_addr.bin" ABC "BDB段8: &ポインタメンバ[i] と for 更新部の *p++ = ch"
+
 
 echo "PASS"

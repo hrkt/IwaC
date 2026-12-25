@@ -9,6 +9,12 @@
  * wc 最新版 (OpenBSD v1.32) は stdint.h を
  * 直接 include せずに int64_t を使う */
 #include <stdint.h>
+/* バイト順の名前も見せる。BSD では
+ * sys/param.h 経由が正式だが、Berkeley DB
+ * 1.85 の hash_page.c は sys/param.h を
+ * include せずに BYTE_ORDER を使う
+ * (2026-12-25) */
+#include <machine/endian.h>
 
 typedef long off_t;
 typedef long time_t;

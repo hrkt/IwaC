@@ -30,6 +30,10 @@
 #define ENAMETOOLONG 36
 #define EOPNOTSUPP 95
 #define EILSEQ 84
+/* ファイル形式が合わない (BSD 拡張、値は
+ * OpenBSD の並び)。Berkeley DB 1.85 が
+ * ヘッダの検証失敗に使う (2026-12-25) */
+#define EFTYPE 79
 
 /* extern ではなく仮定義で宣言する (iwac は
  * extern 宣言と定義が同じ TU にあると未代入

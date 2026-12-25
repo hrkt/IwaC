@@ -79,7 +79,22 @@ int parse_stmt_list(int in_brace) {
             cur++;
             skip_spaces();
             int is_store = 0;
-            if (is_digit(*cur) || is_ident_start(*cur)) {
+            if (in_brace) {
+                /* 関数の本体の中では * で始まるものは
+                 * 文として parse_stmt へ渡す
+                 * (キャスト越し・要素・メンバ越しの
+                 * 書き込みと式の文を全部受ける) */
+                is_store = 1;
+            } else if (in_brace && *cur == '(') {
+                /* キャスト越しの書き込み文
+                 * (*(int *)p = 42;、Berkeley DB
+                 * 1.85 の *(u_int32_t *)dest = ...
+                 * 2026-12-25)。相手が '(' で始まる
+                 * 形は下の先読みで見分けられない
+                 * ので、文として parse_stmt へ渡す
+                 * (式の文としても読める) */
+                is_store = 1;
+            } else if (is_digit(*cur) || is_ident_start(*cur)) {
                 int operand = parse_primary_node();
                 if (operand >= 0) {
                     skip_spaces();

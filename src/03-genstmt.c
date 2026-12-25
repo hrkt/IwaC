@@ -32,6 +32,15 @@ static int loop_break_head[32];
 static int loop_cont_head[32];
 static int sw_depth;            /* switch の入れ子の深さ (v43) */
 static int sw_break_head[32];   /* switch の break の飛び先リスト */
+/* 入れ子の case ラベル (Duff's device) の飛び先を
+ * 文の並びの中の印で確定するための文脈。実体は
+ * gen_switch の局所配列で、ここにはその住所を
+ * 深さごとに控える */
+static int *gen_sw_sites[32];
+static int *gen_sw_vals[32];
+static char *gen_sw_defs[32];
+static int gen_sw_n[32];
+static int *gen_sw_def_target[32];
 static int ctrl_depth;          /* 制御構造 (ループと switch) の
                                  * 入れ子の深さ。break が最も内側の
                                  * どちらを抜けるかを決める (v43) */
@@ -1139,6 +1148,31 @@ int gen_stmt(int node) {
     if (kind == NODE_SWITCH) {
         return gen_switch(node);
     }
+    if (kind == NODE_CASE) {
+        /* 入れ子の case / default の印
+         * (Duff's device): ここが飛び先。
+         * 最も内側の switch の振り分け分岐を
+         * この位置へ確定する */
+        if (sw_depth <= 0) {
+            errmsg = "case と default は switch の中でだけ使えます";
+            return 0;
+        }
+        int is_default = node_rhs[node] == 3;
+        for (int i = 0; i < gen_sw_n[sw_depth]; i++) {
+            if (is_default && gen_sw_defs[sw_depth][i]) {
+                *gen_sw_def_target[sw_depth] = nasm;
+                return 1;
+            }
+            if (!is_default && !gen_sw_defs[sw_depth][i] &&
+                gen_sw_vals[sw_depth][i] == node_val[node]) {
+                if (gen_sw_sites[sw_depth][i] >= 0)
+                    asm_imm[gen_sw_sites[sw_depth][i]] = nasm;
+                return 1;
+            }
+        }
+        errmsg = "case の飛び先が見つかりません";
+        return 0;
+    }
     if (kind == NODE_BREAK) {
         /* 脱出: 最も内側の制御構造 (ループか switch) を
          * 抜ける。飛び先はその構造の生成の最後に書き直す */
@@ -1325,10 +1359,23 @@ static int gen_switch(int node) {
     int et = node_etype[node_lhs[node]];
     int esz = et & 15;
     int euns = (et & 16) != 0;
-    int head = -1;
-    int tail = -1;
+    /* case 群ごとの振り分け分岐の場所。入れ子の
+     * ラベル (Duff's device) は文の並びの中の印が
+     * ここを見て飛び先を確定する */
+    int sites[256];
+    int vals[256];
+    char defs[256];
+    int ngroups = 0;
     for (int g = node_rhs[node]; g != -1; g = node_next[g]) {
-        if (node_rhs[g] != 0)
+        if (ngroups >= 256) {
+            errmsg = "case が多すぎます";
+            return 0;
+        }
+        sites[ngroups] = -1;
+        vals[ngroups] = node_val[g];
+        defs[ngroups] = (node_rhs[g] == 1 || node_rhs[g] == 3);
+        ngroups++;
+        if (node_rhs[g] == 1 || node_rhs[g] == 3)
             continue;  /* default は比べない */
         int v = node_val[g];
         long cv = v;
@@ -1351,17 +1398,10 @@ static int gen_switch(int node) {
         }
         asm_push(OP_SUB, REG_T3, REG_T1, REG_T2, 0);
         int s = emit_branch(OP_BEQ, REG_T3, REG_ZERO);
-        /* 命令表が一杯で分岐が落ちたら繋がない
-         * (emit_patch_branch と同じ約束。繋ぐと鎖が
-         * 自分自身を指して回り続ける) */
-        if (s < cap_insts) {
-            patch_next[s] = -1;
-            if (head < 0)
-                head = s;
-            else
-                patch_next[tail] = s;
-            tail = s;
-        }
+        /* 命令表が一杯で分岐が落ちたら控えない
+         * (emit_patch_branch と同じ約束) */
+        if (s < cap_insts)
+            sites[ngroups - 1] = s;
     }
     /* どれにも合わなければ default 群 (あれば) か末尾へ */
     int miss = nasm;
@@ -1374,21 +1414,24 @@ static int gen_switch(int node) {
     sw_break_head[sw_depth] = -1;
     ctrl_depth++;
     ctrl_is_switch[ctrl_depth] = 1;
-    int site = head;
     int def_target = -1;
+    gen_sw_sites[sw_depth] = sites;
+    gen_sw_vals[sw_depth] = vals;
+    gen_sw_defs[sw_depth] = defs;
+    gen_sw_n[sw_depth] = ngroups;
+    gen_sw_def_target[sw_depth] = &def_target;
+    int gi = 0;
     for (int g = node_rhs[node]; g != -1; g = node_next[g]) {
         if (node_rhs[g] == 0) {
-            /* この case への分岐の飛び先をここに確定。
-             * 命令表が一杯で繋げなかった分岐があると
-             * 鎖が途中で切れている (site が -1) ので、
-             * そのときは書かない */
-            if (site >= 0) {
-                asm_imm[site] = nasm;
-                site = patch_next[site];
-            }
-        } else {
+            /* この case への分岐の飛び先をここに確定 */
+            if (sites[gi] >= 0)
+                asm_imm[sites[gi]] = nasm;
+        } else if (node_rhs[g] == 1) {
             def_target = nasm;  /* default 群の頭を控える */
         }
+        /* 入れ子の群 (2 / 3) の飛び先は文の並びの
+         * 中の印が確定するので、ここでは書かない */
+        gi++;
         for (int s = node_lhs[g]; s != -1; s = node_next[s]) {
             if (!gen_stmt(s))
                 return 0;
@@ -1739,7 +1782,7 @@ static int stmt_needs_stack(int node) {
          * default でない case が1つでもあれば要る */
         int need = expr_needs_stack(node_lhs[node]);
         for (int g = node_rhs[node]; g != -1; g = node_next[g]) {
-            if (node_rhs[g] == 0)
+            if (node_rhs[g] == 0 || node_rhs[g] == 2)
                 need = 1;
             if (list_needs_stack(node_lhs[g]))
                 need = 1;

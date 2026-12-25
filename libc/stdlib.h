@@ -31,6 +31,9 @@ unsigned long strtoul(char *s, char **endptr, int base);
 unsigned long strtoull(char *s, char **endptr, int base);
 int abs(int v);
 void exit(int status);
+/* 異常終了 (C17)。実体は libc/abort.c。
+ * Berkeley DB 1.85 が内部の矛盾で呼ぶ */
+void abort(void);
 
 /* BSD のプログラム名の受け口。実体は __progname
  * (err.h) で、スタートアップが argv[0] を入れる */
