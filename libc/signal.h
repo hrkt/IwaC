@@ -10,8 +10,15 @@
  *
  * 実体は libc/signal.c。OS への受け口は
  * kosaba_io.c の kosaba_sig_disposition /
- * kosaba_kill で、signal.c と一緒に
- * リンクする。
+ * kosaba_kill / kosaba_sig_mask で、
+ * signal.c と一緒にリンクする。
+ *
+ * シグナルマスク (sigset_t 一式と
+ * sigprocmask) はカーネルの sig_mask
+ * (syscall 85、KosabaOS main 8c82219) へ
+ * 写す。マスク中のシグナルは保留として
+ * 覚えられ、解除時点で届く。SIGKILL は
+ * 止められない (2026-12-25)。
  */
 #ifndef SIGNAL_H
 #define SIGNAL_H
@@ -38,6 +45,42 @@ typedef void (*sighandler_t)(int);
 #define SIG_ERR ((sighandler_t)-1)
 
 sighandler_t signal(int sig, sighandler_t handler);
+
+/* シグナルの集合。内部表現はビット列そのもの
+ * で、ビット位置 = シグナル番号 (SIGINT は
+ * 1<<2、SIGTERM は 1<<15)。カーネルの
+ * sig_mask (syscall 85) のマスクと同じ形。
+ * 実在するシグナルは 2 / 9 / 15 だけだが、
+ * 集合としては全ビットを持てる */
+typedef unsigned long long sigset_t;
+
+/* sigprocmask の how。値は POSIX では
+ * 規定されず実装依存。OpenBSD の値に
+ * 合わせ、カーネルの how (0 / 1 / 2) へは
+ * libc/signal.c で写す */
+#define SIG_BLOCK 1
+#define SIG_UNBLOCK 2
+#define SIG_SETMASK 3
+
+/* 集合の操作。成功で 0、失敗で -1
+ * (errno は EINVAL)。sigemptyset は空に、
+ * sigfillset は全シグナル入りにする。
+ * add / del / ismember は番号が
+ * 1 以上 NSIG 未満のものだけ受ける */
+int sigemptyset(sigset_t *set);
+int sigfillset(sigset_t *set);
+int sigaddset(sigset_t *set, int sig);
+int sigdelset(sigset_t *set, int sig);
+int sigismember(sigset_t *set, int sig);
+
+/* シグナルマスクの変更と問い合わせ。
+ * set が NULL なら問い合わせだけ。
+ * oset が NULL でなければ変更前のマスクが
+ * 入る。SIGKILL は止められず、集合に
+ * 入っていても黙って無視される。
+ * 成功で 0、失敗で -1 (errno は EINVAL) */
+int sigprocmask(int how, sigset_t *set,
+                sigset_t *oset);
 
 /* kill の第1引数は対象の PID。sig=0 は
  * 存在確認。man/signal.md 参照 */

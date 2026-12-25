@@ -6,6 +6,23 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.22.0 (2026-12-25)
+
+シグナルマスクを足した:
+
+- signal.h: sigset_t、sigemptyset /
+  sigfillset / sigaddset / sigdelset /
+  sigismember、sigprocmask
+  (SIG_BLOCK / SIG_UNBLOCK / SIG_SETMASK)。
+  実体はカーネルの sig_mask (syscall 85、
+  KosabaOS main 8c82219) で、マスク中の
+  シグナルは保留として覚えられ解除時点で
+  届く。SIGKILL は止められない。
+  man/sigprocmask.md
+- stdlib.h: mkstemp (libc/file.c。
+  sigset の次に BDB の壁として出てきた。
+  man/mkstemp.md)
+
 ## 0.21.0 (2026-12-25)
 
 Berkeley DB 1.85 対応で、libc に無い名前を

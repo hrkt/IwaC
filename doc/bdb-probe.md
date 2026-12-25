@@ -757,5 +757,38 @@ nodes は 12,672 / 12,800 で余り 128。
   sigset_t / sigfillset / sigprocmask が
   無い (OS 側の syscall の形待ち)
 
+## sigset_t / sigprocmask 実装後の再実測 (2026-12-25)
+
+libc に sigset_t 一式と sigprocmask を実装
+(branch sigset-libc、preproc-d-option の上、
+libc 0.22.0)。実体はカーネルの sig_mask
+(syscall 85、KosabaOS main 8c82219) で、
+マスク中のシグナルは保留として覚えられ
+解除時点で届く。SIGKILL は止められない。
+sigset_t の内部表現はビット列そのもの
+(ビット位置 = シグナル番号)。
+
+その次に hash_page.c / bt_open.c の壁として
+mkstemp が出てきたので、合わせて実装した
+(libc/file.c、man/mkstemp.md)。BDB は
+シグナルを止めた状態で一時ファイルを作って
+すぐ unlink する形で使う。
+
+再実測 (同じ31ファイル、`--elf --caps big
+-std=c89 -D__DBINTERFACE_PRIVATE`、c17 も
+同じ): 通過 28/31 (26/31 から)。K&R 警告は
+合計127件。-D なしでは 21/31 のまま、
+c23 は 1/31。
+
+残り3の壁:
+
+- hash.c: for 更新部のメンバ代入
+  (`bucket++, hashp->cndx = 1`。
+  branch for-update-assign で対応中)
+- bt_utils.c: 関数ポインタメンバの
+  間接呼び出し `(*t->bt_cmp)(k1, &k2)`
+- db.c: 引数なし関数ポインタへの
+  キャスト `(int (*)())__dberr`
+
 型の幅の配置問題と、リンク・実行
 (mmap 書き戻し等) は通過数とは別に残る。

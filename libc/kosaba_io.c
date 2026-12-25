@@ -19,6 +19,10 @@
  *   sig_disposition -> 28 (libc/signal.c の相手)
  *   kill            -> 84 (同上。a0 は PID、
  *                      a1 は 0=存在確認 / 2/9/15)
+ *   sig_mask        -> 85 (libc/signal.c の
+ *                      sigprocmask の相手。a0 は
+ *                      how、a1 はマスクの
+ *                      ビット列)
  *   getpid          -> 83 (a0=0 で自分、1 で親)
  *   exec            -> 8  (子を起動して待つ)
  *   exec_argv       -> 26 (argv 配列形式)
@@ -396,6 +400,21 @@ int kosaba_sig_disposition(int sig, int mode) {
  * / 2 / 9 / 15 */
 int kosaba_kill(int pid, int sig) {
     return syscall3(84, pid, sig, 0);
+}
+
+/* sig_mask: a0 は how (0 追加 / 1 解除 /
+ * 2 置き換え / -1 問い合わせのみ)、a1 は
+ * マスクのビット列 (ビット位置 = シグナル
+ * 番号)。戻り値は変更前のマスク、不正な
+ * how は -1。SIGKILL と存在しないシグナル
+ * のビットは黙って無視される。マスクは
+ * 実行単位ごとで exec の子とジョブは
+ * 引き継ぎ、マスク中のシグナルは保留として
+ * 覚えられ解除時点で届く
+ * (KosabaOS main 8c82219、doc/syscalls.md) */
+long kosaba_sig_mask(int how,
+                     unsigned long long mask) {
+    return syscall3(85, how, mask, 0);
 }
 
 /* getpid / getppid: syscall 83 の写し。
