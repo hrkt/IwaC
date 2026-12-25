@@ -884,11 +884,17 @@ fi
 # --- 分割セルフホスト計画 段1: nori の大きさ整合チェック ---
 # 同じ名前の変数がオブジェクト間で違う大きさを持っていたら
 # リンクで止まること (配列には既にある検査の変数版。
-# doc/split-selfhost.md 段1)
+# doc/split-selfhost.md 段1)。
+# 変数は8バイト枠のスロット制でシンボルの大きさは
+# 枠数×8になる (doc/int-width-design.md 決定事項4)。
+# LP64 では struct { int a; int b; } (8バイト) と
+# struct { int a; } (4バイト) はどちらも1枠で区別
+# できないため、枠を跨ぐ大きさ (12バイトで2枠と
+# 4バイトで1枠) で確かめる
 if [ -x "$TMP/nori" ]; then
-    printf 'struct S { int a; int b; }; struct S g; int main() { g.a = 3; return g.a; }\n' > "$TMP/st1a.c"
+    printf 'struct S { int a; int b; int c; }; struct S g; int main() { g.a = 3; return g.a; }\n' > "$TMP/st1a.c"
     printf 'struct S { int a; }; struct S g; int geta() { return g.a; }\n' > "$TMP/st1b.c"
-    printf 'struct S { int a; int b; }; struct S g; int geta() { return g.a; }\n' > "$TMP/st1c.c"
+    printf 'struct S { int a; int b; int c; }; struct S g; int geta() { return g.a; }\n' > "$TMP/st1c.c"
     "$IWAC" --kosaba --elf "$TMP/st1a.c" > "$TMP/st1a.eo" || fail "段1: オブジェクト化 (a) に失敗"
     "$IWAC" --kosaba --elf "$TMP/st1b.c" > "$TMP/st1b.eo" || fail "段1: オブジェクト化 (b) に失敗"
     "$IWAC" --kosaba --elf "$TMP/st1c.c" > "$TMP/st1c.eo" || fail "段1: オブジェクト化 (c) に失敗"
