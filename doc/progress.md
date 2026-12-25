@@ -3811,3 +3811,33 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   まだ受け付けない (式の中では書ける)
 - BDB 再実測は通過 13/31 (6/31 から)。
   詳細は doc/bdb-probe.md
+
+## 2026-12-25 BDB段8: libc の名前・キャスト越し書き込み・構造体の代入・Duff's device
+
+- libc 0.21.0: O_ACCMODE / O_EXCL /
+  O_SHLOCK / O_EXLOCK (open は ENOSYS) /
+  fcntl (FD_CLOEXEC の表) / endian 一式 /
+  MAXPATHLEN / EFTYPE / abort / SIGABRT。
+  man/open.md、man/fcntl.md、man/abort.md、
+  man/endian.md を追加
+- キャスト越しの書き込み文
+  (`*(int *)p = 42;`) を文・while 本体・
+  for 更新部・複合代入で受ける。書く幅は
+  キャスト先の型
+- 構造体の代入は v45 の丸ごとコピーに加え、
+  配列メンバの decay の誤判定
+  (BT_CLR の `t->bt_sp = t->bt_stack`) を
+  直し、連鎖代入も受ける。値渡し・戻り値
+  は v45 のまま。式の値としての構造体代入
+  は受け付けない
+- Duff's device: case / default ラベルを
+  switch の中のループやブロックの中でも
+  受ける。控えに積んで空の case 群として
+  足し、生成側が印で飛び先を確定する
+- &ポインタメンバ[i] と for 更新部の
+  `*p++ = ch` も受ける
+- 容量: 02-parse の nodes が 12,331 になり
+  frag 上限 12,288 を超えたので 12,800 へ
+  (実測に合わせる流儀)
+- BDB 再実測は通過 21/31 (13/31 から)。
+  詳細は doc/bdb-probe.md

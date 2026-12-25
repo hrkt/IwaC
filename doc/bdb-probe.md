@@ -560,3 +560,93 @@ O_EXLOCK / O_SHLOCK、MAXPATHLEN 等)、
 (`&(bufp->page)`、switch 外の case、
 for 更新部の `*p++ = ch` 等) である。
 型の幅の配置問題は通過数とは別に残る。
+
+## 2026-12-25 libc の名前・キャスト越し書き込み・構造体の代入・Duff's device (BDB段8)
+
+本人の「ない名前、たそう」「入れよう」
+「これは便利だね。入れよう」を受けて、
+残りの壁をまとめて片付けた。
+
+libc の名前の補充 (libc 0.21.0):
+
+- fcntl.h: O_ACCMODE、O_EXCL (既にあれば
+  EEXIST。存在確認と作成の間に原子性は
+  無い)、O_SHLOCK / O_EXLOCK (BSD 拡張。
+  OS に flock 相当が無いので open は黙って
+  無視せず ENOSYS で失敗する。ロックの
+  約束を黙って落とさないため)、
+  F_GETFD / F_SETFD / FD_CLOEXEC と fcntl
+  (FD_CLOEXEC は libc の表で持ち、子起動で
+  実際に閉じるのは OS 対応待ち)
+- machine/endian.h と endian.h:
+  LITTLE_ENDIAN / BIG_ENDIAN / PDP_ENDIAN /
+  BYTE_ORDER (RISC-V はリトルエンディアン
+  固定)。sys/param.h と sys/types.h からも
+  見える (hash_page.c は sys/param.h を
+  include せずに BYTE_ORDER を使うため)。
+  sys/param.h に MAXPATHLEN (1024、
+  PATH_MAX と同じ)
+- errno.h: EFTYPE (79、OpenBSD の並び)。
+  errno 自体は既に実変数としてあった
+  (止まっていたのは O_ACCMODE 等の名前)
+- stdlib.h: abort (libc/abort.c)。OS に
+  SIGABRT が無いので raise は失敗し
+  _exit(128 + SIGABRT) で終わる。
+  signal.h に SIGABRT (6)
+
+キャスト越しの書き込み文
+(`*(u_int32_t *)dest = ...;`、3ファイル):
+文の先読み分類が相手の '(' で始まる形を
+見分けられず、parse_stmt の * の道も相手を
+変数か数に限っていた。相手が '(' で始まる
+形は代入式としてそのまま読む形にした。
+while 本体1文・for 更新部・複合代入も同じ
+道で、書く幅はキャスト先の型で決まる
+(uint32_t なら4バイトで確認)。
+
+構造体の代入 (`t->bt_cur = e;`、2ファイル):
+丸ごとコピー自体は v45 で入っていて
+(変数・メンバ・要素・*ポインタ、値渡し・
+戻り値も)、実際に止まっていたのは
+BT_CLR マクロの `t->bt_sp = t->bt_stack`
+だった。配列メンバそのものを構造体の値と
+誤判定していたので、先頭要素へのポインタ
+に化ける形に直した。連鎖代入
+(`z = y = x;`) も受け付けるようにした。
+構造体の代入を式の値として使う形
+(`(y = x).a`、引数に直接書く形) は
+受け付けない。
+
+Duff's device (hash_func.c の hash3):
+case は文ではなくラベルで、switch の { }
+の中なら do ループの中でも置ける。飛び先が
+ループの中にあると途中から実行が始まり、
+2周目からは先頭から回る。速さの理由は
+ループ回数判定を8回に1回に減らすことで、
+1980年代は効いたが、今はコンパイラが
+自動で同じことをし memcpy の方が速い。
+新規に書く形ではないが古いコードに残る。
+iwac は、入れ子の文の中で見つけた
+case / default を控えて空の case 群として
+足し、生成側が文の並びの中の印で飛び先を
+確定する形で受け付けた。len 0〜20 で
+数えた回数が len と一致することを確認。
+
+同じ「その他1件ずつ」の壁も含めた:
+`&hashp->tmp_buf[len]` (&ポインタメンバ[i]。
+&*式 は式そのものとして受ける) と、
+for 更新部の `*p++ = ch` (更新部を代入式
+として読む)。
+
+再実測 (同じ31ファイル、`--elf --caps big
+-std=c89`、c17 も同じ): 通過 21/31
+(13/31 から)。K&R 警告は合計89件。
+残り10の壁は、__DBINTERFACE_PRIVATE を
+定義しないと出てこない BDB 自身の宣言・
+マクロ (M_32_SWAP / M_16_SWAP 3、
+__hash_open / __bt_open / __dbpanic の
+プロトタイプ 5) が大半で、他は for 更新部の
+メンバ代入 (hash.c) と bt_utils.c の
+かっこの形。-D オプション (プリプロセッサ
+段3の隣接項目) が入ると前者は消える見込み。
+型の幅の配置問題は通過数とは別に残る。

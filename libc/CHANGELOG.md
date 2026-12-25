@@ -6,6 +6,27 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.21.0 (2026-12-25)
+
+Berkeley DB 1.85 対応で、libc に無い名前を
+補充した:
+
+- fcntl.h: O_ACCMODE、O_EXCL (既にあれば
+  EEXIST。原子性は無い)、O_SHLOCK /
+  O_EXLOCK (BSD 拡張。実体が無いので open は
+  ENOSYS で失敗する)、F_GETFD / F_SETFD /
+  FD_CLOEXEC と fcntl (表の往復だけ。
+  man/open.md、man/fcntl.md)
+- machine/endian.h と endian.h:
+  LITTLE_ENDIAN / BIG_ENDIAN / PDP_ENDIAN /
+  BYTE_ORDER (リトルエンディアン固定)。
+  sys/param.h と sys/types.h からも見える。
+  sys/param.h に MAXPATHLEN (1024)
+- errno.h: EFTYPE (79、OpenBSD の並び)
+- stdlib.h: abort (libc/abort.c。
+  SIGABRT は OS に無く _exit(134) で終わる。
+  man/abort.md)。signal.h に SIGABRT (6)
+
 ## 0.20.0 (2026-12-25)
 
 - sys/queue.h に CIRCLEQ 一式を追加

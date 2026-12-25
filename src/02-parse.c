@@ -144,8 +144,11 @@ int NODE_SWITCH = 57; /* switch 文 (v43)。
 int NODE_CASE = 58;   /* switch の case 群 (v43)。
                              * node_val = case の定数値、
                              * node_lhs = その case の文の並び、
-                             * node_rhs = 1 なら default
-                             * (node_val は使わない) */
+                             * node_rhs = 0 case / 1 default /
+                             * 2 入れ子の case / 3 入れ子の
+                             * default (Duff's device。
+                             * 入れ子は文の並びの中の印と、
+                             * 空の case 群の両方に現れる) */
 int NODE_ICALL = 59;  /* 関数ポインタ経由の呼び出し
                              * (v44)。node_val = 署名番号、
                              * node_lhs = 呼び先の式、
@@ -2605,6 +2608,13 @@ static int parse_unary_expr(void) {
         if (ok == NODE_FADDR)
             /* &関数名 は関数の住所そのもの (v44) */
             return operand;
+        if (ok == NODE_DEREF)
+            /* &*式 は式そのもの (住所の計算結果)。
+             * &s.buf[i] (ポインタメンバの要素の
+             * 住所、Berkeley DB の
+             * &hashp->tmp_buf[len]) はこの形に
+             * なる (2026-12-25) */
+            return node_lhs[operand];
         if (ok != NODE_VAR && ok != NODE_ARRAY &&
             !is_elem_node(operand)) {
             errmsg = "& の相手は変数か配列か要素だけです";
@@ -3112,6 +3122,18 @@ void sl_reset(void);  /* static 対応表の初期化 (同上) */
 static int parse_loop_depth;  /* while / for の本体の中なら 1 以上 */
 static int parse_switch_depth; /* switch の本体の中なら 1 以上 (v43) */
 static int parse_in_func;     /* 関数の本体の中なら 1 */
+
+/* switch の中、ループやブロックの中に置かれた
+ * case / default ラベルの控え (Duff's device、
+ * 2026-12-25)。case は文ではなくラベルなので、
+ * switch の { } の中なら do ループの中でも
+ * 置ける。入れ子の文の中で見つけたラベルは
+ * ここに積み、switch の解析の終わりに空の
+ * case 群として足す。生成側は文の並びの中の
+ * NODE_CASE の印を見て飛び先を確定する */
+static int parse_case_stack_val[256];
+static char parse_case_stack_def[256];
+static int parse_case_stack_n;
 
 /* 今の位置の先 (空白の後ろ) に '*' があるか (v25)。
  * キャストと (void) 判定の先読みに使う */
@@ -3861,6 +3883,14 @@ static int parse_for_step_one(void) {
             return -2;
         return e;  /* 前置の増減 */
     }
+    if (*cur == '*') {
+        /* *先 = 式 の形 (キャスト越し含む)。
+         * 代入式としてそのまま読む */
+        int e = parse_expr();
+        if (e < 0)
+            return -2;
+        return e;
+    }
     if (!is_ident_start(*cur)) {
         errmsg = "for の更新は 代入 か ++/-- で書きます";
         return -2;
@@ -4017,6 +4047,26 @@ int parse_stmt(void) {
         cur = tsave;
     }
     if (*cur == '*') {
+        /* キャスト越しの書き込み文
+         * (*(int *)p = 42;、Berkeley DB 1.85 の
+         * *(u_int32_t *)dest = ...、2026-12-25):
+         * 相手が '(' で始まる形は、代入式として
+         * そのまま読む。複合代入 (*(int *)p += 1;)
+         * も同じ道で、書く幅はキャスト先の型で
+         * 決まる (deref_etype がキャストを見る) */
+        char *star_save = cur;
+        cur++;
+        skip_spaces();
+        if (*cur == '(') {
+            cur = star_save;
+            int e = parse_expr();
+            if (e < 0)
+                return -1;
+            if (!expect_char(';', "書き込み文の終わりには ; が必要です"))
+                return -1;
+            return e;
+        }
+        cur = star_save;
         /* メモリ書き込み文: * 先 = 式 ;
          * 先は変数 (ポインタ) か数 (絶対アドレス)。
          * デバイスへ書くのはこの形: *0x10000000 = c; は
@@ -4027,6 +4077,19 @@ int parse_stmt(void) {
         if (addr < 0)
             return -1;
         int akind = node_kind[addr];
+        if (akind != NODE_VAR && akind != NODE_NUM &&
+            akind != NODE_POSTINC && akind != NODE_POSTDEC) {
+            /* *要素 = 値 / *メンバ = 値 の形
+             * (*a[i] = v;、2026-12-25): 代入式
+             * としてそのまま読む */
+            cur = star_save;
+            int e = parse_expr();
+            if (e < 0)
+                return -1;
+            if (!expect_char(';', "書き込み文の終わりには ; が必要です"))
+                return -1;
+            return e;
+        }
         int pre_post = 0;
         if (akind == NODE_POSTINC || akind == NODE_POSTDEC) {
             /* *p++ は後置の段が包んで来る */
@@ -4090,6 +4153,18 @@ int parse_stmt(void) {
                 }
                 return ca;
             }
+        }
+        skip_spaces();
+        if (*cur != '=' || cur[1] == '=') {
+            /* 代入ではない *式 の文 (*p; 等)。
+             * 式の文として読み直す */
+            cur = star_save;
+            int e = parse_expr();
+            if (e < 0)
+                return -1;
+            if (!expect_char(';', "文の終わりには ; が必要です"))
+                return -1;
+            return e;
         }
         if (!expect_char('=', "メモリ書き込みは *先 = 式 ; の形です"))
             return -1;
@@ -4301,6 +4376,7 @@ int parse_stmt(void) {
         cur++;
         parse_switch_depth++;
         scope_enter();
+        int case_base = parse_case_stack_n;
         int groups = -1;
         int gtail = -1;
         int group = -1;   /* 今の NODE_CASE */
@@ -4412,6 +4488,48 @@ int parse_stmt(void) {
             while (node_next[stail] >= 0)
                 stail = node_next[stail];
         }
+        /* ループやブロックの中で見つけた case /
+         * default (Duff's device) を、空の case 群
+         * として末尾に足す。飛び先は生成側が文の
+         * 並びの中の印 (NODE_CASE) で確定する。
+         * 重複の検査もここでする */
+        for (int i = case_base; i < parse_case_stack_n && !failed; i++) {
+            int is_default = parse_case_stack_def[i];
+            int label_val = parse_case_stack_val[i];
+            if (is_default) {
+                if (seen_default) {
+                    errmsg = "default は1つだけです";
+                    failed = 1;
+                    break;
+                }
+                seen_default = 1;
+            } else {
+                for (int g = groups; g != -1; g = node_next[g]) {
+                    if ((node_rhs[g] == 0 || node_rhs[g] == 2) &&
+                        node_val[g] == label_val) {
+                        errmsg = "case の値が重なっています";
+                        failed = 1;
+                    }
+                }
+                if (failed)
+                    break;
+            }
+            /* rhs は 2 = 入れ子の case、3 = 入れ子の
+             * default (直下は 0 / 1)。飛び先は文の
+             * 並びの中の印で確定する */
+            int gnode = new_node(NODE_CASE, label_val, -1,
+                                 is_default ? 3 : 2);
+            if (gnode < 0) {
+                failed = 1;
+                break;
+            }
+            if (groups < 0)
+                groups = gnode;
+            else
+                node_next[gtail] = gnode;
+            gtail = gnode;
+        }
+        parse_case_stack_n = case_base;
         parse_switch_depth--;
         scope_exit();
         if (failed)
@@ -4420,8 +4538,45 @@ int parse_stmt(void) {
     }
 
     if (ident_is("case") || ident_is("default")) {
-        errmsg = "case と default は switch の中でだけ使えます";
-        return -1;
+        /* switch の中、ループやブロックの中の
+         * ラベル (Duff's device、2026-12-25)。
+         * switch 本体の直下のラベルは switch の
+         * 解析が先に受けるので、ここへ来るのは
+         * 入れ子の文の中のものだけ。控えに積み、
+         * 印のノードを文の並びに置く */
+        if (parse_switch_depth == 0) {
+            errmsg = "case と default は switch の中でだけ使えます";
+            return -1;
+        }
+        int is_default = ident_is("default");
+        int label_val = 0;
+        if (!is_default) {
+            int e = parse_expr();
+            if (e < 0)
+                return -1;
+            long v;
+            if (eval_const(e, &v) != 1) {
+                errmsg = "case の後には定数が必要です";
+                return -1;
+            }
+            if (v > 2147483647L || v < -2147483647L - 1) {
+                errmsg = "case の値が大きすぎます";
+                return -1;
+            }
+            label_val = (int)v;
+        }
+        if (!expect_char(':',
+                         "case / default の後には : が必要です"))
+            return -1;
+        if (parse_case_stack_n >= 256) {
+            errmsg = "case が多すぎます";
+            return -1;
+        }
+        parse_case_stack_val[parse_case_stack_n] = label_val;
+        parse_case_stack_def[parse_case_stack_n] = is_default;
+        parse_case_stack_n++;
+        return new_node(NODE_CASE, label_val, -1,
+                        is_default ? 3 : 2);
     }
 
     if (ident_is("break")) {

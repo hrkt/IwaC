@@ -19,6 +19,11 @@
 #include <sys/types.h>
 
 #define SIGINT 2
+/* abort が上げる番号 (C17)。OS の実在する
+ * 3種には入っていないので、raise は失敗し
+ * abort は _exit(128 + SIGABRT) で終わる
+ * (man/abort.md、2026-12-25) */
+#define SIGABRT 6
 #define SIGKILL 9
 #define SIGPIPE 13
 #define SIGTERM 15
