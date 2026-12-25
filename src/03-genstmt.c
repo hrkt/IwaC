@@ -1452,6 +1452,17 @@ static int gen_switch(int node) {
 /* スタックの天井の住所 (第2層が2パス間で確定させる)。
  * スタックはバイナリの後ろの空き地に置き、下へ伸ばす */
 static unsigned int stack_top_addr;
+/* 入口でスタック住所を作る auipc + addi の組の位置
+ * (gen_all が置き、peephole が守る)。この組は
+ * gen_load_addr でその場焼きするので、控え
+ * (dfaddr / obj_reloc) に入らず、peephole の保護
+ * から漏れていた: 2回目の生成で addi の即値が 0 に
+ * なると nop move として消え、コードが1命令縮んで、
+ * 1回目の命令数で確定したデータ配置 (文字列・配列・
+ * グローバルの住所) と実体が4バイトずれた
+ * (2026-12-25、BDB段8 の CI で ktime のテストが
+ * 踏んだ)。組を守って、2パスの命令数を揃える */
+static int stack_addr_site;
 
 /* main の argc / argv (v29): KosabaOS が入口の約束で
  * a0 = argc、a1 = argv を渡すようになった (OS 側
@@ -1851,7 +1862,9 @@ static int list_needs_stack(int head) {
  * 飛び先になっている命令と、住所の組 (auipc + addi) は
  * 消さない (peep_bits に印を付けて守る)。住所の組は
  * dfaddr (関数の住所) と obj_reloc / obj_abs (データの
- * 住所とオブジェクト出力の穴) が控えている。
+ * 住所とオブジェクト出力の穴) が控えている。入口の
+ * スタック住所の組は stack_addr_site が控える
+ * (2026-12-25 に保護漏れを直した)。
  * ================================================================ */
 static char *peep_bits;  /* 飛び先・保護位置の印 (ビット列)。
                           * 置き場は patch_next の先頭を借りる:
@@ -1944,6 +1957,14 @@ static void peep_run(void) {
     }
     if (obj_flush_site >= 0)
         peep_settgt(obj_flush_site);
+    /* 入口のスタック住所の組も守る (stack_addr_site の
+     * 説明参照)。addi の即値が 0 の回だけ消えると
+     * 2パスの命令数が食い違い、データ配置がずれる */
+    if (stack_addr_site >= 0) {
+        peep_settgt(stack_addr_site);
+        if (stack_addr_site + 1 < nasm)
+            peep_settgt(stack_addr_site + 1);
+    }
     /* 2. パターンの適用 (削除は asm_op = OP_DELETED の印で) */
     for (i = 0; i < nasm; i++) {
         int op = asm_op[i];
@@ -2094,11 +2115,15 @@ static int gen_all(void) {
             asm_push(OP_CSRS, 0, REG_T1, 0, 0x100);
         }
     }
+    stack_addr_site = -1;
     if (stack_needed && !target_kosaba) {
         /* スタックの用意: 天井の住所を sp に作る
          * (要らないプログラムでは出さない。昔のプログラムの
          * 出力が変わらないようにするため。KosabaOS では
-         * スタックは OS が用意するので、これも出さない) */
+         * スタックは OS が用意するので、これも出さない)。
+         * 組の位置を控えて peephole から守る
+         * (stack_addr_site の説明参照) */
+        stack_addr_site = nasm;
         gen_load_addr(REG_SP, stack_top_addr);
     }
     type_list(prog_stmts);
