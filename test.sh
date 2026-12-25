@@ -2529,34 +2529,35 @@ echo "ok: v49: ポインタ演算を含むリンクが一括と一致"
 cmp -s "$TMP/v49iwac.eo" "$TMP/v49asari.eo" || fail "v49: Asari のオブジェクトが iwac と違う"
 echo "ok: v49: Asari のオブジェクトが iwac と一致 (ポインタ演算)"
 
-# --- v50: #define の上限 (16 → 64 → 256。設計は doc/define-limit.md) ---
+# --- v50: #define の上限 (16 → 64 → 256 → 288。設計は doc/define-limit.md) ---
 # 40 個の define を使う (16 の壁を超えることが要点)
 { i=0; while [ $i -lt 40 ]; do echo "#define K$i $((i + 1))"; i=$((i + 1)); done;
   echo 'putc(K0 + K19 + K39 + 4);'; } > "$TMP/v50a.c"
 "$IWAC" --bare "$TMP/v50a.c" > "$TMP/v50a.bin"
 check_tail "$TMP/v50a.bin" A "v50: #define 40 個 (K0+K19+K39+4 = 65)"
 
-# ちょうど 256 個までは通る (v72 で 64 から緩和。
-# libc のヘッダ群が 64 に当たったため)
-{ i=0; while [ $i -lt 256 ]; do echo "#define L$i 1"; i=$((i + 1)); done;
+# ちょうど 288 個までは通る (v72 で 64 から 256 へ緩和。
+# sigprocmask 対応で signal.h の #define が増え tee の
+# TU が 256 を超えたため、2026-12-25 に 288 へ)
+{ i=0; while [ $i -lt 288 ]; do echo "#define L$i 1"; i=$((i + 1)); done;
   echo 'putc(66);'; } > "$TMP/v50b.c"
 "$IWAC" --bare "$TMP/v50b.c" > "$TMP/v50b.bin"
-check_tail "$TMP/v50b.bin" B "v50: #define 256 個ちょうど"
+check_tail "$TMP/v50b.bin" B "v50: #define 288 個ちょうど"
 
 # --kosaba では定義済みが 2 個 (__IWAC__ / __KOSABA__) あるが、
-# 利用者分はそちらでも 256 個ちょうど書ける
-"$IWAC" --kosaba "$TMP/v50b.c" > "$TMP/v50b.elf" || fail "v50: --kosaba で #define 256 個が通らなかった"
-echo "ok: v50: #define 256 個 (--kosaba でも利用者分は 256 個)"
+# 利用者分はそちらでも 288 個ちょうど書ける
+"$IWAC" --kosaba "$TMP/v50b.c" > "$TMP/v50b.elf" || fail "v50: --kosaba で #define 288 個が通らなかった"
+echo "ok: v50: #define 288 個 (--kosaba でも利用者分は 288 個)"
 
-# 257 個目は上限エラー (文言も確かめる)
-{ i=0; while [ $i -lt 257 ]; do echo "#define M$i 1"; i=$((i + 1)); done;
+# 289 個目は上限エラー (文言も確かめる)
+{ i=0; while [ $i -lt 289 ]; do echo "#define M$i 1"; i=$((i + 1)); done;
   echo 'putc(65);'; } > "$TMP/v50c.c"
 if "$IWAC" --bare "$TMP/v50c.c" > "$TMP/v50c.bin" 2> "$TMP/v50c.err"; then
-    fail "v50: 257 個目の #define がエラーにならなかった"
+    fail "v50: 289 個目の #define がエラーにならなかった"
 fi
 [ ! -s "$TMP/v50c.bin" ] || fail "v50: エラーなのにバイナリが出力された"
-grep -q '256個まで' "$TMP/v50c.err" || fail "v50: 上限のエラー文言が違う"
-echo "ok: v50: 257 個目の #define は上限エラーになり、出力は空だった"
+grep -q '288個まで' "$TMP/v50c.err" || fail "v50: 上限のエラー文言が違う"
+echo "ok: v50: 289 個目の #define は上限エラーになり、出力は空だった"
 
 # --- v51: #include (設計は doc/include.md) ---
 # 取り込みは実ファイルが要るので、この節は $TMP の下に
@@ -6000,6 +6001,27 @@ int kosaba_sig_disposition(int sig, int mode) {
     mem_sig_mode[sig] = mode;
     return prev;
 }
+/* sig_mask の代わり: マスクを1つ持ち、
+ * how (0 追加 / 1 解除 / 2 置き換え /
+ * -1 問い合わせ) で更新して変更前を返す。
+ * SIGKILL (1<<9) と存在しない番号のビットは
+ * カーネルと同じく黙って落とす */
+static unsigned long long mem_sig_mask;
+long kosaba_sig_mask(int how,
+                     unsigned long long mask) {
+    unsigned long long prev;
+    mask &= (1ULL << 2) | (1ULL << 15);
+    prev = mem_sig_mask;
+    if (how == 0)
+        mem_sig_mask |= mask;
+    else if (how == 1)
+        mem_sig_mask &= ~mask;
+    else if (how == 2)
+        mem_sig_mask = mask;
+    else if (how != -1)
+        return -1;
+    return (long)prev;
+}
 int kosaba_kill(int pid, int sig) {
     char *msg;
     int i;
@@ -7140,10 +7162,86 @@ static int check_signal(void) {
     if (raise(1) != -1 || errno != EINVAL) bad++;
     return bad;
 }
+static int check_sigset(void) {
+    sigset_t set;
+    sigset_t oset;
+    int bad;
+    bad = 0;
+    /* 集合の操作 */
+    if (sigemptyset(&set) != 0) bad++;
+    if (sigismember(&set, SIGINT) != 0) bad++;
+    if (sigaddset(&set, SIGINT) != 0) bad++;
+    if (sigismember(&set, SIGINT) != 1) bad++;
+    if (sigismember(&set, SIGTERM) != 0) bad++;
+    if (sigdelset(&set, SIGINT) != 0) bad++;
+    if (sigismember(&set, SIGINT) != 0) bad++;
+    if (sigfillset(&set) != 0) bad++;
+    if (sigismember(&set, SIGINT) != 1) bad++;
+    if (sigismember(&set, SIGTERM) != 1) bad++;
+    if (sigaddset(&set, 0) != -1) bad++;
+    if (errno != EINVAL) bad++;
+    if (sigaddset(&set, NSIG) != -1) bad++;
+    if (sigismember(&set, -1) != -1) bad++;
+    /* マスクの変更と問い合わせ。初期値は空 */
+    if (sigprocmask(SIG_BLOCK, NULL, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 0) bad++;
+    if (sigemptyset(&set) != 0) bad++;
+    if (sigaddset(&set, SIGINT) != 0) bad++;
+    if (sigprocmask(SIG_BLOCK, &set, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 0) bad++;
+    if (sigprocmask(SIG_BLOCK, NULL, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 1) bad++;
+    if (sigismember(&oset, SIGTERM) != 0) bad++;
+    /* 追加で SIGTERM も止める */
+    if (sigemptyset(&set) != 0) bad++;
+    if (sigaddset(&set, SIGTERM) != 0) bad++;
+    if (sigprocmask(SIG_BLOCK, &set, NULL) != 0)
+        bad++;
+    if (sigprocmask(0, NULL, &oset) != 0) bad++;
+    if (sigismember(&oset, SIGINT) != 1) bad++;
+    if (sigismember(&oset, SIGTERM) != 1) bad++;
+    /* SIGINT だけ解除 */
+    if (sigemptyset(&set) != 0) bad++;
+    if (sigaddset(&set, SIGINT) != 0) bad++;
+    if (sigprocmask(SIG_UNBLOCK, &set, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 1) bad++;
+    if (sigprocmask(SIG_UNBLOCK, NULL, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 0) bad++;
+    if (sigismember(&oset, SIGTERM) != 1) bad++;
+    /* 全入りで置き換え。SIGKILL は止まらない */
+    if (sigfillset(&set) != 0) bad++;
+    if (sigprocmask(SIG_SETMASK, &set, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGTERM) != 1) bad++;
+    if (sigprocmask(SIG_SETMASK, NULL, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 1) bad++;
+    if (sigismember(&oset, SIGTERM) != 1) bad++;
+    if (sigismember(&oset, SIGKILL) != 0) bad++;
+    /* 空で置き換えて戻す (BDB の形) */
+    if (sigemptyset(&set) != 0) bad++;
+    if (sigprocmask(SIG_SETMASK, &set, NULL) != 0)
+        bad++;
+    if (sigprocmask(SIG_SETMASK, NULL, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 0) bad++;
+    if (sigismember(&oset, SIGTERM) != 0) bad++;
+    /* 不正な how は EINVAL、問い合わせでは無視 */
+    if (sigprocmask(99, &set, NULL) != -1) bad++;
+    if (errno != EINVAL) bad++;
+    if (sigprocmask(99, NULL, &oset) != 0) bad++;
+    return bad;
+}
 int main(void) {
     char *argv[4];
     int bad;
     bad = check_signal();
+    bad += check_sigset();
     printf("signal bad=%d\n", bad);
     /* kill 本体は exit する。引数は memio が出す */
     argv[0] = "kill"; argv[1] = "-TERM"; argv[2] = "3";

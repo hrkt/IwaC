@@ -589,3 +589,53 @@ void arc4random_buf(void *buf, size_t nbytes) {
         p[i] = (unsigned char)(state >> 32);
     }
 }
+
+/* mkstemp: template の末尾 6 文字の X を
+ * 置き換えて一時ファイルを作る (POSIX)。
+ * 名前は arc4random_buf の乱数から作り、
+ * O_CREAT | O_EXCL で開く。既にあれば
+ * 名前を変えて繰り返す。O_EXCL の原子性が
+ * 無い (man/open.md) ので、競合相手がいる
+ * ときの保証は本物より弱い。モードは
+ * 0600 (POSIX の推奨) を open へ渡す。
+ * 失敗したら template は不定 (POSIX)。
+ * Berkeley DB 1.85 の一時ファイル用
+ * (2026-12-25) */
+int mkstemp(char *template) {
+    /* 配列初期化子は大きな TU で .iwac.arrays
+     * が膨らむ既知制限に触れるので、文字列
+     * リテラルへのポインタにする */
+    char *chars =
+        "abcdefghijklmnopqrstuvwxyz"
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        "0123456789";
+    size_t len;
+    int i;
+    int tries;
+    unsigned char rnd[6];
+    if (template == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    len = strlen(template);
+    if (len < 6 ||
+        strcmp(template + len - 6, "XXXXXX") != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    for (tries = 0; tries < 100; tries++) {
+        int fd;
+        arc4random_buf(rnd, 6);
+        for (i = 0; i < 6; i++)
+            template[len - 6 + i] =
+                chars[rnd[i] % 62];
+        fd = open(template,
+                  O_RDWR | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0)
+            return fd;
+        if (errno != EEXIST)
+            return -1;
+    }
+    errno = EEXIST;
+    return -1;
+}

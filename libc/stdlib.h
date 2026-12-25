@@ -72,4 +72,11 @@ void *setmode(char *mode_str);
 mode_t getmode(void *set, mode_t mode);
 void arc4random_buf(void *buf, size_t nbytes);
 
+/* 一時ファイル (POSIX)。実体は libc/file.c。
+ * template の末尾の XXXXXX を置き換えて
+ * O_CREAT | O_EXCL で作り、fd を返す。
+ * Berkeley DB 1.85 が一時ファイルに使う
+ * (man/mkstemp.md、2026-12-25) */
+int mkstemp(char *template);
+
 #endif
