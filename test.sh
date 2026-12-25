@@ -9553,4 +9553,20 @@ done
 echo "ok: -std段1: 暗黙 int と不正な形は C89 でもエラーになり、出力は空だった"
 
 
+# --- BDB段7: -> メンバへの複合代入と左辺評価1回 ---
+# (p)->flags &= ~(f) の形 (F_CLR / F_SET) と全演算子。
+# 旧ビルドは括弧つきと <<= >>= で止まり、複合代入を
+# 式に書くと二項演算子の段が頭を食って止まっていた
+"$IWAC" --bare 'struct S{int f;}; int main(){struct S s; struct S*p; p=&s; s.f=18; (p)->f &= ~2; putc(49+s.f); (p)->f |= 1; putc(48+s.f); p->f <<= 1; putc(31+s.f); p->f >>= 1; putc(48+s.f); p->f *= 2; putc(31+s.f); p->f /= 2; putc(48+s.f); p->f %= 5; putc(63+s.f); p->f ^= 3; putc(64+s.f); p->f += 64; putc(s.f); p->f -= 0; putc(s.f); return 0;}' > "$TMP/bdb_cassign.bin"
+check_tail "$TMP/bdb_cassign.bin" AAAAAAAAAA "BDB段7: -> メンバへの複合代入 (全演算子・括弧つき)"
+# 左辺評価1回 (C17 6.5.16.2): 添字の i++、基底の
+# 呼び出しは1回だけ。*p と要素の文の形も含む
+"$IWAC" --bare 'struct S{int f;}; struct S arr[4]; struct S g; int calls; int idx(){calls=calls+1; return 1;} struct S* getp(){calls=calls+1; return &g;} int main(){int a[4]; int i; a[0]=10; a[1]=20; i=0; a[i++] += 5; if(i==1 && a[0]==15 && a[1]==20) putc(65); else putc(66); arr[0].f=10; arr[1].f=20; calls=0; arr[idx()].f += 5; if(calls==1 && arr[0].f==10 && arr[1].f==25) putc(65); else putc(66); g.f=10; calls=0; int x; x=(getp()->f += 5); if(calls==1 && g.f==15 && x==15) putc(65); else putc(66); int v; int *p; p=&v; v=16; *p >>= 2; if(v==4) putc(65); else putc(66); a[0]=8; a[0] <<= 2; if(a[0]==32) putc(65); else putc(66); return 0;}' > "$TMP/bdb_cassign2.bin"
+check_tail "$TMP/bdb_cassign2.bin" AAAAA "BDB段7: 複合代入の左辺評価は1回だけ"
+# double・ビットフィールド・char の折り返し・
+# ポインタメンバの歩幅
+"$IWAC" --bare 'struct S{double d; int f:5; char c; int *q;}; int main(){struct S s; struct S*p; p=&s; s.d=1.5; p->d += 2.5; if(s.d==4.0) putc(65); else putc(66); s.f=3; p->f += 4; putc(58+s.f); s.c=200; p->c += 100; putc(64+s.c/44); int a[4]; a[0]=65; a[2]=66; s.q=a; p->q += 2; putc(*p->q); p->q -= 2; putc(*p->q); return 0;}' > "$TMP/bdb_cassign3.bin"
+check_tail "$TMP/bdb_cassign3.bin" AAABA "BDB段7: double・ビットフィールド・char・ポインタメンバの複合代入"
+
+
 echo "PASS"

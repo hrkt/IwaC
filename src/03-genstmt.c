@@ -477,6 +477,155 @@ int gen_elem_addr(int node) {
     }
 }
 
+/* 変数以外の左辺への複合代入 (NODE_CASSIGN)。
+ * 本体は 03-genstmt.c にある (03-gen の断片
+ * TU の命令数が frag 上限に触れたため)。
+ * 左辺の住所を1回だけ作り、古い値を読み、住所と
+ * 古い値をスタックへ退避してから右辺を評価する
+ * (C17 6.5.16.2: 左辺は1回だけ評価される。
+ * a[i++] += 1 で i は1回だけ増え、書き込み先は
+ * 増える前の要素)。結果の値は変換後の左辺の値
+ * (t1、double なら ft0) */
+int gen_cassign(int node) {
+    int op = node_val[node];
+    int lhs = node_lhs[node];
+    int rhs = node_rhs[node];
+    int lk = node_kind[lhs];
+    if (!check_const_ptr(lhs))
+        return 0;
+    if (value_struct(lhs) > 0) {
+        errmsg = "構造体へは複合代入できません";
+        return 0;
+    }
+    int dst_et = lk == NODE_DEREF
+        ? deref_etype(node_lhs[lhs]) : elem_etype(lhs);
+    int is_bf = (lk == NODE_MEMBER || lk == NODE_MELEM) &&
+                smem_bitw[node_val[lhs]] > 0;
+    /* 住所を t2 に1回だけ作る */
+    if (lk == NODE_DEREF) {
+        if (!gen_expr(node_lhs[lhs]))
+            return 0;
+        asm_push(OP_ADDI, REG_T2, REG_T1, 0, 0);
+    } else if (!gen_elem_addr(lhs)) {
+        return 0;
+    }
+    /* 古い値を t1 (double なら ft0) に読む */
+    if (dst_et & 64) {
+        asm_push(OP_FLD, REG_FT0, REG_T2, 0, 0);
+    } else {
+        asm_push(mem_load_op(dst_et), REG_T1, REG_T2, 0, 0);
+        if (is_bf)
+            emit_bf_extract(node_val[lhs]);
+    }
+    /* 住所と古い値を退避して右辺を評価する */
+    asm_push(OP_ADDI, REG_SP, REG_SP, 0, -32);
+    asm_push(OP_SD, 0, REG_SP, REG_T2, 0);
+    if (dst_et & 64)
+        asm_push(OP_FSD, 0, REG_SP, REG_FT0, 16);
+    else
+        asm_push(OP_SD, 0, REG_SP, REG_T1, 16);
+    if ((dst_et & 64) || (node_etype[rhs] & 64)) {
+        /* double が絡む複合代入: + - * / だけ */
+        if (op != NODE_ADD && op != NODE_SUB &&
+            op != NODE_MUL && op != NODE_DIV) {
+            errmsg = "浮動小数点に % やビット演算・シフトは使えません";
+            return 0;
+        }
+        if (!gen_value_as(rhs, 8 + 64))
+            return 0;
+        asm_push(OP_FMV_D, REG_FT1, REG_FT0, REG_FT0, 0);
+        if (dst_et & 64) {
+            asm_push(OP_FLD, REG_FT0, REG_SP, 0, 16);
+        } else {
+            asm_push(OP_LD, REG_T1, REG_SP, 0, 16);
+            emit_cvt_d(REG_FT0, REG_T1, dst_et);
+        }
+        asm_push(OP_LD, REG_T2, REG_SP, 0, 0);
+        asm_push(OP_ADDI, REG_SP, REG_SP, 0, 32);
+        if (op == NODE_ADD)
+            asm_push(OP_FADD_D, REG_FT0, REG_FT0, REG_FT1, 0);
+        else if (op == NODE_SUB)
+            asm_push(OP_FSUB_D, REG_FT0, REG_FT0, REG_FT1, 0);
+        else if (op == NODE_MUL)
+            asm_push(OP_FMUL_D, REG_FT0, REG_FT0, REG_FT1, 0);
+        else
+            asm_push(OP_FDIV_D, REG_FT0, REG_FT0, REG_FT1, 0);
+        if (dst_et & 64) {
+            asm_push(OP_FSD, 0, REG_T2, REG_FT0, 0);
+            return 1;
+        }
+        emit_cvt_l(dst_et);
+        emit_canon(dst_et);
+        if (is_bf)
+            emit_bf_rmw(node_val[lhs], dst_et);
+        else
+            asm_push(mem_store_op(dst_et), 0, REG_T2, REG_T1, 0);
+        return 1;
+    }
+    if (!gen_expr(rhs))
+        return 0;
+    /* 右辺を a0 へ移し、古い値 (t1) と住所 (t2) を戻す */
+    asm_push(OP_ADDI, REG_A0, REG_T1, 0, 0);
+    asm_push(OP_LD, REG_T1, REG_SP, 0, 16);
+    asm_push(OP_LD, REG_T2, REG_SP, 0, 0);
+    asm_push(OP_ADDI, REG_SP, REG_SP, 0, 32);
+    /* 左辺がポインタなら右辺を指す先の大きさ倍する
+     * (p += n の歩幅。二項演算のスケールと同じ) */
+    int pes = 0;
+    if (op == NODE_ADD || op == NODE_SUB) {
+        pes = ptr_elem_size(lhs);
+        if (pes > 1)
+            emit_scale_r(REG_A0, pes);
+    }
+    int uns = (dst_et & 48) == 48 ||
+              (node_etype[rhs] & 48) == 48;
+    if (op == NODE_ADD)
+        asm_push(OP_ADD, REG_T1, REG_T1, REG_A0, 0);
+    else if (op == NODE_SUB)
+        asm_push(OP_SUB, REG_T1, REG_T1, REG_A0, 0);
+    else if (op == NODE_MUL)
+        asm_push(OP_MUL, REG_T1, REG_T1, REG_A0, 0);
+    else if (op == NODE_DIV)
+        asm_push(uns ? OP_DIVU : OP_DIV,
+                 REG_T1, REG_T1, REG_A0, 0);
+    else if (op == NODE_MOD)
+        asm_push(uns ? OP_REMU : OP_REM,
+                 REG_T1, REG_T1, REG_A0, 0);
+    else if (op == NODE_SHL)
+        asm_push(OP_SLL, REG_T1, REG_T1, REG_A0, 0);
+    else if (op == NODE_SHR)
+        asm_push((dst_et & 16) ? OP_SRL : OP_SRA,
+                 REG_T1, REG_T1, REG_A0, 0);
+    else if (op == NODE_AND)
+        asm_push(OP_AND, REG_T1, REG_T1, REG_A0, 0);
+    else if (op == NODE_OR)
+        asm_push(OP_OR, REG_T1, REG_T1, REG_A0, 0);
+    else if (op == NODE_XOR)
+        asm_push(OP_XOR, REG_T1, REG_T1, REG_A0, 0);
+    else {
+        errmsg = "内部エラー: 複合代入にできない演算です";
+        return 0;
+    }
+    /* 変換後の左辺の値に直して書き戻す。ポインタの
+     * 左辺は住所なので切り詰めない */
+    if (pes == 0) {
+        emit_canon(dst_et);
+        if (!(dst_et & 32) && (dst_et & 15) < 8) {
+            int sh = 64 - (dst_et & 15) * 8;
+            asm_push(OP_SLLI, REG_T1, REG_T1, 0, sh);
+            if ((dst_et & 16) || (dst_et & 15) == 1)
+                asm_push(OP_SRLI, REG_T1, REG_T1, 0, sh);
+            else
+                asm_push(OP_SRAI, REG_T1, REG_T1, 0, sh);
+        }
+    }
+    if (is_bf)
+        emit_bf_rmw(node_val[lhs], dst_et);
+    else
+        asm_push(mem_store_op(dst_et), 0, REG_T2, REG_T1, 0);
+    return 1;
+}
+
 int gen_stmt(int node) {
     int kind = node_kind[node];
     if (kind == NODE_PREINC || kind == NODE_POSTINC ||
@@ -491,9 +640,9 @@ int gen_stmt(int node) {
             return 0;
         return gen_expr(node);
     }
-    if (kind == NODE_CAST) {
+    if (kind == NODE_CAST || kind == NODE_CASSIGN) {
         /* 式の文 (v75): (void)f(); は式として生成し
-         * 結果は捨てる */
+         * 結果は捨てる。複合代入文も同じ */
         return gen_expr(node);
     }
     if (kind == NODE_NUM) {

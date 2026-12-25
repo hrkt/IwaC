@@ -187,6 +187,16 @@ int NODE_ARR_INIT = 68; /* ローカル配列の初期化
                              * node_val = ローカル配列の
                              * 番号、node_lhs = テンプレート
                              * (大域配列) の番号。葉の文 */
+int NODE_CASSIGN = 69; /* 変数以外の左辺への複合代入。
+                             * node_val = 演算の種類
+                             * (NODE_ADD 等)、node_lhs =
+                             * 左辺 (要素・メンバ・*式)、
+                             * node_rhs = 右辺。左辺の住所は
+                             * 生成時に1回だけ作る (C17
+                             * 6.5.16.2: 複合代入の左辺は
+                             * 1回だけ評価される。Berkeley
+                             * DB 1.85 の (p)->flags &= ~(f)
+                             * が入口) */
 int NODE_ADDR = 44;    /* 単項 & (住所、v21)。
                              * node_lhs = 変数か配列のノード */
 int NODE_INDEX_STORE = 20; /* 配列の要素への書き込み文。
@@ -2681,11 +2691,12 @@ static int parse_term_expr(void) {
     for (;;) {
         skip_spaces();
         int kind;
-        if (*cur == '*')
+        /* *= /= %= は複合代入の頭なので食わない */
+        if (*cur == '*' && cur[1] != '=')
             kind = NODE_MUL;
-        else if (*cur == '/')
+        else if (*cur == '/' && cur[1] != '=')
             kind = NODE_DIV;
-        else if (*cur == '%')
+        else if (*cur == '%' && cur[1] != '=')
             kind = NODE_MOD;
         else
             return lhs;
@@ -2708,9 +2719,10 @@ static int parse_add_expr(void) {
     for (;;) {
         skip_spaces();
         int kind;
-        if (*cur == '+')
+        /* += -= は複合代入の頭なので食わない */
+        if (*cur == '+' && cur[1] != '=')
             kind = NODE_ADD;
-        else if (*cur == '-')
+        else if (*cur == '-' && cur[1] != '=')
             kind = NODE_SUB;
         else
             return lhs;
@@ -2761,9 +2773,10 @@ static int parse_shift_expr(void) {
     for (;;) {
         skip_spaces();
         int kind;
-        if (cur[0] == '<' && cur[1] == '<')
+        /* <<= >>= は複合代入の頭なので食わない */
+        if (cur[0] == '<' && cur[1] == '<' && cur[2] != '=')
             kind = NODE_SHL;
-        else if (cur[0] == '>' && cur[1] == '>')
+        else if (cur[0] == '>' && cur[1] == '>' && cur[2] != '=')
             kind = NODE_SHR;
         else
             return lhs;
@@ -2792,6 +2805,10 @@ static int parse_rel_expr(void) {
         skip_spaces();
         int kind;
         int len;
+        /* <<= >>= は複合代入の頭なので食わない */
+        if ((cur[0] == '<' && cur[1] == '<') ||
+            (cur[0] == '>' && cur[1] == '>'))
+            return lhs;
         if (cur[0] == '<' && cur[1] == '=') {
             kind = NODE_LE;
             len = 2;
@@ -2827,7 +2844,7 @@ static int parse_bitand_expr(void) {
         return -1;
     for (;;) {
         skip_spaces();
-        if (*cur != '&' || cur[1] == '&')
+        if (*cur != '&' || cur[1] == '&' || cur[1] == '=')
             return lhs;
         cur++;
         skip_spaces();
@@ -2847,7 +2864,7 @@ static int parse_bitxor_expr(void) {
         return -1;
     for (;;) {
         skip_spaces();
-        if (*cur != '^')
+        if (*cur != '^' || cur[1] == '=')
             return lhs;
         cur++;
         skip_spaces();
@@ -2868,7 +2885,7 @@ static int parse_bitor_expr(void) {
         return -1;
     for (;;) {
         skip_spaces();
-        if (*cur != '|' || cur[1] == '|')
+        if (*cur != '|' || cur[1] == '|' || cur[1] == '=')
             return lhs;
         cur++;
         skip_spaces();
@@ -2953,9 +2970,11 @@ static int parse_cond_expr(void) {
  * 連鎖代入 (a = b = 1) と条件の中の代入
  * (while ((len = read(...)) > 0)) が書ける。
  * 左辺にできるのは変数・*ポインタ・要素・メンバ。
- * 複合代入 (op=) は変数だけ (要素は住所を二度
- * 計算することになるため)。文としての代入は
- * 従来どおり parse_stmt 側でも読める */
+ * 複合代入 (op=) は、変数は読み直す形に展開し
+ * (左辺の評価が自明に1回)、それ以外は
+ * NODE_CASSIGN にして生成側で住所を1回だけ作る
+ * (C17 6.5.16.2)。文としての代入は従来どおり
+ * parse_stmt 側でも読める */
 int parse_expr(void) {
     int lhs = parse_cond_expr();
     if (lhs < 0)
@@ -2987,15 +3006,15 @@ int parse_expr(void) {
     if (rhs < 0)
         return -1;
     if (cop > 0) {
-        /* 左辺を読み直す形に展開する (tail 移植)。
-         * 左辺の住所計算に副作用がある場合は二度
-         * 計算される割り切り */
-        int self = lhs;
-        if (lk == NODE_VAR) {
-            self = new_node(NODE_VAR, node_val[lhs], 0, 0);
-            if (self < 0)
-                return -1;
-        }
+        if (lk != NODE_VAR)
+            /* 要素・メンバ・*式: 住所を1回だけ作る
+             * 専用ノードにする (a[i++] += 1 で i が
+             * 1回だけ増える形) */
+            return new_node(NODE_CASSIGN, cop, lhs, rhs);
+        /* 変数は読み直す形に展開する (tail 移植) */
+        int self = new_node(NODE_VAR, node_val[lhs], 0, 0);
+        if (self < 0)
+            return -1;
         rhs = new_node(cop, 0, self, rhs);
         if (rhs < 0)
             return -1;
@@ -4030,6 +4049,48 @@ int parse_stmt(void) {
             post = cur[0] == '+' ? NODE_POSTINC : NODE_POSTDEC;
             cur += 2;
         }
+        /* *先 op= 式 ; の複合代入も受ける。左辺は
+         * *先 の形にして NODE_CASSIGN へ渡す */
+        {
+            int cop = -1;
+            int clen = 2;
+            if (cur[0] == '<' && cur[1] == '<' && cur[2] == '=') {
+                cop = NODE_SHL;
+                clen = 3;
+            } else if (cur[0] == '>' && cur[1] == '>' &&
+                       cur[2] == '=') {
+                cop = NODE_SHR;
+                clen = 3;
+            } else if (cur[1] == '=' && cur[0] != '=') {
+                if (cur[0] == '+') cop = NODE_ADD;
+                else if (cur[0] == '-') cop = NODE_SUB;
+                else if (cur[0] == '*') cop = NODE_MUL;
+                else if (cur[0] == '/') cop = NODE_DIV;
+                else if (cur[0] == '%') cop = NODE_MOD;
+                else if (cur[0] == '&') cop = NODE_AND;
+                else if (cur[0] == '|') cop = NODE_OR;
+                else if (cur[0] == '^') cop = NODE_XOR;
+            }
+            if (cop >= 0) {
+                cur += clen;
+                int cval = parse_expr();
+                if (cval < 0)
+                    return -1;
+                if (!expect_char(';', "書き込み文の終わりには ; が必要です"))
+                    return -1;
+                int deref = new_node(NODE_DEREF, 0, addr, 0);
+                if (deref < 0)
+                    return -1;
+                int ca = new_node(NODE_CASSIGN, cop, deref, cval);
+                if (ca >= 0 && post) {
+                    int inc = new_node(post, node_val[addr], 0, 0);
+                    if (inc < 0)
+                        return -1;
+                    node_next[ca] = inc;
+                }
+                return ca;
+            }
+        }
         if (!expect_char('=', "メモリ書き込みは *先 = 式 ; の形です"))
             return -1;
         int val = parse_expr();
@@ -4512,14 +4573,24 @@ int parse_stmt(void) {
              (p[1] == '=' && (p[0] == '+' || p[0] == '-' ||
                               p[0] == '*' || p[0] == '/' ||
                               p[0] == '%' || p[0] == '&' ||
-                              p[0] == '|' || p[0] == '^')))) {
+                              p[0] == '|' || p[0] == '^')) ||
+             (p[2] == '=' && ((p[0] == '<' && p[1] == '<') ||
+                              (p[0] == '>' && p[1] == '>'))))) {
             cur = stmt_name_start;
             int d = parse_postfix_expr();
             if (d < 0)
                 return -1;
             skip_spaces();
             int mcop = -1;
-            if (cur[1] == '=' && cur[0] != '=') {
+            int mlen = 2;
+            if (cur[0] == '<' && cur[1] == '<' && cur[2] == '=') {
+                mcop = NODE_SHL;
+                mlen = 3;
+            } else if (cur[0] == '>' && cur[1] == '>' &&
+                       cur[2] == '=') {
+                mcop = NODE_SHR;
+                mlen = 3;
+            } else if (cur[1] == '=' && cur[0] != '=') {
                 if (cur[0] == '+') mcop = NODE_ADD;
                 else if (cur[0] == '-') mcop = NODE_SUB;
                 else if (cur[0] == '*') mcop = NODE_MUL;
@@ -4530,7 +4601,7 @@ int parse_stmt(void) {
                 else if (cur[0] == '^') mcop = NODE_XOR;
             }
             if ((*cur == '=' && cur[1] != '=') || mcop >= 0) {
-                cur += mcop >= 0 ? 2 : 1;
+                cur += mcop >= 0 ? mlen : 1;
                 int val = parse_expr();
                 if (val < 0)
                     return -1;
@@ -4542,7 +4613,9 @@ int parse_stmt(void) {
                     return -1;
                 }
                 if (mcop >= 0)
-                    val = new_node(mcop, 0, d, val);
+                    /* 複合代入は住所を1回だけ作る
+                     * 専用ノード (左辺評価1回) */
+                    return new_node(NODE_CASSIGN, mcop, d, val);
                 return new_node(NODE_ELEM_STORE, 0, d, val);
             }
             if (!expect_char(';', "文の終わりには ; が必要です"))
@@ -4556,10 +4629,12 @@ int parse_stmt(void) {
      * ポインタ変数なら 名前 [ 添字 ] = 式 ; (v23) */
     skip_spaces();
     if (*cur == '[') {
-        /* 要素への増減文 (v25): 名前 [ 添字 ] ++ ; の形は、
-         * 添字列の後ろを先読みして見分ける。当たりなら
-         * 巻き戻して式として読み直す (後置の道具が
-         * 要素への増減ノードを作る) */
+        /* 要素への増減文 (v25) と複合代入文: 名前
+         * [ 添字 ] ++ ; / 名前 [ 添字 ] op= 式 ; の
+         * 形は、添字列の後ろを先読みして見分ける。
+         * 当たりなら巻き戻して式として読み直す
+         * (後置の道具が要素への増減ノードを、代入の
+         * 段が NODE_CASSIGN を作る) */
         {
             char *p = cur;
             int depth = 0;
@@ -4586,10 +4661,16 @@ int parse_stmt(void) {
             }
             if (depth == 0 &&
                 ((p[0] == '+' && p[1] == '+') ||
-                 (p[0] == '-' && p[1] == '-'))) {
+                 (p[0] == '-' && p[1] == '-') ||
+                 (p[1] == '=' && (p[0] == '+' || p[0] == '-' ||
+                                  p[0] == '*' || p[0] == '/' ||
+                                  p[0] == '%' || p[0] == '&' ||
+                                  p[0] == '|' || p[0] == '^')) ||
+                 (p[2] == '=' && ((p[0] == '<' && p[1] == '<') ||
+                                  (p[0] == '>' && p[1] == '>'))))) {
                 /* 名前の頭に戻して式として読み直す */
                 cur = stmt_name_start;
-                int e = parse_unary_expr();
+                int e = parse_expr();
                 if (e < 0)
                     return -1;
                 if (!expect_char(';', "文の終わりには ; が必要です"))

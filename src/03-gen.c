@@ -1,6 +1,6 @@
 #include "iwac.h"
 static int gen_call_args(int arg, int f, int sig);
-static void emit_scale_r(int reg, int esize);
+void emit_scale_r(int reg, int esize);
 static void emit_add_step(int dst, int src, int step);
 static int gen_push_args_b(int arg, int sig, int ai);
 
@@ -903,7 +903,7 @@ int deref_etype(int addr) {
 
 /* メモリ読みの命令: 幅つきは幅の命令、要素の
  * 1バイトは lbu、それ以外は ld */
-static int mem_load_op(int et) {
+int mem_load_op(int et) {
     if (et & 32) {
         if ((et & 15) == 2)
             return (et & 16) ? OP_LHU : OP_LH;
@@ -933,7 +933,7 @@ int mem_store_op(int et) {
  * フィールドを取り出す。左へ寄せて余分を落とし、
  * フィールドの符号に合わせて戻す (プレーンな
  * char は iwac では符号なし) */
-static void emit_bf_extract(int mi) {
+void emit_bf_extract(int mi) {
     int bw = smem_bitw[mi];
     int sh = 64 - (smem_bitoff[mi] + bw);
     if (sh > 0)
@@ -1385,6 +1385,7 @@ void type_node(int node) {
             k == NODE_LE || k == NODE_GE || k == NODE_SHL ||
             k == NODE_SHR || k == NODE_LAND || k == NODE_LOR ||
             k == NODE_STORE || k == NODE_ELEM_STORE ||
+            k == NODE_CASSIGN ||
             k == NODE_INDEX_STORE || k == NODE_INDEX2 ||
             k == NODE_INDEX || k == NODE_PINDEX ||
             k == NODE_MELEM ||
@@ -1450,6 +1451,14 @@ void type_node(int node) {
         et = deref_etype(node_lhs[node]);
     else if (k == NODE_ELEM_STORE)
         et = elem_etype(node_lhs[node]);
+    else if (k == NODE_CASSIGN) {
+        /* 複合代入の値は、変換後の左辺の値 */
+        int lk = node_kind[node_lhs[node]];
+        if (lk == NODE_DEREF)
+            et = deref_etype(node_lhs[node_lhs[node]]);
+        else
+            et = elem_etype(node_lhs[node]);
+    }
     else if (k == NODE_PREINC || k == NODE_PREDEC ||
              k == NODE_POSTINC || k == NODE_POSTDEC)
         et = var_value_etype(node_val[node]);
@@ -1794,7 +1803,10 @@ fallback:
     return 1;
 }
 
+
 int gen_expr(int node) {
+    if (node_kind[node] == NODE_CASSIGN)
+        return gen_cassign(node);
     if (node_kind[node] == NODE_ASSIGN ||
         node_kind[node] == NODE_STORE ||
         node_kind[node] == NODE_ELEM_STORE) {
@@ -2963,7 +2975,7 @@ static int gen_call_args(int arg, int f, int sig) {
  * 定数との乗算 (v45 で一般化: 以前は 2 / 4 / 8 しか
  * 扱っておらず、16バイトの構造体の配列などで
  * 添字が倍にならなかった)。乗算の下書きは a0 */
-static void emit_scale_r(int reg, int esize) {
+void emit_scale_r(int reg, int esize) {
     if (esize <= 1)
         return;
     int shift = 0;
