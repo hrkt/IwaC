@@ -2529,34 +2529,35 @@ echo "ok: v49: ポインタ演算を含むリンクが一括と一致"
 cmp -s "$TMP/v49iwac.eo" "$TMP/v49asari.eo" || fail "v49: Asari のオブジェクトが iwac と違う"
 echo "ok: v49: Asari のオブジェクトが iwac と一致 (ポインタ演算)"
 
-# --- v50: #define の上限 (16 → 64 → 256。設計は doc/define-limit.md) ---
+# --- v50: #define の上限 (16 → 64 → 256 → 288。設計は doc/define-limit.md) ---
 # 40 個の define を使う (16 の壁を超えることが要点)
 { i=0; while [ $i -lt 40 ]; do echo "#define K$i $((i + 1))"; i=$((i + 1)); done;
   echo 'putc(K0 + K19 + K39 + 4);'; } > "$TMP/v50a.c"
 "$IWAC" --bare "$TMP/v50a.c" > "$TMP/v50a.bin"
 check_tail "$TMP/v50a.bin" A "v50: #define 40 個 (K0+K19+K39+4 = 65)"
 
-# ちょうど 256 個までは通る (v72 で 64 から緩和。
-# libc のヘッダ群が 64 に当たったため)
-{ i=0; while [ $i -lt 256 ]; do echo "#define L$i 1"; i=$((i + 1)); done;
+# ちょうど 288 個までは通る (v72 で 64 から 256 へ緩和。
+# sigprocmask 対応で signal.h の #define が増え tee の
+# TU が 256 を超えたため、2026-12-25 に 288 へ)
+{ i=0; while [ $i -lt 288 ]; do echo "#define L$i 1"; i=$((i + 1)); done;
   echo 'putc(66);'; } > "$TMP/v50b.c"
 "$IWAC" --bare "$TMP/v50b.c" > "$TMP/v50b.bin"
-check_tail "$TMP/v50b.bin" B "v50: #define 256 個ちょうど"
+check_tail "$TMP/v50b.bin" B "v50: #define 288 個ちょうど"
 
 # --kosaba では定義済みが 2 個 (__IWAC__ / __KOSABA__) あるが、
-# 利用者分はそちらでも 256 個ちょうど書ける
-"$IWAC" --kosaba "$TMP/v50b.c" > "$TMP/v50b.elf" || fail "v50: --kosaba で #define 256 個が通らなかった"
-echo "ok: v50: #define 256 個 (--kosaba でも利用者分は 256 個)"
+# 利用者分はそちらでも 288 個ちょうど書ける
+"$IWAC" --kosaba "$TMP/v50b.c" > "$TMP/v50b.elf" || fail "v50: --kosaba で #define 288 個が通らなかった"
+echo "ok: v50: #define 288 個 (--kosaba でも利用者分は 288 個)"
 
-# 257 個目は上限エラー (文言も確かめる)
-{ i=0; while [ $i -lt 257 ]; do echo "#define M$i 1"; i=$((i + 1)); done;
+# 289 個目は上限エラー (文言も確かめる)
+{ i=0; while [ $i -lt 289 ]; do echo "#define M$i 1"; i=$((i + 1)); done;
   echo 'putc(65);'; } > "$TMP/v50c.c"
 if "$IWAC" --bare "$TMP/v50c.c" > "$TMP/v50c.bin" 2> "$TMP/v50c.err"; then
-    fail "v50: 257 個目の #define がエラーにならなかった"
+    fail "v50: 289 個目の #define がエラーにならなかった"
 fi
 [ ! -s "$TMP/v50c.bin" ] || fail "v50: エラーなのにバイナリが出力された"
-grep -q '256個まで' "$TMP/v50c.err" || fail "v50: 上限のエラー文言が違う"
-echo "ok: v50: 257 個目の #define は上限エラーになり、出力は空だった"
+grep -q '288個まで' "$TMP/v50c.err" || fail "v50: 上限のエラー文言が違う"
+echo "ok: v50: 289 個目の #define は上限エラーになり、出力は空だった"
 
 # --- v51: #include (設計は doc/include.md) ---
 # 取り込みは実ファイルが要るので、この節は $TMP の下に
