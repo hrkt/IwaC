@@ -2664,6 +2664,53 @@ n52=$(grep -c '^i ' "$TMP/v52b.asm")
 ld52=$(grep -c '^i \(ld\|lw\) ' "$TMP/v52b.asm")
 [ "$ld52" -le 9 ] || fail "v52: peephole の転送が効いていない (ロード $ld52、最適化前は 12)"
 echo "ok: v52: peephole が効いている (命令数 $n52、ロード $ld52)"
+# 入口のスタック住所の組 (auipc + addi sp) の保護
+# (2026-12-25、BDB段8 の CI で発覚): 2回目の生成で
+# addi の即値が 0 になると nop move として消え、
+# コードが1命令縮んでデータ配置と4バイトずれた。
+# 即値が 0 になる配置は、詰め物文字列の長さで
+# スタックの天井を動かして作る: まず短い詰め物で
+# 訳して入口の addi (浮動小数点を使うので入口は
+# lui / lui / sext.w / csrs / auipc / addi の並びで、
+# addi は先頭から20バイト目) の即値を読み、即値が
+# 0 になる分だけ詰め物を伸ばして訳し直す
+v52pad=$(printf '%*s' 16 '' | tr ' ' x)
+cat > "$TMP/v52c.c" <<EOF
+char *pad = "$v52pad";
+char *msg = "AB";
+double d;
+int main(void) {
+    d = 1.5;
+    putc(msg[0]);
+    putc(msg[1]);
+    putc(d > 1.0 ? 67 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/v52c.c" > "$TMP/v52c.bin"
+v52w=$(od -An -tu4 -j 20 -N 4 "$TMP/v52c.bin" | tr -d ' ')
+v52imm=$((v52w >> 20))
+if [ "$v52imm" -ge 2048 ]; then v52imm=$((v52imm - 4096)); fi
+v52delta=$(( (4096 - v52imm) % 4096 ))
+v52pad=$(printf '%*s' $((16 + v52delta)) '' | tr ' ' x)
+cat > "$TMP/v52c.c" <<EOF
+char *pad = "$v52pad";
+char *msg = "AB";
+double d;
+int main(void) {
+    d = 1.5;
+    putc(msg[0]);
+    putc(msg[1]);
+    putc(d > 1.0 ? 67 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/v52c.c" > "$TMP/v52c.bin"
+v52w=$(od -An -tu4 -j 20 -N 4 "$TMP/v52c.bin" | tr -d ' ')
+v52imm=$((v52w >> 20))
+if [ "$v52imm" -ge 2048 ]; then v52imm=$((v52imm - 4096)); fi
+[ "$v52imm" -eq 0 ] || fail "v52: スタック住所の即値0の配置が作れていない (即値 $v52imm)"
+check_tail "$TMP/v52c.bin" ABC "v52: スタック住所の addi 即値0でもデータ配置がずれない"
 
 # --- v53: 条件分岐の融合 (設計は doc/branch-fusion.md) ---
 # 比較・&& || !・三項・do-while・uint64 の符号なし比較を
