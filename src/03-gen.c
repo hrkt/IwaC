@@ -778,6 +778,11 @@ int elem_esize(int node) {
 
 /* 要素ノードが指す要素の型タグ */
 int elem_etype(int node) {
+    if (node_kind[node] == NODE_DEREF)
+        /* *式 の要素 (p->dir[i] の ++ / -- 等):
+         * 指す先の型タグは deref_etype が辿る
+         * (2026-12-25) */
+        return deref_etype(node_lhs[node]);
     if (node_kind[node] == NODE_MEMBER ||
         node_kind[node] == NODE_MELEM) {
         /* メンバの型タグ (v37): ポインタ・構造体・配列の
@@ -2475,6 +2480,15 @@ int gen_expr(int node) {
         if (!check_const_ptr(node_lhs[node]))
             return 0;
         int operand = node_lhs[node];
+        /* 構造体の値そのものは増減できない
+         * (p->dir[i]++ で要素が構造体の形。
+         * NODE_DEREF を要素判定に加えたので、
+         * ここで止める。2026-12-25) */
+        if (size_type_of(operand) && sot_struct >= 0 &&
+            sot_plevel == 0) {
+            errmsg = "++ / -- の相手は数値だけです";
+            return 0;
+        }
         if (!gen_elem_addr(operand))
             return 0;
         int eet = elem_etype(operand);

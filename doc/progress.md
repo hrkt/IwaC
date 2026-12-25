@@ -3935,3 +3935,23 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   preproc-d-option が先、この branch が後。
   for 更新部対応 (for-update-assign) とは
   独立で、後になった側が main を取り込む
+
+## 2026-12-25 メンバの先の要素への書き込み文 (BDB段11)
+
+- hash.c の `hashp->dir[i] = &store[...];`
+  に対応。ポインタメンバの要素は
+  `*(p->dir + i)` (NODE_DEREF) として
+  読まれるのに、文の先読み分類が左辺として
+  NODE_MEMBER / NODE_MELEM しか受けて
+  いなかった。文の側も式としての代入と
+  同じく NODE_STORE に揃えた
+- `p->dir[i]++` / `++p->dir[i]` も合わせて
+  対応 (要素判定に NODE_DEREF を追加、
+  生成側の型タグは deref_etype で辿る)。
+  `(*p)++` / `++*p`、二重添字も同じ道
+- BDB 再実測は -D__DBINTERFACE_PRIVATE
+  付きで通過 **31/31** (30/31 から)。
+  コンパイルの壁は無くなり、残るのは
+  型の幅の配置とリンク・実行
+  (mmap 書き戻し等)。詳細は
+  doc/bdb-probe.md
