@@ -3865,6 +3865,45 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   マージ順序は bdb-libc-names が先、
   この branch が後
 
+## 2026-12-25 for の欄の式・カンマ演算子・関数ポインタの間接呼び出しとキャスト
+
+- BDB 再実測 26/31 の残りのうち、sigset_t
+  一式 (OS 側の syscall の形待ち) 以外へ
+  対応した。branch for-update-assign
+  (preproc-d-option の上。マージ順序は
+  bdb-libc-names → preproc-d-option →
+  for-update-assign)
+- for の初期化部・条件部・更新部をどれも
+  式として読む形にした (hash.c の
+  `bucket++, hashp->cndx = 1`)。メンバ・
+  要素・*ポインタへの代入と複合代入、
+  ++/--、呼び出し、キャスト越し書き込みが
+  どの欄にも書ける。初期化部は宣言でも
+  よい (typedef 名・struct / union / enum
+  で始まる宣言を含む)
+- カンマ演算子は NODE_COMMA として for の
+  3つの欄とかっこの中で読む (引数などの
+  区切りと取り違えないため式の最上位には
+  載せない)。文の頭・while / if の条件・
+  return のカンマは範囲外として記録した
+  (doc/bdb-probe.md)
+- `(*t->bt_cmp)(k1, &k2)` の間接呼び出し
+  (bt_utils.c) と、関数ポインタへの
+  キャスト `(int (*)())__dberr` (db.c) を
+  受ける。引数の型を書かない形は署名の
+  variadic 欄の 2 として区別し、引数の数は
+  検査せず、どの署名へも代入でき、渡し方は
+  通常のレジスタ渡し。宣言・メンバの
+  `int (*fp)();` も同じ
+- 容量: 03-gen 断片の命令が最終 24,552 に
+  なり cap_insts を frag / std とも
+  24,576 から 26,112 へ。02-parse の
+  nodes は 12,672 / 12,800
+- BDB 再実測は -D__DBINTERFACE_PRIVATE
+  付きで通過 28/31 (26/31 から)。hash.c は
+  `hashp->dir[i] = ...` まで進んだ。
+  詳細は doc/bdb-probe.md
+
 ## 2026-12-25 sigset_t / sigprocmask (libc 0.22.0)
 
 - libc に sigset_t、sigemptyset /

@@ -1338,7 +1338,7 @@ void type_node(int node) {
         type_list(node_val[node]);
     } else if (k == NODE_FOR) {
         if (node_val[node] >= 0)
-            type_node(node_val[node]);
+            type_list(node_val[node]);
         type_node(node_lhs[node]);
         type_list(node_rhs[node]);
     } else if (k == NODE_FORSTEP) {
@@ -1385,7 +1385,7 @@ void type_node(int node) {
             k == NODE_LE || k == NODE_GE || k == NODE_SHL ||
             k == NODE_SHR || k == NODE_LAND || k == NODE_LOR ||
             k == NODE_STORE || k == NODE_ELEM_STORE ||
-            k == NODE_CASSIGN ||
+            k == NODE_CASSIGN || k == NODE_COMMA ||
             k == NODE_INDEX_STORE || k == NODE_INDEX2 ||
             k == NODE_INDEX || k == NODE_PINDEX ||
             k == NODE_MELEM ||
@@ -1419,7 +1419,9 @@ void type_node(int node) {
     else if (k == NODE_FADDR)
         et = 8;  /* 住所は8バイト */
     else if (k == NODE_CAST)
-        et = node_val[node];
+        /* 関数ポインタへのキャスト (node_val < 0) の
+         * 値は住所なので 8 */
+        et = node_val[node] < 0 ? 8 : node_val[node];
     else if (k == NODE_VA_ARG)
         et = node_lhs[node];  /* 読む型そのもの (v66) */
     else if (k == NODE_VA_START || k == NODE_VA_END)
@@ -1464,6 +1466,9 @@ void type_node(int node) {
         et = var_value_etype(node_val[node]);
     else if (k == NODE_EPRE || k == NODE_EPOST)
         et = elem_etype(node_lhs[node]);
+    else if (k == NODE_COMMA)
+        /* カンマ演算子の型は右の型 (C17 6.5.17) */
+        et = node_etype[node_rhs[node]];
     else if (k == NODE_COND) {
         int t = node_etype[node_val[node]];
         int e = node_etype[node_rhs[node]];
@@ -1497,8 +1502,12 @@ static int value_fsig(int node) {
         return sig_ret_fsig[func_sig[node_val[node]]];
     if (k == NODE_ICALL)
         return sig_ret_fsig[node_val[node]];
+    if (k == NODE_CAST && node_val[node] < 0)
+        return -node_val[node];
     if (k == NODE_DEREF || k == NODE_ADDR || k == NODE_CAST)
         return value_fsig(node_lhs[node]);
+    if (k == NODE_COMMA)
+        return value_fsig(node_rhs[node]);
     if (k == NODE_COND) {
         int t = value_fsig(node_val[node]);
         int e = value_fsig(node_rhs[node]);
@@ -1529,7 +1538,12 @@ int check_fsig(int want, int expr) {
     if (want == 0)
         return 1;
     int got = value_fsig(expr);
-    if (got != 0 && got != want) {
+    if (got != 0 && got != want &&
+        sig_variadic[want - 1] != 2 &&
+        sig_variadic[got - 1] != 2) {
+        /* 引数の型を書かない形 (int (*)()、C89) は、
+         * 戻り値が同じ範囲でどの署名とも両立する
+         * として通す (dbp->del = (int (*)())__dberr) */
         errmsg = "関数ポインタの型 (署名) が合いません";
         return 0;
     }
@@ -1611,6 +1625,8 @@ int value_struct(int node) {
         int s = node_val[node];
         return sig_ret_plevel[s] == 0 ? sig_ret_struct[s] : 0;
     }
+    if (k == NODE_COMMA)
+        return value_struct(node_rhs[node]);
     return 0;
 }
 
@@ -1638,8 +1654,10 @@ int struct_slots(int tag) {
  * 構造体の戻り値が1つでもあれば B 方式。署名だけから
  * 決まるので、定義側と呼び出し側で必ず一致する */
 int call_b_mode(int sig) {
-    if (sig_variadic[sig])
-        return 1;  /* 可変長 (v66) も引数領域で呼ぶ */
+    if (sig_variadic[sig] == 1)
+        return 1;  /* 可変長 (v66) も引数領域で呼ぶ。
+                    * 引数の型を書かない形 (2) は通常の
+                    * レジスタ渡し */
     if (sig_ret_struct[sig] > 0 && sig_ret_plevel[sig] == 0)
         return 1;
     for (int i = 0; i < sig_nparams[sig]; i++)
@@ -1834,7 +1852,28 @@ fallback:
 }
 
 
+/* 式を評価して値を捨てる (カンマ演算子の左)。
+ * 構造体の丸ごと代入と putc は式の値にならないので
+ * 文として生成する。それ以外は式として生成して
+ * t1 / ft0 の値を捨てる */
+int gen_discard_expr(int node) {
+    int k = node_kind[node];
+    if (k == NODE_ASSIGN || k == NODE_STORE ||
+        k == NODE_ELEM_STORE || k == NODE_INDEX_STORE ||
+        k == NODE_PUTC)
+        return gen_stmt(node);
+    return gen_expr(node);
+}
+
 int gen_expr(int node) {
+    if (node_kind[node] == NODE_COMMA) {
+        /* カンマ演算子 (C17 6.5.17): 左を評価して
+         * 値を捨て、右の値が全体の値になる。
+         * 左の副作用は右より前に終わる */
+        if (!gen_discard_expr(node_lhs[node]))
+            return 0;
+        return gen_expr(node_rhs[node]);
+    }
     if (node_kind[node] == NODE_CASSIGN)
         return gen_cassign(node);
     if (node_kind[node] == NODE_ASSIGN ||
@@ -3791,7 +3830,7 @@ int gen_b_call(int node, int mode) {
     int has_sret = sig_ret_struct[sig] > 0 &&
                    sig_ret_plevel[sig] == 0;
     int total = call_total_slots(sig);
-    if (sig_variadic[sig]) {
+    if (sig_variadic[sig] == 1) {
         /* 可変長 (v66): スロット数は実際の引数の数
          * (名前つき・名前なしとも1スロットずつ) */
         total = 0;

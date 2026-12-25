@@ -121,6 +121,13 @@ void emit_patch_branch(int op, int rs1, int rs2,
  * gen_cond_expr で 0/1 を作る従来形に落とす */
 int gen_cond_branch(int node, int *head, int sense) {
     int k = node_kind[node];
+    if (k == NODE_COMMA) {
+        /* カンマ演算子: 左を評価して捨て、右で分岐する
+         * (右の比較の融合もそのまま効く) */
+        if (!gen_discard_expr(node_lhs[node]))
+            return 0;
+        return gen_cond_branch(node_rhs[node], head, sense);
+    }
     if (k == NODE_LAND) {
         if (!sense) {
             /* 偽なら飛ぶ: どちらかが偽なら飛ぶ */
@@ -649,9 +656,11 @@ int gen_stmt(int node) {
             return 0;
         return gen_expr(node);
     }
-    if (kind == NODE_CAST || kind == NODE_CASSIGN) {
+    if (kind == NODE_CAST || kind == NODE_CASSIGN ||
+        kind == NODE_COMMA) {
         /* 式の文 (v75): (void)f(); は式として生成し
-         * 結果は捨てる。複合代入文も同じ */
+         * 結果は捨てる。複合代入文も同じ。カンマ
+         * 演算子で繋いだ for の初期化・更新もここ */
         return gen_expr(node);
     }
     if (kind == NODE_NUM) {
@@ -1313,6 +1322,28 @@ int gen_stmt(int node) {
         emit_patch_jump(&return_patch_head);
         return 1;
     }
+    if (kind == NODE_VAR || kind == NODE_STR ||
+        kind == NODE_ARRAY || kind == NODE_DEREF ||
+        kind == NODE_INDEX || kind == NODE_INDEX2 ||
+        kind == NODE_PINDEX || kind == NODE_MEMBER ||
+        kind == NODE_MELEM || kind == NODE_ROWADDR ||
+        kind == NODE_ADD || kind == NODE_SUB ||
+        kind == NODE_MUL || kind == NODE_DIV ||
+        kind == NODE_MOD || kind == NODE_AND ||
+        kind == NODE_OR || kind == NODE_XOR ||
+        kind == NODE_EQ || kind == NODE_NE ||
+        kind == NODE_LT || kind == NODE_GT ||
+        kind == NODE_LE || kind == NODE_GE ||
+        kind == NODE_SHL || kind == NODE_SHR ||
+        kind == NODE_LAND || kind == NODE_LOR ||
+        kind == NODE_NOT || kind == NODE_NEG ||
+        kind == NODE_BITNOT || kind == NODE_COND ||
+        kind == NODE_ADDR || kind == NODE_FADDR ||
+        kind == NODE_NUMFP) {
+        /* 値を使わない式の文 (for の欄に素の式を
+         * 書いた形など): 式として生成し捨てる */
+        return gen_expr(node);
+    }
     errmsg = "内部エラー: 知らない種類の文です";
     return 0;
 }
@@ -1682,9 +1713,10 @@ static int expr_needs_stack(int node) {
         return expr_needs_stack(node_lhs[node]) ||
                expr_needs_stack(node_rhs[node]);
     }
-    if (k == NODE_LAND || k == NODE_LOR)
+    if (k == NODE_LAND || k == NODE_LOR ||
+        k == NODE_COMMA)
         /* 短絡評価は左を退避しないが、中の式が退避を
-         * 要することはある */
+         * 要することはある。カンマ演算子も同じ */
         return expr_needs_stack(node_lhs[node]) ||
                expr_needs_stack(node_rhs[node]);
     if (k == NODE_NOT || k == NODE_NEG || k == NODE_ADDR ||
@@ -1733,6 +1765,13 @@ static int expr_needs_stack(int node) {
     if (k == NODE_MELEM)
         /* 住所作りがスタックへ退避する (2次元と同じ) */
         return 1;
+    if (k == NODE_ASSIGN)
+        /* 代入が式になる形: 右辺を見る */
+        return expr_needs_stack(node_lhs[node]);
+    if (k == NODE_STORE || k == NODE_ELEM_STORE ||
+        k == NODE_CASSIGN || k == NODE_INDEX_STORE)
+        /* 住所と古い値の退避にスタックを使う */
+        return 1;
     return 0;
 }
 
@@ -1742,6 +1781,9 @@ static int stmt_needs_stack(int node) {
     int k = node_kind[node];
     if (k == NODE_CAST)
         return expr_needs_stack(node_lhs[node]);
+    if (k == NODE_COMMA)
+        return stmt_needs_stack(node_lhs[node]) ||
+               stmt_needs_stack(node_rhs[node]);
     if (k == NODE_ASSIGN || k == NODE_PUTC) {
         /* 構造体の丸ごと代入は住所の退避にスタックを使う
          * (v45) */
@@ -1832,7 +1874,8 @@ static int stmt_needs_stack(int node) {
                expr_needs_stack(node_lhs[node]) ||
                !is_leaf(node_rhs[node]) ||
                expr_needs_stack(node_rhs[node]);
-    return 0;
+    /* 値を使わない式の文など、残りは式として見る */
+    return expr_needs_stack(node);
 }
 
 static int list_needs_stack(int head) {

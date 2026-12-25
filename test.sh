@@ -9275,7 +9275,8 @@ check_tail "$TMP/bdb_fpmem.bin" ABCDEF "BDB段4: 関数ポインタの構造体�
 check_error 'struct S { int (*)(int); }; int main(void) { return 0; }' "BDB段4: 名前なし関数ポインタメンバ"
 check_error 'struct S { int (*f)(int); }; int g(int a, int b) { return a; } int main(void) { struct S s; s.f = g; return 0; }' "BDB段4: 署名の違う代入"
 check_error 'struct S { int (*f)(void) : 3; }; int main(void) { return 0; }' "BDB段4: 関数ポインタメンバのビットフィールド"
-check_error 'struct S { int (*f)(); }; int main(void) { return 0; }' "BDB段4: 引数の型を書かない関数ポインタメンバ"
+# 引数の型を書かない関数ポインタメンバ int (*f)(); は
+# BDB段10 で受けるようになった (そちらで確認する)
 
 # --- BDB 段5: 前方構造体 typedef (未完成型) ---
 # Berkeley DB 1.85 の BUFHEAD と SQLite の最大の壁
@@ -9974,6 +9975,145 @@ if "$IWAC" --bare -UFOO=1 "$TMP/pp3a.c" > "$TMP/pp3e.bin" 2>/dev/null; then
     fail "pp段3: -UFOO=1 が通ってしまった"
 fi
 echo "ok: pp段3: 不正な -D / -U はエラー"
+
+
+# --- BDB段9: for の欄の式とカンマ演算子 ---
+# hash.c の bucket++, hashp->cndx = 1 の形。更新部・
+# 初期化部・条件部はどれも式で、カンマ演算子で繋げる。
+# 旧ビルドは更新部のメンバ代入で止まる
+cat > "$TMP/bdb_for.c" <<'EOF'
+struct H { int cndx; int n; };
+struct S { int x; };
+int a[4];
+int calls;
+int f(void) { calls = calls + 1; return 0; }
+int main(void) {
+    struct H h;
+    struct H *p;
+    struct S s;
+    struct S t;
+    int bucket;
+    int i;
+    int j;
+    int sum;
+    int *q;
+    p = &h;
+    h.cndx = 0;
+    h.n = 0;
+    sum = 0;
+    /* BDB の形そのもの: 更新部のメンバ代入 */
+    for (bucket = 0; bucket < 3; bucket++, p->cndx = 1)
+        sum = sum + bucket;
+    putc(sum == 3 && h.cndx == 1 ? 65 : 88);
+    /* 更新部: 要素・*p・複合代入・呼び出し・後置 */
+    for (i = 0; i < 3; a[0] = i, i++)
+        ;
+    putc(a[0] == 2 ? 65 : 88);
+    q = &sum;
+    for (i = 0; i < 3; *q += 10, i++)
+        ;
+    putc(sum == 33 ? 65 : 88);
+    for (i = 0; i < 3; p->n += 2, a[1] += 1, i++)
+        ;
+    putc(h.n == 6 && a[1] == 3 ? 65 : 88);
+    calls = 0;
+    for (i = 0; i < 3; f(), h.cndx++, i++)
+        ;
+    putc(calls == 3 && h.cndx == 4 ? 65 : 88);
+    /* continue でも更新部は全部走る */
+    sum = 0;
+    for (i = 0; i < 5; i++, p->n += 1) {
+        if (i == 2)
+            continue;
+        sum = sum + 1;
+    }
+    putc(sum == 4 && h.n == 11 ? 65 : 88);
+    /* 初期化部: メンバ・要素・*p・呼び出し・後置を
+     * カンマで繋ぐ。未宣言の名前への代入も従来どおり */
+    calls = 0;
+    for (h.cndx = 0, a[0] = 0, *q = 0, f(), i = 0;
+         i < 2; i++)
+        sum = sum + 1;
+    putc(h.cndx == 0 && a[0] == 0 && sum == 2 &&
+         calls == 1 ? 65 : 88);
+    for (k = 0; k < 2; k++)
+        ;
+    putc(k == 2 ? 65 : 88);
+    /* 構造体の丸ごと代入もカンマの左に書ける */
+    t.x = 9;
+    for (s = t, i = 0; i < 1; s.x = 10, i++)
+        ;
+    putc(s.x == 10 ? 65 : 88);
+    /* 条件部: 左は毎回評価して捨て、右の値で判定。
+     * 左が 0 でも止まらない */
+    i = 0;
+    j = 99;
+    for (; j = 0, i < 3; i++)
+        j = j + 1;
+    putc(i == 3 && j == 0 ? 65 : 88);
+    for (i = 0; p->cndx = i, i < 3; i++)
+        ;
+    putc(h.cndx == 3 ? 65 : 88);
+    /* かっこの中のカンマ演算子は右の値になる */
+    sum = (i = 1, i + 41);
+    putc(sum == 42 && i == 1 ? 65 : 88);
+    calls = 0;
+    sum = (f(), 7);
+    putc(sum == 7 && calls == 1 ? 65 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/bdb_for.c" > "$TMP/bdb_for.bin" || fail "BDB段9: for の欄の式が訳せない"
+check_tail "$TMP/bdb_for.bin" AAAAAAAAAAAA "BDB段9: for の初期化・条件・更新の式とカンマ演算子"
+
+# --- BDB段10: 関数ポインタの間接呼び出しとキャスト ---
+# bt_utils.c の (*t->bt_cmp)(k1, &k2) と、db.c の
+# (int (*)())__dberr。旧ビルドはどちらでも止まる
+cat > "$TMP/bdb_fptr.c" <<'EOF'
+struct T {
+    int (*bt_cmp)(int, int);
+    int (*del)(int, int, int);
+    int (*any)();
+};
+int cmpf(int a, int b) { return a - b; }
+int errf(void) { return 7; }
+int (*tab[2])(int, int);
+int main(void) {
+    struct T t;
+    struct T *p;
+    int (*fp)();
+    p = &t;
+    t.bt_cmp = cmpf;
+    putc((*p->bt_cmp)(10, 3) == 7 ? 65 : 88);
+    tab[0] = cmpf;
+    putc((*tab[0])(10, 3) == 7 ? 65 : 88);
+    /* 引数の型を書かない形へのキャストを、引数3つの
+     * メンバへ代入して呼ぶ (dbp->del の形) */
+    p->del = (int (*)())errf;
+    putc(p->del(1, 2, 3) == 7 ? 65 : 88);
+    /* プロトタイプ付きのキャストと直接の呼び出し */
+    putc(((int (*)(int, int))cmpf)(10, 3) == 7 ? 65 : 88);
+    putc(((int (*)())cmpf)(10, 3) == 7 ? 65 : 88);
+    /* 引数の型を書かない宣言でも引数を渡して呼べる */
+    fp = cmpf;
+    putc(fp(10, 3) == 7 ? 65 : 88);
+    /* 引数の型を書かないメンバも同じ (BDB段4 の
+     * エラー期待はここで受け付ける形に変わった) */
+    t.any = cmpf;
+    putc(t.any(10, 3) == 7 ? 65 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/bdb_fptr.c" > "$TMP/bdb_fptr.bin" || fail "BDB段10: 関数ポインタの間接呼び出し・キャストが訳せない"
+check_tail "$TMP/bdb_fptr.bin" AAAAAAA "BDB段10: (*t->bt_cmp)(...) と (int (*)())f"
+# 署名の食い違いと引数の数は従来どおりエラー
+if "$IWAC" --bare 'int f(int a){return a;} int main(){int (*fp)(int,int); fp=f; return fp(1,2);}' > "$TMP/bdb_fptr_err.bin" 2>/dev/null; then
+    fail "BDB段10: 署名の食い違いが通ってしまった"
+fi
+if "$IWAC" --bare 'int f(int a){return a;} int main(){int (*fp)(int); fp=f; return fp(1,2);}' > "$TMP/bdb_fptr_err2.bin" 2>/dev/null; then
+    fail "BDB段10: 引数の数の食い違いが通ってしまった"
+fi
+echo "ok: BDB段10: 署名・引数の数の検査は残っている"
 
 
 echo "PASS"
