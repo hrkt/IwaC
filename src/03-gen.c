@@ -1444,26 +1444,43 @@ void type_node(int node) {
         et = 8 + 64;  /* 浮動小数点リテラルは double (v46) */
     else if (k == NODE_VAR)
         et = var_value_etype(node_val[node]);
-    else if (k == NODE_INDEX || k == NODE_INDEX2)
-        et = arr_etype[node_val[node]];
-    else if (k == NODE_PINDEX)
-        et = elem_etype(node);
-    else if (k == NODE_MEMBER || k == NODE_MELEM)
+    else if (k == NODE_INDEX || k == NODE_INDEX2 ||
+             k == NODE_PINDEX ||
+             k == NODE_MEMBER || k == NODE_MELEM)
+        /* 要素・メンバの値の型タグ。要素がポインタ
+         * (char *list[] の list[i] 等) なら値は住所
+         * なので 8 で、基底の型タグ (char 等) では
+         * ない。elem_etype がその判定を持つ。
+         * LP64 化で char / int に幅確定の印 (32) が
+         * 付いたため、基底のタグをそのまま付けると
+         * 引数渡しや三項演算子の変換で住所が
+         * 1バイト / 4バイトに切り詰められた
+         * (段4セルフホストで free(alloc_list[i]) が
+         * 落ちた回帰、2026-12-26) */
         et = elem_etype(node);
     else if (k == NODE_DEREF)
         et = deref_etype(node_lhs[node]);
     else if (k == NODE_CALL)
-        et = func_ret_etype[node_val[node]];
+        /* ポインタを返す関数の値は住所なので 8
+         * (要素の版と同じ理由) */
+        et = sig_ret_plevel[func_sig[node_val[node]]] > 0
+            ? 8 : func_ret_etype[node_val[node]];
     else if (k == NODE_ICALL)
-        et = sig_ret_etype[node_val[node]];
+        et = sig_ret_plevel[node_val[node]] > 0
+            ? 8 : sig_ret_etype[node_val[node]];
     else if (k == NODE_FADDR)
         et = 8;  /* 住所は8バイト */
     else if (k == NODE_CAST)
-        /* 関数ポインタへのキャスト (node_val < 0) の
-         * 値は住所なので 8 */
-        et = node_val[node] < 0 ? 8 : node_val[node];
+        /* ポインタへのキャストと関数ポインタへの
+         * キャスト (node_val < 0) の値は住所なので 8。
+         * 段数は node_rhs の下位4ビット (v74) */
+        et = (node_val[node] < 0 ||
+              (node_rhs[node] & 15) >= 1)
+            ? 8 : node_val[node];
     else if (k == NODE_VA_ARG)
-        et = node_lhs[node];  /* 読む型そのもの (v66) */
+        /* 読む型そのもの (v66)。ポインタ (段数は
+         * node_rhs) なら値は住所なので 8 */
+        et = node_rhs[node] > 0 ? 8 : node_lhs[node];
     else if (k == NODE_VA_START || k == NODE_VA_END)
         et = 8;
     else if (k == NODE_ADD || k == NODE_SUB || k == NODE_MUL ||
