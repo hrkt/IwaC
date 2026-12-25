@@ -174,8 +174,9 @@ int gen_cond_branch(int node, int *head, int sense) {
          * 同じ判定) */
         if (!gen_binop_operands(node))
             return 0;
-        int ucmp = (node_etype[node_lhs[node]] == (8 + 16 + 32)) ||
-                   (node_etype[node_rhs[node]] == (8 + 16 + 32));
+        int ucmp = (common_etype(
+            node_etype[node_lhs[node]],
+            node_etype[node_rhs[node]]) & 16) != 0;
         int op;
         int rs1 = REG_T1;
         int rs2 = REG_T2;
@@ -593,8 +594,15 @@ int gen_cassign(int node) {
         if (pes > 1)
             emit_scale_r(REG_A0, pes);
     }
-    int uns = (dst_et & 48) == 48 ||
-              (node_etype[rhs] & 48) == 48;
+    /* 複合代入の演算は通常の算術変換で行い、
+     * 結果を左辺の型へ変換して書き戻す
+     * (LP64 化。シフトは左辺の昇格) */
+    int common = common_etype(dst_et, node_etype[rhs]);
+    int uns = (common & 16) != 0;
+    if (pes == 0 && (op == NODE_DIV || op == NODE_MOD)) {
+        emit_convert_r(common, dst_et, REG_T1);
+        emit_convert_r(common, node_etype[rhs], REG_A0);
+    }
     if (op == NODE_ADD)
         asm_push(OP_ADD, REG_T1, REG_T1, REG_A0, 0);
     else if (op == NODE_SUB)
@@ -610,7 +618,8 @@ int gen_cassign(int node) {
     else if (op == NODE_SHL)
         asm_push(OP_SLL, REG_T1, REG_T1, REG_A0, 0);
     else if (op == NODE_SHR)
-        asm_push((dst_et & 16) ? OP_SRL : OP_SRA,
+        asm_push((promote_etype(dst_et) & 16) ?
+                 OP_SRL : OP_SRA,
                  REG_T1, REG_T1, REG_A0, 0);
     else if (op == NODE_AND)
         asm_push(OP_AND, REG_T1, REG_T1, REG_A0, 0);
@@ -624,17 +633,8 @@ int gen_cassign(int node) {
     }
     /* 変換後の左辺の値に直して書き戻す。ポインタの
      * 左辺は住所なので切り詰めない */
-    if (pes == 0) {
+    if (pes == 0)
         emit_canon(dst_et);
-        if (!(dst_et & 32) && (dst_et & 15) < 8) {
-            int sh = 64 - (dst_et & 15) * 8;
-            asm_push(OP_SLLI, REG_T1, REG_T1, 0, sh);
-            if ((dst_et & 16) || (dst_et & 15) == 1)
-                asm_push(OP_SRLI, REG_T1, REG_T1, 0, sh);
-            else
-                asm_push(OP_SRAI, REG_T1, REG_T1, 0, sh);
-        }
-    }
     if (is_bf)
         emit_bf_rmw(node_val[lhs], dst_et);
     else
@@ -1310,6 +1310,15 @@ int gen_stmt(int node) {
                 /* 行き先指定 (最適化ステップ4) */
                 if (!gen_expr_dst(node_lhs[node], REG_A0))
                     return 0;
+                if (gen_cur_func >= 0 &&
+                    sig_ret_plevel[func_sig[gen_cur_func]] == 0)
+                    /* 戻り値を型の正規形に揃える
+                     * (LP64 化の決定事項3。ポインタ
+                     * 返しは住所なので触らない) */
+                    emit_convert_r(ret_et,
+                        ptr_elem_size(node_lhs[node]) > 0 ?
+                        8 : node_etype[node_lhs[node]],
+                        REG_A0);
             } else {
                 if (!gen_value_as(node_lhs[node], ret_et))
                     return 0;

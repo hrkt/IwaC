@@ -82,20 +82,21 @@ printf が IwaC 自身で書け、数値整形の
   `#define NULL 0`、EOF は `#define EOF -1`
   で足りる)
 
-## 型の約束 (IwaC の int はワード)
+## 型の約束 (LP64)
 
-IwaC の素の int は 8 バイトのワードなので、
-printf の %d はワード1つを読む。長さ修飾子
-(l / ll / z / j / t) は受け付けて、どれも
-ワードとして扱う。移植コードの %ju や %zu が
-そのまま通る形にする。size_t / ssize_t /
-off_t はワード幅の typedef とする。
-
-逆に、%d に 32 ビット int のつもりで
-int32 を渡すコードは、ワードとして読まれる
-ので上位が化ける。これは IwaC の型の約束
-そのものなので、libc 側では追わない
-(呼び手がワードで渡す)。
+IwaC は LP64 (char 1 / short 2 / int 4 /
+long・long long 8 バイト、設計は
+doc/int-width-design.md) である。
+printf の整数変換は引数の置き場
+(8 バイトのスロット) をそのまま読む。
+int は符号拡張、unsigned int は
+ゼロ拡張した正規形で渡るので、%d / %u
+でも %ld / %lu / %zu でも同じ形で読める。
+長さ修飾子 (h / hh / l / ll / z / j / t) は
+受け付けて、%hd / %hhd の切り詰めはしない。
+移植コードの %ju や %zu がそのまま通る形に
+する。size_t / ssize_t / off_t は long 幅の
+typedef とする。
 
 ## 段取り
 
@@ -178,7 +179,7 @@ test.sh に節を足し、`./test.sh --only` で
 マトリクスはバッファを期待文字列と比べ、
 printf は標準出力への印字を check_tail で
 見る。書式の期待値はホストの glibc と
-食い違わない範囲で選ぶ (ワード幅の約束が
+食い違わない範囲で選ぶ (引数の置き場の約束が
 効く所は除く)。
 
 ## 決める点

@@ -1340,10 +1340,12 @@ void caps_apply(int preset) {
          * 11,776 を超えたので 12,288 へ。
          * キャスト越し書き込みと構造体代入の
          * 手当て (2026-12-25) で 12,331 になり
-         * 超えたので 12,800 へ。数字の
+         * 超えたので 12,800 へ。LP64 化
+         * (2026-12-26) で 12,883 (02-parse) に
+         * なり超えたので 13,312 へ。数字の
          * 引き上げは限界に近く、次は
          * doc/caps-growth.md の動的成長へ進む */
-        cap_nodes = 12800;
+        cap_nodes = 13312;
         /* cap_vars は v73 (スコープ) で断片 TU の
          * 変数が 820 (02b-decl) になり 768 を超えた
          * ので 896 へ。匿名構造体メンバと K&R 形式
@@ -1397,10 +1399,15 @@ void caps_apply(int preset) {
     } else {
         /* cap_nodes は BDB段8 (2026-12-25) で
          * 断片 TU のノードが 12,589 (02-parse) に
-         * なり 12,288 を超えたので frag と同じ
-         * 12,800 へ */
-        cap_src = 475136; cap_inc = 131072; cap_nodes = 12800;
-        cap_vars = 1280; cap_funcs = 384; cap_sigs = 128;
+         * なり 12,288 を超えたので 12,800 へ。
+         * LP64 化 (2026-12-26) で 12,883 になり
+         * 超えたので frag と同じ 13,312 へ */
+        cap_src = 475136; cap_inc = 131072; cap_nodes = 13312;
+        /* cap_sigs は LP64 化 (2026-12-26) で
+         * int と long の署名が区別されるように
+         * なり、wc の TU の署名が 143 になって
+         * 128 を超えたので 256 へ */
+        cap_vars = 1280; cap_funcs = 384; cap_sigs = 256;
         cap_labels = 512;
         cap_arrs = 192; cap_arrpool = 49152; cap_fref = 1024;
         cap_fpbits = 1024; cap_econ = 256; cap_sl = 256;

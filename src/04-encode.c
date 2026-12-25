@@ -90,6 +90,12 @@ static unsigned int encode_inst(int i) {
         return ((unsigned int)imm << 20) | ((unsigned int)rs1 << 15) |
                (4u << 12) | ((unsigned int)rd << 7) | 0x03u;
     }
+    if (op == OP_LB) {
+        /* lb rd, imm(rs1) -- I 形式 (LP64 化)。
+         * lbu との違いは funct3 が 0 (符号拡張) */
+        return ((unsigned int)imm << 20) | ((unsigned int)rs1 << 15) |
+               ((unsigned int)rd << 7) | 0x03u;
+    }
     if (op == OP_LH || op == OP_LHU || op == OP_LW ||
         op == OP_LWU) {
         /* lh / lhu / lw / lwu rd, imm(rs1) -- I 形式 (v35)。
@@ -751,6 +757,7 @@ static char *op_name(int op) {
     if (op == OP_SB) return "sb";
     if (op == OP_WFI) return "wfi";
     if (op == OP_LBU) return "lbu";
+    if (op == OP_LB) return "lb";
     if (op == OP_AUIPC) return "auipc";
     if (op == OP_BEQ) return "beq";
     if (op == OP_JAL) return "jal";

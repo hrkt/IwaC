@@ -3,7 +3,7 @@
  * atoi / abs / exit と malloc 一族。
  * malloc の土台は KosabaOS の匿名 mmap
  * (sys/mman.h)。
- * abs はワード幅 (IwaC の int は 8 バイト)。
+ * abs は int (4 バイト、LP64) の絶対値。
  */
 #ifndef STDLIB_H
 #define STDLIB_H

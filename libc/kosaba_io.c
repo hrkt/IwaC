@@ -313,10 +313,12 @@ int munmap(void *addr, size_t length) {
 /* カーネル固定レイアウト64バイトを struct stat へ
  * 写す (doc/stat-design.md 段2) */
 static void stat_copy(struct stat *sb, char *k) {
-    /* iwac の unsigned int は 8 バイトなので、
-     * 4 バイト単位で読むには uint32_t を使う。
+    /* カーネル固定レイアウトは 4 バイト単位の
+     * 欄と 8 バイト単位の欄が混ざるので、
+     * uint32_t * と unsigned long * で読む。
+     * LP64 化前は unsigned int が 8 バイトで、
      * unsigned int * で w[10] と書くと 80 バイト目を
-     * 読んで st_blksize が化ける (2026-12-17、
+     * 読んで st_blksize が化けた (2026-12-17、
      * cat が malloc に失敗して発覚) */
     uint32_t *w;
     unsigned long *q;
