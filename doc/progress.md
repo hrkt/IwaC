@@ -4090,3 +4090,26 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   段6判定との兼ね合い) は判断待ち。
   詳細は doc/int-width-design.md
   「段4で見つかった回帰」
+- frag アリーナの拡張 (2026-12-26):
+  本人の「アリーナを広げよう」で、
+  cap の引き上げに追随せずピーク
+  (1,133,776 バイト、wrap 実測) を
+  超えていたアリーナ 917,504 を
+  1,310,720 バイト (余裕約177KB) へ
+  広げた (kosaba/build-frag.sh の
+  ARENA_BYTES と kosaba/kosaba_malloc.c
+  163,840 語)。iwac-frag.elf のデータは
+  1,407,984 バイトになり、段6の
+  データ量判定は 1MB から 1.5MB
+  (1,572,864 バイト、余裕約165KB) へ
+  移した。K210 級の小容量は shirasu と
+  nori 断片プロファイルが 1MB 判定の
+  まま担う。通常の形の固定点も確認:
+  ホスト分割ビルドの iwac2
+  (582,184 バイト) を KosabaOS ゲスト
+  (QEMU virt) で --caps frag で
+  全断片 (13 + rt + malloc) を訳し
+  nori でリンクした iwac3 が iwac2 と
+  バイト一致 (sha256 4f1e1a4f…)。
+  詳細は doc/int-width-design.md
+  「アリーナの拡張」
