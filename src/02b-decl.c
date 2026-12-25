@@ -499,11 +499,29 @@ int eval_const(int node, long *out) {
     }
     if (k == NODE_NUM) {
         /* 16進リテラルは parse の時点で int の範囲に
-         * 畳んであるが、値としては符号なし32ビットの
-         * 数 (式の中での作り方、gen_load_u32 と同じ)。
-         * 符号拡張のまま初期値にすると、式で読んだ
-         * ときの値と食い違う (v27 のテストで発覚) */
-        *out = node_val[node] & 0xFFFFFFFFL;
+         * 畳んである。値としては型の正規形に直す
+         * (LP64 化: unsigned int ならゼロ拡張、
+         * int なら符号拡張、long ならゼロ拡張した
+         * 32ビットパターンがそのまま値) */
+        int et = node_etype[node] ? node_etype[node] : 4 + 32;
+        *out = canon_const(node_val[node] & 0xFFFFFFFFL, et);
+        return 1;
+    }
+    if (k == NODE_CAST) {
+        /* キャストは変換先の型へ切り詰める
+         * (LP64 化。ポインタへの変換は定数に
+         * ならない) */
+        if ((node_rhs[node] & 15) >= 1 || node_val[node] < 0)
+            return 0;
+        int ck = eval_const(node_lhs[node], out);
+        if (ck == 4) {
+            /* double → 整数は切り捨て。ビット
+             * パターンからの変換はここでは扱わない */
+            return 0;
+        }
+        if (ck != 1)
+            return 0;
+        *out = canon_const(*out, node_val[node]);
         return 1;
     }
     if (k == NODE_NUMFP) {
@@ -531,7 +549,8 @@ int eval_const(int node, long *out) {
         }
         if (ck != 1)
             return 0;
-        *out = -*out;
+        *out = canon_const(-*out,
+            size_type_of(node) ? sot_etype : 4 + 32);
         return 1;
     }
     if (k == NODE_NOT) {
@@ -543,7 +562,8 @@ int eval_const(int node, long *out) {
     if (k == NODE_BITNOT) {
         if (eval_const(node_lhs[node], out) != 1)
             return 0;
-        *out = ~*out;
+        *out = canon_const(~*out,
+            size_type_of(node) ? sot_etype : 4 + 32);
         return 1;
     }
     if (k == NODE_COMMA) {
@@ -572,6 +592,16 @@ int eval_const(int node, long *out) {
         if (eval_const(node_lhs[node], &l) != 1 ||
             eval_const(node_rhs[node], &r) != 1)
             return 0;
+        /* 両辺を共通型の正規形に揃えてから演算し、
+         * 結果も共通型へ切り詰める (LP64 化。
+         * シフトは左辺の昇格) */
+        int cet = size_type_of(node) ? sot_etype : 4 + 32;
+        if (k == NODE_SHL || k == NODE_SHR)
+            l = canon_const(l, cet);
+        else {
+            l = canon_const(l, cet);
+            r = canon_const(r, cet);
+        }
         if (k == NODE_ADD)
             *out = l + r;
         else if (k == NODE_SUB)
@@ -596,6 +626,7 @@ int eval_const(int node, long *out) {
             *out = l | r;
         else
             *out = l ^ r;
+        *out = canon_const(*out, cet);
         return 1;
     }
     return 0;
@@ -678,17 +709,18 @@ int parse_typedef(void) {
         qu = 0;
         tid = 0;
     } else if (td_enum >= 0) {
-        /* enum の中身は int と同じ扱い (型タグ 8、
-         * 大きさ 8。列挙子の値は符号つき 32 ビット
-         * の範囲で、変数には 8 バイトで入る)。
+        /* enum の中身は int と同じ扱い (型タグ 4+32、
+         * 大きさ 4。列挙子の値は符号つき 32 ビット
+         * の範囲で、変数には 4 バイトで入る。
+         * LP64 化の決定事項1)。
          * tid は parse_type の enum と同じ符号化
          * (TID_ENUM_BASE = 100 + タグ番号) で、
          * typedef 再定義の判定に使う。匿名 enum は
          * 定義のたびに別の合成タグになるので、
          * 同じ形の付け直しはエラーになる
          * (匿名 struct と同じで、C でも別の型) */
-        et = 8;
-        bs = 8;
+        et = 4 + 32;
+        bs = 4;
         pl = 0;
         st = -1;
         fs = 0;
@@ -778,7 +810,19 @@ int parse_typedef(void) {
          * そもそも受け付けていない。匿名 struct の
          * typedef は定義のたびに別のタグになるので
          * 再定義はエラー (C でも別の型) */
-        if (tdef_tid[existing] == tid &&
+        /* int64 / uint64 (tid 41 / 57) は long とも
+         * long long とも同じ型として付け直しを受ける
+         * (parse_type の同一性コードの説明参照) */
+        int tid_same = tdef_tid[existing] == tid ||
+            (tid == 41 && (tdef_tid[existing] == 8 ||
+                           tdef_tid[existing] == 9)) ||
+            (tdef_tid[existing] == 41 &&
+             (tid == 8 || tid == 9)) ||
+            (tid == 57 && (tdef_tid[existing] == 24 ||
+                           tdef_tid[existing] == 25)) ||
+            (tdef_tid[existing] == 57 &&
+             (tid == 24 || tid == 25));
+        if (tid_same &&
             tdef_plevel[existing] == pl && tdef_struct[existing] == st + 1 &&
             tdef_fsig[existing] == fs &&
             tdef_qual[existing] == (qu & 6))
@@ -1917,7 +1961,7 @@ static int parse_member_init(int base, int mi, int tail) {
         if (*cur == '{')
             return parse_array_member_init(base, mi, tail);
         if (*cur == '"' && smem_plevel[mi] == 0 &&
-            smem_struct[mi] == 0 && smem_etype[mi] == 1)
+            smem_struct[mi] == 0 && (smem_etype[mi] & 15) == 1)
             return parse_string_member_init(base, mi, tail);
         errmsg = "配列メンバの初期化は { } か文字列で書きます";
         return -1;
@@ -2954,8 +2998,12 @@ int parse_kr_params(char *pnames, int *pinfo,
                     }
                     if (!expect_char(']', "引数の [ の後には ] が必要です"))
                         return 0;
+                    /* 要素の大きさは歩幅になるので
+                     * 残す (通常の引数と同じ。LP64 化)。
+                     * 要素自体がポインタのときだけ 8 */
+                    if (vpl >= 1)
+                        vbs = 8;
                     vpl++;
-                    vbs = 8;
                 }
             }
             /* 名前の並びと突き合わせる */
@@ -3490,10 +3538,70 @@ int sot_etype;
 int sot_plevel;
 int sot_struct;
 
+/* 整数昇格 (C17 6.3.1.1、LP64 化 2026-12-26):
+ * int より小さい整数型 (char / short と符号なし、
+ * enum は既に int 幅) は int へ昇格する。型タグは
+ * 大きさ + 符号なし16 + 幅確定32。印の無い 1 は
+ * 旧来の「1バイト (符号なし)」の見積もりで、同じく
+ * int へ。印の無い 8 はポインタ・構造体・void の
+ * 見積もりなのでそのまま返す */
+int promote_etype(int et) {
+    if (et & 64)
+        return et;
+    if ((et & 15) < 4)
+        return 4 + 32;
+    return et;
+}
+
+/* 通常の算術変換 (C17 6.3.1.8) の共通型。両辺を
+ * 昇格させてから、LP64 の順位で寄せる:
+ * unsigned long > long > unsigned int > int。
+ * long は unsigned int の全値を表せるので、
+ * long と unsigned int では long が勝つ。
+ * 印の無い 8 (ポインタ等の見積もり) が混ざれば
+ * 8 のまま (ポインタ演算は生成側で別扱い) */
+int common_etype(int l, int r) {
+    if ((l & 64) || (r & 64))
+        return 8 + 64;
+    l = promote_etype(l);
+    r = promote_etype(r);
+    if (!(l & 32) || !(r & 32))
+        return 8;
+    if ((l & 15) == 8 || (r & 15) == 8) {
+        if (((l & 15) == 8 && (l & 16)) ||
+            ((r & 15) == 8 && (r & 16)))
+            return 8 + 16 + 32;
+        return 8 + 32;
+    }
+    if ((l & 16) || (r & 16))
+        return 4 + 16 + 32;
+    return 4 + 32;
+}
+
+/* 定数値を型タグの正規形へ切り詰める。生成側の
+ * emit_canon と同じ意味で、eval_const が使う */
+long canon_const(long v, int et) {
+    int bs = et & 15;
+    if (!(et & 32) || bs >= 8)
+        return v;
+    int sh = 64 - bs * 8;
+    v = v << sh;
+    if (et & 16)
+        return (long)((unsigned long)v >> sh);
+    return v >> sh;
+}
+
 int size_type_of(int node) {
     int k = node_kind[node];
-    if (k == NODE_NUM || k == NODE_SYSCALL3) {
-        sot_etype = 8; sot_plevel = 0; sot_struct = -1;
+    if (k == NODE_NUM) {
+        /* リテラルの型タグ (LP64 化)。無いものは int */
+        sot_etype = node_etype[node] ?
+            node_etype[node] : 4 + 32;
+        sot_plevel = 0; sot_struct = -1;
+        return 1;
+    }
+    if (k == NODE_SYSCALL3) {
+        sot_etype = 8 + 32; sot_plevel = 0; sot_struct = -1;
         return 1;
     }
     if (k == NODE_NUMFP) {
@@ -3503,7 +3611,7 @@ int size_type_of(int node) {
     if (k == NODE_STR) {
         /* 文字列は char へのポインタとして扱う
          * (大きさそのものは expr_size の特別扱い) */
-        sot_etype = 1; sot_plevel = 1; sot_struct = -1;
+        sot_etype = 1 + 16 + 32; sot_plevel = 1; sot_struct = -1;
         return 1;
     }
     if (k == NODE_VAR) {
@@ -3578,7 +3686,7 @@ int size_type_of(int node) {
         if (node_kind[o] == NODE_NUM) {
             /* 絶対アドレス読みは1バイト
              * (生成の deref_etype の約束) */
-            sot_etype = 1; sot_plevel = 0; sot_struct = -1;
+            sot_etype = 1 + 16 + 32; sot_plevel = 0; sot_struct = -1;
             return 1;
         }
         if (!size_type_of(o))
@@ -3604,16 +3712,14 @@ int size_type_of(int node) {
             return 0;
         ret = sot_etype; rpl = sot_plevel; rst = sot_struct;
         if (lpl > 0 && rpl > 0) {
-            /* ポインタ同士の差は整数 */
-            sot_etype = 8; sot_plevel = 0; sot_struct = -1;
+            /* ポインタ同士の差は ptrdiff_t (long) */
+            sot_etype = 8 + 32; sot_plevel = 0; sot_struct = -1;
         } else if (lpl > 0) {
             sot_etype = let; sot_plevel = lpl; sot_struct = lst;
         } else if (rpl > 0) {
             sot_etype = ret; sot_plevel = rpl; sot_struct = rst;
-        } else if ((let & 64) || (ret & 64)) {
-            sot_etype = 8 + 64; sot_plevel = 0; sot_struct = -1;
         } else {
-            sot_etype = (let & 32) ? let : (ret & 32) ? ret : 8;
+            sot_etype = common_etype(let, ret);
             sot_plevel = 0; sot_struct = -1;
         }
         return 1;
@@ -3627,32 +3733,29 @@ int size_type_of(int node) {
         if (!size_type_of(node_rhs[node]))
             return 0;
         ret = sot_etype;
-        if ((let & 64) || (ret & 64))
-            sot_etype = 8 + 64;
-        else
-            sot_etype = (let & 32) ? let : (ret & 32) ? ret : 8;
+        sot_etype = common_etype(let, ret);
         sot_plevel = 0; sot_struct = -1;
         return 1;
     }
     if (k == NODE_SHL || k == NODE_SHR) {
         if (!size_type_of(node_lhs[node]))
             return 0;
-        if (sot_etype & 64)
-            sot_etype = 8 + 64;
-        else if (!(sot_etype & 32))
-            sot_etype = 8;
+        if (!(sot_etype & 64))
+            sot_etype = promote_etype(sot_etype);
         sot_plevel = 0; sot_struct = -1;
         return 1;
     }
     if (k == NODE_EQ || k == NODE_NE || k == NODE_LT ||
         k == NODE_GT || k == NODE_LE || k == NODE_GE ||
         k == NODE_LAND || k == NODE_LOR || k == NODE_NOT) {
-        sot_etype = 8; sot_plevel = 0; sot_struct = -1;
+        sot_etype = 4 + 32; sot_plevel = 0; sot_struct = -1;
         return 1;
     }
     if (k == NODE_NEG || k == NODE_BITNOT) {
         if (!size_type_of(node_lhs[node]))
             return 0;
+        if (!(sot_etype & 64))
+            sot_etype = promote_etype(sot_etype);
         sot_plevel = 0; sot_struct = -1;
         return 1;
     }
@@ -3688,10 +3791,7 @@ int size_type_of(int node) {
         if (!size_type_of(node_rhs[node]))
             return 0;
         eet = sot_etype; epl = sot_plevel; est = sot_struct;
-        if ((tet & 64) || (eet & 64))
-            sot_etype = 8 + 64;
-        else
-            sot_etype = (tet & 32) ? tet : (eet & 32) ? eet : 8;
+        sot_etype = common_etype(tet, eet);
         if (tpl == epl) {
             sot_plevel = tpl;
             sot_struct = (tst == est) ? tst : -1;

@@ -6,6 +6,26 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.23.0 (2026-12-26)
+
+LP64 化への追随 (iwac 0.2.0 と対。
+設計は doc/int-width-design.md):
+
+- limits.h: plain char は符号なし
+  (RISC-V ABI) なので CHAR_MAX 255 /
+  CHAR_MIN 0。LONG_MAX / LONG_MIN の
+  式を 1L 始まりに直した (int が
+  4 バイトになり 1 << 62 が溢れるため)
+- mode_t / uid_t / gid_t / pid_t /
+  nlink_t 等の int 系の型は 4 バイトに、
+  struct stat の配置も LP64 の形になった。
+  カーネル境界の写し (kosaba_io.c の
+  stat_copy) は固定レイアウト読みのまま
+- printf の整数変換は引数の置き場を
+  読む形のまま (int は符号拡張、
+  unsigned int はゼロ拡張した正規形で
+  渡る)。man printf に明記
+
 ## 0.22.0 (2026-12-25)
 
 シグナルマスクを足した:

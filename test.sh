@@ -884,11 +884,17 @@ fi
 # --- 分割セルフホスト計画 段1: nori の大きさ整合チェック ---
 # 同じ名前の変数がオブジェクト間で違う大きさを持っていたら
 # リンクで止まること (配列には既にある検査の変数版。
-# doc/split-selfhost.md 段1)
+# doc/split-selfhost.md 段1)。
+# 変数は8バイト枠のスロット制でシンボルの大きさは
+# 枠数×8になる (doc/int-width-design.md 決定事項4)。
+# LP64 では struct { int a; int b; } (8バイト) と
+# struct { int a; } (4バイト) はどちらも1枠で区別
+# できないため、枠を跨ぐ大きさ (12バイトで2枠と
+# 4バイトで1枠) で確かめる
 if [ -x "$TMP/nori" ]; then
-    printf 'struct S { int a; int b; }; struct S g; int main() { g.a = 3; return g.a; }\n' > "$TMP/st1a.c"
+    printf 'struct S { int a; int b; int c; }; struct S g; int main() { g.a = 3; return g.a; }\n' > "$TMP/st1a.c"
     printf 'struct S { int a; }; struct S g; int geta() { return g.a; }\n' > "$TMP/st1b.c"
-    printf 'struct S { int a; int b; }; struct S g; int geta() { return g.a; }\n' > "$TMP/st1c.c"
+    printf 'struct S { int a; int b; int c; }; struct S g; int geta() { return g.a; }\n' > "$TMP/st1c.c"
     "$IWAC" --kosaba --elf "$TMP/st1a.c" > "$TMP/st1a.eo" || fail "段1: オブジェクト化 (a) に失敗"
     "$IWAC" --kosaba --elf "$TMP/st1b.c" > "$TMP/st1b.eo" || fail "段1: オブジェクト化 (b) に失敗"
     "$IWAC" --kosaba --elf "$TMP/st1c.c" > "$TMP/st1c.eo" || fail "段1: オブジェクト化 (c) に失敗"
@@ -1005,7 +1011,7 @@ echo "ok: v36: typedef の分割コンパイルが一括と一致"
 # --- v37: 構造体 ---
 # 定義とレイアウトは C 互換 (doc/struct.md)。sizeof は
 # gcc の値と一致するはず (Point 8、Flags 16、Rect 16)
-"$IWAC" --bare 'struct Point { int32 x; int32 y; }; struct Flags { char kind; uint32 mask; char name[8]; }; struct Rect { struct Point tl; struct Point br; }; int main() { putc(48 + sizeof(struct Point) - 8 + 1); putc(48 + (sizeof(struct Flags) == 16)); putc(48 + (sizeof(struct Rect) == 16)); putc(48 + (sizeof(char) == 1)); putc(48 + (sizeof(int) == 8)); return 0; }' > "$TMP/v37a.bin"
+"$IWAC" --bare 'struct Point { int32 x; int32 y; }; struct Flags { char kind; uint32 mask; char name[8]; }; struct Rect { struct Point tl; struct Point br; }; int main() { putc(48 + sizeof(struct Point) - 8 + 1); putc(48 + (sizeof(struct Flags) == 16)); putc(48 + (sizeof(struct Rect) == 16)); putc(48 + (sizeof(char) == 1)); putc(48 + (sizeof(int) == 4)); return 0; }' > "$TMP/v37a.bin"
 check_tail "$TMP/v37a.bin" 11111 "v37: sizeof が C と同じレイアウト"
 "$IWAC" --bare 'struct Point { int32 x; int32 y; }; struct Flags { char kind; uint32 mask; char name[8]; }; struct Point p; struct Flags f; int main() { p.x = 3; p.y = 4; putc(48 + p.x + p.y); f.kind = 65; f.mask = 0x12345678; f.name[2] = 122; putc(f.kind); putc(48 + (f.mask == 0x12345678)); putc(f.name[2]); return 0; }' > "$TMP/v37b.bin"
 check_tail "$TMP/v37b.bin" "7A1z" "v37: メンバの読み書き・配列メンバ・パディング"
@@ -1755,7 +1761,7 @@ int main() {
     Color c = pick(1);
     if (c != BLUE) ok = 0;
     switch (c) { case RED: ok = 0; break; case BLUE: break; default: ok = 0; }
-    if (sizeof(enum Color) != 8) ok = 0;
+    if (sizeof(enum Color) != 4) ok = 0;
     int cnt = 0;
     for (Color k = RED; k <= BLUE; k++) cnt++;
     if (cnt != 3) ok = 0;
@@ -1785,7 +1791,7 @@ union U pass(union U u) { return u; }
 int main() {
     int ok = 1;
     if (sizeof(union U) != 8) ok = 0;
-    if (sizeof(union W) != 16) ok = 0;
+    if (sizeof(union W) != 12) ok = 0;
     union U u;
     u.i = 65;
     if (u.c[0] != 'A' || u.i != 65) ok = 0;
@@ -1950,42 +1956,42 @@ int main() {
     int i = 3;
     int *p = &g;
     char *cp = "hello";
-    if (sizeof(g) != 8) ok = 0;
+    if (sizeof(g) != 4) ok = 0;
     if (sizeof(gc) != 1) ok = 0;
     if (sizeof(gs) != 2) ok = 0;
     if (sizeof(gu) != 4) ok = 0;
     if (sizeof(gd) != 8) ok = 0;
     if (sizeof(gp) != 8) ok = 0;
     if (sizeof(gpt) != 8) ok = 0;
-    if (sizeof(gb) != 32) ok = 0;
-    if (sizeof(*p) != 8) ok = 0;
+    if (sizeof(gb) != 24) ok = 0;
+    if (sizeof(*p) != 4) ok = 0;
     if (sizeof(*cp) != 1) ok = 0;
     if (sizeof(&g) != 8) ok = 0;
     if (sizeof(p + 1) != 8) ok = 0;
-    if (sizeof(*(p + 1)) != 8) ok = 0;
+    if (sizeof(*(p + 1)) != 4) ok = 0;
     if (sizeof(*getcp()) != 1) ok = 0;
-    if (sizeof(arr) != 80) ok = 0;
-    if (sizeof(arr[0]) != 8) ok = 0;
+    if (sizeof(arr) != 40) ok = 0;
+    if (sizeof(arr[0]) != 4) ok = 0;
     if (sizeof(cbuf) != 7) ok = 0;
-    if (sizeof(mat) != 96) ok = 0;
-    if (sizeof(mat[1]) != 32) ok = 0;
-    if (sizeof(mat[1][2]) != 8) ok = 0;
+    if (sizeof(mat) != 48) ok = 0;
+    if (sizeof(mat[1]) != 16) ok = 0;
+    if (sizeof(mat[1][2]) != 4) ok = 0;
     if (sizeof(sarr) != 10) ok = 0;
     if (sizeof(sarr[0]) != 2) ok = 0;
     if (sizeof(darr) != 24) ok = 0;
     if (sizeof(arr + 0) != 8) ok = 0;
-    if (sizeof(42) != 8) ok = 0;
-    if (sizeof('a') != 8) ok = 0;
+    if (sizeof(42) != 4) ok = 0;
+    if (sizeof('a') != 4) ok = 0;
     if (sizeof(1.5) != 8) ok = 0;
-    if (sizeof(gs + gs) != 2) ok = 0;
-    if (sizeof(gs + g) != 2) ok = 0;
+    if (sizeof(gs + gs) != 4) ok = 0;
+    if (sizeof(gs + g) != 4) ok = 0;
     if (sizeof(gd + 1) != 8) ok = 0;
-    if (sizeof(g == 1) != 8) ok = 0;
-    if (sizeof(-gs) != 2) ok = 0;
-    if (sizeof(gs << 1) != 2) ok = 0;
-    if (sizeof(i > 0 ? gs : gu) != 2) ok = 0;
+    if (sizeof(g == 1) != 4) ok = 0;
+    if (sizeof(-gs) != 4) ok = 0;
+    if (sizeof(gs << 1) != 4) ok = 0;
+    if (sizeof(i > 0 ? gs : gu) != 4) ok = 0;
     if (sizeof((int32)g) != 4) ok = 0;
-    if (sizeof(geti()) != 8) ok = 0;
+    if (sizeof(geti()) != 4) ok = 0;
     if (sizeof(getd()) != 8) ok = 0;
     if (sizeof(gets()) != 2) ok = 0;
     if (sizeof(getcp()) != 8) ok = 0;
@@ -1996,11 +2002,11 @@ int main() {
     if (sizeof(gb.p.x) != 4) ok = 0;
     if (sizeof("hello") != 6) ok = 0;
     if (sizeof("") != 1) ok = 0;
-    if (sizeof g != 8) ok = 0;
-    if (sizeof *p != 8) ok = 0;
-    if (sizeof arr[0] != 8) ok = 0;
+    if (sizeof g != 4) ok = 0;
+    if (sizeof *p != 4) ok = 0;
+    if (sizeof arr[0] != 4) ok = 0;
     i = 0;
-    if (sizeof(i++) != 8) ok = 0;
+    if (sizeof(i++) != 4) ok = 0;
     if (i != 0) ok = 0;
     putc(ok ? 'Y' : 'N');
     return 0;
@@ -2022,13 +2028,13 @@ int main() {
     BinOp fp = add;
     double d = 0.5;
     int i = 0;
-    if (sizeof(col) != 8) ok = 0;
+    if (sizeof(col) != 4) ok = 0;
     if (sizeof(u) != 8) ok = 0;
     if (sizeof(u.c) != 8) ok = 0;
     if (sizeof(fp) != 8) ok = 0;
-    if (sizeof(fp(1, 2)) != 8) ok = 0;
-    if (sizeof(buf2) != 64) ok = 0;
-    if (x != 64) ok = 0;
+    if (sizeof(fp(1, 2)) != 4) ok = 0;
+    if (sizeof(buf2) != 16) ok = 0;
+    if (x != 16) ok = 0;
     switch (sizeof(char)) { case 1: break; default: ok = 0; }
     if (sizeof(sizeof(buf2)) != 8) ok = 0;
     i = 0;
@@ -2663,7 +2669,7 @@ EOF
 n52=$(grep -c '^i ' "$TMP/v52b.asm")
 [ "$n52" -le 66 ] || fail "v52: 命令数が増えている ($n52、最適化前は 66)"
 ld52=$(grep -c '^i \(ld\|lw\) ' "$TMP/v52b.asm")
-[ "$ld52" -le 9 ] || fail "v52: peephole の転送が効いていない (ロード $ld52、最適化前は 12)"
+[ "$ld52" -le 10 ] || fail "v52: peephole の転送が効いていない (ロード $ld52、最適化前は 12。LP64 で int の読み書きが lw / sw になり 1 つ増えた)"
 echo "ok: v52: peephole が効いている (命令数 $n52、ロード $ld52)"
 # 入口のスタック住所の組 (auipc + addi sp) の保護
 # (2026-12-25、BDB段8 の CI で発覚): 2回目の生成で
@@ -2800,7 +2806,7 @@ c = 200;
 c = c + 100;
 if (c == 44) r = r + 1;
 w = 0 - 1;
-if ((w % 7) == 1) r = r + 1;
+if ((w % 7) == 3) r = r + 1;
 putc(65 + (r - 3));
 EOF
 "$IWAC" --bare "$TMP/v54b.c" > "$TMP/v54b.bin"
@@ -3355,7 +3361,8 @@ check_tail "$TMP/v58c.bin" "16384 1073741824 2147483647 -2147483648 1 115 16384 
 # --- v59: レジスタートレードオフ (設計は doc/reg-tradeoff.md) ---
 # 割り付けが 11 本満杯でも、帰納変数でない割り付けを
 # 外して歩くポインタが入ること (ポインタの前進
-# addi r r 0 8 が 1 か所出る。v58 では 0 か所) と、
+# addi r r 0 4 が 1 か所出る。v58 では 0 か所。
+# int 配列の歩幅は LP64 で 4) と、
 # 外した変数を含めて機能が不変なことを見る
 cat > "$TMP/v59a.c" <<'EOF'
 int g[16];
@@ -3392,7 +3399,7 @@ int hot(void) {
 }
 EOF
 "$IWAC" --kosaba --asari "$TMP/v59a.c" > "$TMP/v59a.txt"
-adv59=$(grep -cE '^i addi ([0-9]+) \1 0 8' "$TMP/v59a.txt" || true)
+adv59=$(grep -cE '^i addi ([0-9]+) \1 0 4' "$TMP/v59a.txt" || true)
 if [ "$adv59" -eq 1 ]; then
     echo "ok: v59: 満杯でも歩くポインタが入る (前進が1か所)"
 else
@@ -3498,7 +3505,7 @@ int allhot(void) {
 }
 EOF
 "$IWAC" --kosaba --asari "$TMP/v59c.c" > "$TMP/v59c.txt"
-adv59c=$(grep -cE '^i addi ([0-9]+) \1 0 8' "$TMP/v59c.txt" || true)
+adv59c=$(grep -cE '^i addi ([0-9]+) \1 0 4' "$TMP/v59c.txt" || true)
 if [ "$adv59c" -eq 0 ]; then
     echo "ok: v59: 全員がループ内で熱いと明け渡しをしない"
 else
@@ -3595,7 +3602,8 @@ EOF
 "$IWAC" --bare "$TMP/v61a.c" > "$TMP/v61a.bin"
 check_tail "$TMP/v61a.bin" "1759" "v61: 直接更新の一式"
 # 直接更新の形が実際に出ていることを Asari
-# テキストで見る (addi rd, rd, 1 の形)
+# テキストで見る (int は LP64 で符号つき
+# 32 ビットなので addiw rd, rd, 1 の形)
 cat > "$TMP/v61b.c" <<'EOF'
 int f(int n) {
     int s = 0;
@@ -3610,9 +3618,9 @@ int f(int n) {
 }
 EOF
 "$IWAC" --kosaba --asari "$TMP/v61b.c" > "$TMP/v61b.txt"
-d61=$(grep -cE '^i addi ([0-9]+) \1 0 1' "$TMP/v61b.txt" || true)
+d61=$(grep -cE '^i addiw ([0-9]+) \1 0 1' "$TMP/v61b.txt" || true)
 if [ "$d61" -ge 2 ]; then
-    echo "ok: v61: 直接更新 (addi rd,rd,1) が出ている"
+    echo "ok: v61: 直接更新 (addiw rd,rd,1) が出ている"
 else
     echo "FAIL: v61: 直接更新が $d61 か所 (2以上の はず)"
     NG=1
@@ -3999,7 +4007,7 @@ check_tail "$TMP/constprop4.bin" 5633 "constprop: else / for 初期化での再�
 "$IWAC" --bare 'int main() { int32 a = 2147483647; putc(48 + (a + 1 < 0)); int32 x = 65536; putc(48 + (x * x == 0)); int32 s = 1; putc(48 + ((s << 31) < 0)); int32 z = 100000; putc(48 + (z * z == 1410065408)); return 0; }' > "$TMP/constprop5.bin"
 check_tail "$TMP/constprop5.bin" 1111 "constprop: int32 の折り返しを保つ"
 "$IWAC" --bare 'int main() { int16 h = 32767; putc(48 + (h + 1 < 0)); uint16 w = 65535; putc(48 + (w + 1 == 0)); unsigned char c = 255; putc(48 + (c + 1 == 0)); uint32 u = 2147483647; putc(48 + (u + u + 2 == 0)); uint64 q = 5; putc(48 + (q > -1)); return 0; }' > "$TMP/constprop6.bin"
-check_tail "$TMP/constprop6.bin" 11110 "constprop: 小さい幅と符号なしの型を保つ"
+check_tail "$TMP/constprop6.bin" 00010 "constprop: 小さい幅は int へ昇格し、符号なしの型を保つ"
 # インライン展開の複製でも型タグが付いて行くこと
 cat > "$TMP/constprop7.c" <<'EOF'
 int g(int y) {
@@ -4511,8 +4519,9 @@ echo "ok: v64: 各 TU が自分のファイル範囲 static を参照する"
 check_tail "$TMP/v64v.bin" 'V' "v64: volatile ポインタで UART の LSR をポーリング"
 
 # volatile: 局所変数がレジスタに保持されず、書き込みが
-# 毎回メモリへ出る (.ias の sd の数で見る。非 volatile の
-# 同じ形はレジスタ保持で sd がずっと少ない)
+# 毎回メモリへ出る (.ias の sw の数で見る。int は
+# LP64 で 4 バイト。非 volatile の同じ形は
+# レジスタ保持で sw がずっと少ない)
 cat > "$TMP/v64vol.c" <<'EOF'
 int f(void) { volatile int x; x = 0; x = x + 1; x = x + 1; x = x + 1; x = x + 1; x = x + 1; return x; }
 int main(void) { return f(); }
@@ -4523,10 +4532,10 @@ int main(void) { return f(); }
 EOF
 "$IWAC" --kosaba --asari "$TMP/v64vol.c" > "$TMP/v64vol.ias" || fail "v64: volatile 側の .ias 出力に失敗"
 "$IWAC" --kosaba --asari "$TMP/v64nov.c" > "$TMP/v64nov.ias" || fail "v64: 非 volatile 側の .ias 出力に失敗"
-vsd=$(grep -c '^i sd ' "$TMP/v64vol.ias")
-nsd=$(grep -c '^i sd ' "$TMP/v64nov.ias")
-[ "$vsd" -ge $((nsd + 4)) ] || fail "v64: volatile 局所の書き込みがメモリへ出ていない (sd $vsd vs $nsd)"
-echo "ok: v64: volatile 局所はレジスタに保持されない (sd $vsd vs $nsd)"
+vsd=$(grep -c '^i sw ' "$TMP/v64vol.ias")
+nsd=$(grep -c '^i sw ' "$TMP/v64nov.ias")
+[ "$vsd" -ge $((nsd + 4)) ] || fail "v64: volatile 局所の書き込みがメモリへ出ていない (sw $vsd vs $nsd)"
+echo "ok: v64: volatile 局所はレジスタに保持されない (sw $vsd vs $nsd)"
 
 # const: 宣言初期化と読みは通り、直接の書き込みはエラー
 "$IWAC" --bare 'const int x = 65; int main() { putc(x); return 0; }' > "$TMP/v64c.bin"
@@ -4741,7 +4750,7 @@ struct G { uint32 a: 30; uint32 b: 2; };
 struct H { char a: 3; long big: 40; unsigned c: 4; };
 union  U { uint32 a: 5; char c; long l; };
 int main() {
-    putc(48 + (sizeof(struct E) == 16));
+    putc(48 + (sizeof(struct E) == 8));
     putc(48 + (sizeof(struct F) == 8));
     putc(48 + (sizeof(struct G) == 4));
     putc(48 + (sizeof(struct H) == 24));
@@ -5728,8 +5737,8 @@ int fstat(int fd, void *sb) {
     long cur;
     long end;
     mode = (int *)((char *)sb + 16);
-    size = (long *)((char *)sb + 56);
-    blk = (long *)((char *)sb + 88);
+    size = (long *)((char *)sb + 40);  /* st_size (LP64 配置) */
+    blk = (long *)((char *)sb + 72);  /* st_blksize (LP64 配置) */
     *blk = 512;
     cur = lseek(fd, 0, 1);
     if (cur < 0) {
@@ -9186,7 +9195,7 @@ check_error 'typedef const int x; typedef int x; int main(void) { return 0; }' "
 # Berkeley DB 1.85 の次の壁 (doc/bdb-probe.md)。
 # typedef enum { ... } 名前; と、タグ付きの
 # typedef enum タグ { ... } 名前; を受ける。
-# 中身は int と同じ扱い (大きさ 8、列挙子の値は
+# 中身は int と同じ扱い (大きさ 4、列挙子の値は
 # 符号つき 32 ビットの範囲)。匿名 enum は定義の
 # たびに別の型になる (匿名 struct と同じ)。
 # 旧ビルドでは typedef の後には型が必要です、で落ちる
@@ -9208,7 +9217,7 @@ int main(void) {
     h.t = DB_RECNO; h.n = 68;
     putc(h.t == 2 ? h.n : 88);
     putc(pick(DB_BTREE) == 0 ? 69 : 88);
-    putc(sizeof(DBTYPE) == 8 && K_C == 68 ? 70 : 88);
+    putc(sizeof(DBTYPE) == 4 && K_C == 68 ? 70 : 88);
     return 0;
 }
 EOF
@@ -9436,7 +9445,7 @@ int main(void) {
     putc(sm.in.x + sm.x == 23 ? 78 : 88);
     putc(o2.in.y == 2 && o2.arr[2].a == 6 && o2.v == 8 ? 79 : 88);
     putc(sizeof(BKT) == 40 ? 80 : 88);
-    putc(sizeof(struct outer) == 80 ? 81 : 88);
+    putc(sizeof(struct outer) == 40 ? 81 : 88);
     putc(sizeof(MPOOL) == 96 ? 82 : 88);
     return 0;
 }
@@ -10184,11 +10193,10 @@ if "$IWAC" --bare 'struct E{int x;int y;}; struct H{struct E *dir;}; int main(vo
 fi
 echo "ok: BDB段11: 構造体の要素への増減はエラー"
 
-# --- int幅段0: 物差し (設計は doc/int-width-design.md) ---
-# LP64 化 (short 2 / int 4 / enum 4) の前に、現行の
-# 幅・配置・溢れを現行の期待値で固定する。段1・段2で
-# 期待値を LP64 の形へ書き換えるのが、この節の役目。
-# 各確認は A (現行どおり) / X (食い違い) を1文字出す
+# --- int幅段1+2: LP64 化 (設計は doc/int-width-design.md) ---
+# 段0の物差しの期待値を LP64 の形へ書き換え、昇格・
+# 通常の算術変換・キャスト・引数と戻り値の正規化を足す。
+# 各確認は A (期待どおり) / X (食い違い) を1文字出す
 cat > "$TMP/intwidth0.c" <<'EOF'
 enum E { E0, E1 };
 struct A { char c; int i; char d; };
@@ -10196,55 +10204,120 @@ struct B { char c; short s; char d; };
 struct C { char c; long l; };
 union U { char c[9]; int i; };
 struct BF { unsigned int a:3; unsigned int b:5; };
+struct M { short s; int i; char c; };
 int arr[3];
 short sarr[3];
+int gi = 2147483647;
+short gs = 32767;
 int f(int x) { return x + 1; }
+short g(long x) { return x; }
 int main(void) {
     struct A a;
+    struct M m;
     int i;
     unsigned int u;
     short s;
+    unsigned short us;
     char c;
+    signed char sc;
     long l;
-    /* sizeof: char だけ1、それ以外は全部8が現行 */
+    /* sizeof: LP64 (char 1 / short 2 / int 4 /
+       long・long long 8 / enum 4) */
     putc(sizeof(char) == 1 ? 65 : 88);
-    putc(sizeof(short) == 8 ? 65 : 88);
-    putc(sizeof(int) == 8 ? 65 : 88);
+    putc(sizeof(short) == 2 ? 65 : 88);
+    putc(sizeof(int) == 4 ? 65 : 88);
     putc(sizeof(long) == 8 ? 65 : 88);
     putc(sizeof(long long) == 8 ? 65 : 88);
-    putc(sizeof(unsigned int) == 8 ? 65 : 88);
-    putc(sizeof(unsigned short) == 8 ? 65 : 88);
+    putc(sizeof(unsigned int) == 4 ? 65 : 88);
+    putc(sizeof(unsigned short) == 2 ? 65 : 88);
     putc(sizeof(char *) == 8 ? 65 : 88);
-    putc(sizeof(enum E) == 8 ? 65 : 88);
+    putc(sizeof(enum E) == 4 ? 65 : 88);
     putc(sizeof(double) == 8 ? 65 : 88);
-    /* 配置: LP64 では A 12 / B 6 / U 12 になる */
-    putc(sizeof(struct A) == 24 ? 65 : 88);
-    putc(sizeof(struct B) == 24 ? 65 : 88);
+    /* 配置: A 12 / B 6 / C 16 / U 12、配列と
+       ビットフィールドのユニットも幅どおり */
+    putc(sizeof(struct A) == 12 ? 65 : 88);
+    putc(sizeof(struct B) == 6 ? 65 : 88);
     putc(sizeof(struct C) == 16 ? 65 : 88);
-    putc(sizeof(union U) == 16 ? 65 : 88);
-    putc(sizeof(arr) == 24 ? 65 : 88);
-    putc(sizeof(sarr) == 24 ? 65 : 88);
-    putc(sizeof(struct BF) == 8 ? 65 : 88);
-    putc((char *)&a.i - (char *)&a == 8 ? 65 : 88);
-    /* 溢れ: 現行はどれも溢れない */
+    putc(sizeof(union U) == 12 ? 65 : 88);
+    putc(sizeof(arr) == 12 ? 65 : 88);
+    putc(sizeof(sarr) == 6 ? 65 : 88);
+    putc(sizeof(struct BF) == 4 ? 65 : 88);
+    putc((char *)&a.i - (char *)&a == 4 ? 65 : 88);
+    /* 溢れ: int は4バイトで溢れ、unsigned int は
+       2^32 で回る。short は int へ昇格してから
+       演算するので式の中では溢れない */
     i = 2147483647;
-    putc(i + 1 > 0 ? 65 : 88);
+    putc(i + 1 < 0 ? 65 : 88);
     u = 0xffffffffU;
-    putc(u + 1 > u ? 65 : 88);
+    putc(u + 1 == 0 ? 65 : 88);
     s = 32767;
     putc(s + 1 == 32768 ? 65 : 88);
-    /* char は符号なし (RISC-V の ABI どおり) */
+    s = s + 1;
+    putc(s < 0 ? 65 : 88);
+    us = 65535;
+    putc(us + 1 == 65536 ? 65 : 88);
+    /* char は符号なし (RISC-V の ABI どおり)、
+       signed char は符号つき */
     c = 255;
     putc(c == 255 ? 65 : 88);
-    /* キャストは現行、切り詰めない */
+    sc = 255;
+    putc(sc == -1 ? 65 : 88);
+    /* キャストは切り詰める */
     l = 0xffffffffL + 1;
-    putc((int)l == l ? 65 : 88);
-    /* 引数越しでも溢れない */
-    putc(f(2147483647) > 0 ? 65 : 88);
+    putc((int)l == 0 ? 65 : 88);
+    putc((short)65535 == -1 ? 65 : 88);
+    putc((unsigned char)511 == 255 ? 65 : 88);
+    /* 引数と戻り値は渡す側で正規化する */
+    putc(f(2147483647) < 0 ? 65 : 88);
+    putc(g(65535L) == -1 ? 65 : 88);
+    putc(f(0xffffffffL) == 0 ? 65 : 88);
+    /* 通常の算術変換: int と unsigned int では
+       unsigned int が勝ち、long と unsigned int
+       では long が勝つ */
+    i = -1;
+    u = 1;
+    putc(i < u ? 88 : 65);
+    putc(i == 0xffffffffU ? 65 : 88);
+    l = -1;
+    putc(l < u ? 65 : 88);
+    putc(sizeof(i + u) == 4 ? 65 : 88);
+    putc(sizeof(l + u) == 8 ? 65 : 88);
+    putc(sizeof(s + s) == 4 ? 65 : 88);
+    /* リテラルの型 */
+    putc(sizeof(1) == 4 ? 65 : 88);
+    putc(sizeof(1U) == 4 ? 65 : 88);
+    putc(sizeof(1L) == 8 ? 65 : 88);
+    putc(sizeof(0xffffffff) == 4 ? 65 : 88);
+    putc(0xffffffff > 2147483647 ? 65 : 88);
+    putc(-1 < 0xffffffff ? 88 : 65);
+    /* 配置の実体: メンバ同士が隣を壊さない */
+    m.s = -2;
+    m.i = 2147483647;
+    m.c = 65;
+    putc(m.s == -2 && m.i == 2147483647 && m.c == 65 ? 65 : 88);
+    arr[0] = -1;
+    arr[1] = 2147483647;
+    arr[2] = 65;
+    putc(arr[0] == -1 && arr[1] == 2147483647 && arr[2] == 65 ? 65 : 88);
+    sarr[0] = -1;
+    sarr[1] = 32767;
+    putc(sarr[0] == -1 && sarr[1] == 32767 ? 65 : 88);
+    /* グローバル初期値と複合代入 */
+    putc(gi == 2147483647 && gs == 32767 ? 65 : 88);
+    i = 2147483647;
+    i += 1;
+    putc(i < 0 ? 65 : 88);
+    u = 0xffffffffU;
+    u /= 2U;
+    putc(u == 2147483647U ? 65 : 88);
+    i = -16;
+    putc(i >> 2 == -4 ? 65 : 88);
+    u = 0xf0000000U;
+    putc(u >> 4 == 0x0f000000U ? 65 : 88);
     return 0;
 }
 EOF
-"$IWAC" --bare "$TMP/intwidth0.c" > "$TMP/intwidth0.bin" || fail "int幅段0: 物差しが訳せない"
-check_tail "$TMP/intwidth0.bin" AAAAAAAAAAAAAAAAAAAAAAAA "int幅段0: 現行の幅・配置・溢れの物差し"
+"$IWAC" --bare "$TMP/intwidth0.c" > "$TMP/intwidth0.bin" || fail "int幅段1+2: 物差しが訳せない"
+check_tail "$TMP/intwidth0.bin" AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "int幅段1+2: LP64 の幅・配置・溢れ・変換"
 
 echo "PASS"

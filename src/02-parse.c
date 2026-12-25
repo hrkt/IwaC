@@ -269,8 +269,9 @@ static void decl_init_clear(int node) {
  *                  それ以外は関数番号 (その関数のローカル)
  *   var_slot[i]  : 置き場所の番号。グローバルなら静的領域の
  *                  何個目か、ローカルならフレームの何枠目か
- *   var_bsize[i] : 宣言の型の基本の大きさ (char なら 1、
- *                  それ以外は 8)。ポインタの歩幅に使う (v23)
+ *   var_bsize[i] : 宣言の型の基本の大きさ (LP64 の幅。
+ *                  char 1 / short 2 / int 4 / long 8)。
+ *                  ポインタの歩幅に使う (v23)
  *   var_plevel[i]: 宣言のポインタ段数 (char ** なら 2)
  * スコープは関数単位: 解析中の関数 (parse_cur_func) の
  * ローカルと、グローバルだけが見える。他の関数のローカルは
@@ -351,8 +352,7 @@ int tdef_tid[64];      /* 型の同一性コード。typedef の
                              * 再定義 (C17 6.7.3、同じ型への
                              * 付け直しは可) の判定に使う。
                              * etype / bsize は iwac の内部
-                             * 表現 (short も int も 8 バイト)
-                             * なので、名目上の型で比べる:
+                             * 表現なので、名目上の型で比べる:
                              * 整数は名目幅 (char 1 / short 2 /
                              * int 4 / long 8) + 符号なし 16、
                              * double 72、void 90、
@@ -1255,6 +1255,9 @@ void skip_spaces(void) {
  * 失敗したら -1 を返し、理由を errmsg に置く。
  * 上限が 2047 なのは、この数が後で addi 命令の即値になり、
  * 即値が符号付き12ビット (正は 2047 まで) のため */
+int num_suffix_u;  /* 直近のリテラルの接尾辞 (LP64 化:
+                      * 型付け用。parse_number_node が読む) */
+int num_suffix_l;
 int parse_number_value(void) {
     if (!is_digit(*cur)) {
         errmsg = "数字が必要です";
@@ -1283,8 +1286,15 @@ int parse_number_value(void) {
         }
         cur++;
     }
-    while (*cur == 'u' || *cur == 'U' || *cur == 'l' || *cur == 'L')
+    num_suffix_u = 0;
+    num_suffix_l = 0;
+    while (*cur == 'u' || *cur == 'U' || *cur == 'l' || *cur == 'L') {
+        if (*cur == 'u' || *cur == 'U')
+            num_suffix_u = 1;
+        else
+            num_suffix_l++;
         cur++;
+    }
     return (int)value;
 }
 
@@ -1643,10 +1653,18 @@ static int parse_number_node(void) {
             }
             cur++;
         }
-        /* 接尾辞 (u / l の並び) は読み捨てる (v25) */
+        /* 接尾辞 (u / l の並び) は型付けに使う
+         * (LP64 化。v25 までは読み捨てていた) */
+        num_suffix_u = 0;
+        num_suffix_l = 0;
         while (*cur == 'u' || *cur == 'U' || *cur == 'l' ||
-               *cur == 'L')
+               *cur == 'L') {
+            if (*cur == 'u' || *cur == 'U')
+                num_suffix_u = 1;
+            else
+                num_suffix_l++;
             cur++;
+        }
         /* しまう前に、32ビットのパターンを int の
          * 符号付きの範囲 (-2^31 .. 2^31-1) に畳む。
          * キャスト任せにすると、GCC では負の数になる
@@ -1659,12 +1677,42 @@ static int parse_number_node(void) {
         long sval = (long)(unsigned int)value;
         if (sval >= 0x80000000)
             sval = sval - 0x80000000 - 0x80000000;
-        return new_node(NODE_NUM, (int)sval, 0, 0);
+        int nd = new_node(NODE_NUM, (int)sval, 0, 0);
+        if (nd >= 0) {
+            /* 16進リテラルの型 (C17 6.4.4.1):
+             * 接尾辞なしは int → unsigned int →
+             * long の順で収まる型。u は unsigned
+             * int、l は long、ul は unsigned long */
+            if (num_suffix_l >= 1)
+                node_etype[nd] = num_suffix_u ?
+                    8 + 16 + 32 : 8 + 32;
+            else if (num_suffix_u || value > 2147483647ul)
+                node_etype[nd] = 4 + 16 + 32;
+            else
+                node_etype[nd] = 4 + 32;
+        }
+        return nd;
     }
     int value = parse_number_value();
     if (value < 0)
         return -1;
-    return new_node(NODE_NUM, value, 0, 0);
+    {
+        int nd = new_node(NODE_NUM, value, 0, 0);
+        if (nd >= 0) {
+            /* 10進・8進リテラルの型: 接尾辞なしは
+             * int (上限が int の範囲のため)。
+             * u は unsigned int、l は long、
+             * ul は unsigned long */
+            if (num_suffix_l >= 1)
+                node_etype[nd] = num_suffix_u ?
+                    8 + 16 + 32 : 8 + 32;
+            else if (num_suffix_u)
+                node_etype[nd] = 4 + 16 + 32;
+            else
+                node_etype[nd] = 4 + 32;
+        }
+        return nd;
+    }
 }
 
 /* 文字列リテラルを読み、文字列テーブルに登録して、その
@@ -1997,7 +2045,11 @@ int parse_primary_node(void) {
             int sz = parse_sizeof_value();
             if (sz < 0)
                 return -1;
-            return new_node(NODE_NUM, sz, 0, 0);
+            int nd = new_node(NODE_NUM, sz, 0, 0);
+            if (nd >= 0)
+                /* sizeof の型は size_t (unsigned long) */
+                node_etype[nd] = 8 + 16 + 32;
+            return nd;
         }
         if (ident_is("syscall3")) {
             /* 組み込み syscall3(番号, a0, a1, a2) (v27):
@@ -3341,7 +3393,7 @@ int is_typedef_name(void) {
     return find_typedef(ident_buf, ident_len) >= 0;
 }
 
-int parse_type_bsize;   /* char を含めば 1、それ以外は 8 */
+int parse_type_bsize;   /* 型の大きさ (LP64 の幅、構造体はその大きさ) */
 int parse_type_fsig;    /* 型そのものが関数ポインタなら
                                 * その署名番号 + 1 (v44、0 = なし) */
 int parse_type_tid;     /* 型の同一性コード (名簿の
@@ -3476,8 +3528,8 @@ int parse_type(void) {
         return 1;
     }
     if (ident_is("enum")) {
-        /* enum タグ (v47): 中身は int と同じ。タグ表に
-         * あることだけ確かめ、型タグ 8・大きさ 8 で
+        /* enum タグ (v47): 中身は int と同じ4バイト。タグ表に
+         * あることだけ確かめ、型タグ 4+32・大きさ 4 で
          * 返す。ポインタ段数は後ろの * で数える。
          * 定義つき (enum { ... } 名前; と
          * enum タグ { ... } 名前;) も型として受ける
@@ -3517,8 +3569,11 @@ int parse_type(void) {
             skip_spaces();
         }
         parse_type_struct = -1;
-        parse_type_etype = 8;
-        parse_type_bsize = 8;
+        /* enum は int と同じ4バイト (LP64 化の
+         * 決定事項1。列挙子は符号つき32ビット
+         * 範囲に限る現行の割り切りで収まる) */
+        parse_type_etype = 4 + 32;
+        parse_type_bsize = 4;
         parse_type_plevel = stars;
         parse_type_tid = TID_ENUM_BASE + tg;
             parse_type_decl_stars = stars;
@@ -3559,6 +3614,13 @@ int parse_type(void) {
                              * unsigned の印 (v54)。
                              * 型の言葉の並びのどこかに
                              * unsigned があれば拾う */
+    int sgn = ident_is("signed") || ident_is("__signed") ||
+              ident_is("__signed__");  /* signed の明示
+                             * (plain char と signed char の
+                             * 区別に使う。LP64 化) */
+    int nlong = ident_is("long") ? 1 : 0;  /* long の
+                             * 個数 (long と long long の
+                             * 同一性の区別、決定事項2) */
     int sized = sized_type_etype();  /* 幅つきの型 (v35) */
     int nw = nominal_width_word(0);  /* 名目幅 */
     int is_void = ident_is("void");
@@ -3584,6 +3646,11 @@ int parse_type(void) {
             has_char = 1;
         if (ident_is("unsigned"))
             uns = 1;
+        if (ident_is("signed") || ident_is("__signed") ||
+            ident_is("__signed__"))
+            sgn = 1;
+        if (ident_is("long"))
+            nlong++;
         nw = nominal_width_word(nw);
         int sk = sized_type_etype();
         if (sk)
@@ -3605,29 +3672,44 @@ int parse_type(void) {
         parse_type_bsize = 8;
         parse_type_tid = TID_DOUBLE;
     } else if (sized) {
-        /* 幅つきの型があれば、それが型そのもの */
+        /* 幅つきの型があれば、それが型そのもの。
+         * int64 / uint64 の同一性コードは専用の
+         * 41 / 57 にし、long (8 / 24) とも
+         * long long (9 / 25) とも付け直しを
+         * 受ける (判定は parse_typedef 側。
+         * libc の int64 と移植元の long long の
+         * 二重定義を通すため) */
         parse_type_etype = sized;
         parse_type_bsize = sized & 15;
-        parse_type_tid = (sized & 15) + (sized & 16);
+        if ((sized & 15) == 8)
+            parse_type_tid = 41 + (sized & 16);
+        else
+            parse_type_tid = (sized & 15) + (sized & 16);
     } else if (is_void) {
         parse_type_bsize = 8;
         parse_type_etype = 8;
         parse_type_tid = TID_VOID;
     } else {
-        parse_type_bsize = has_char ? 1 : 8;
-        parse_type_etype = parse_type_bsize;
-        if (uns)
-            /* unsigned の古典スペルは、幅つきの
-             * 符号なし型と同じ型タグにする (v54)。
-             * 大きさは従来の読み捨てモデルどおり
-             * (char だけ1バイト、それ以外は8バイト)
-             * で変えず、符号なしの印 (16) と幅確定の
-             * 印 (32) だけを立てる。これで比較・
-             * 除算・剰余・右シフトが符号なしになる */
-            parse_type_etype = parse_type_bsize + 16 + 32;
+        /* 古典スペルは名目幅どおりの大きさにする
+         * (LP64 化 2026-12-26、doc/int-width-design.md:
+         * char 1 / short 2 / int 4 / long・long long 8。
+         * 幅つき型と同じ型タグの符号化で、正規化と
+         * W 形式がそのまま効く。plain char は現行
+         * ターゲット RISC-V の ABI どおり符号なし、
+         * signed char は符号つきで区別する。
+         * 同一性コード (tid) では char と signed char
+         * を区別しない従来の割り切りを保つ (先に
+         * 登録された表現が残る) */
         if (nw == 0)
             nw = 4;  /* unsigned / signed だけの形 */
-        parse_type_tid = nw + (uns ? 16 : 0);
+        parse_type_bsize = nw;
+        parse_type_etype = nw + 32;
+        if (uns || (has_char && !sgn))
+            parse_type_etype += 16;
+        if (nlong >= 2)
+            parse_type_tid = 9 + (uns ? 16 : 0);
+        else
+            parse_type_tid = nw + (uns ? 16 : 0);
     }
     parse_type_plevel = stars;
             parse_type_decl_stars = stars;
@@ -3655,12 +3737,12 @@ int parse_type(void) {
  *     char / short を int に、float を double に
  *     昇格して渡し (C17 6.5.2.2 の既定の引数
  *     昇格)、定義側は昇格後の値を宣言の型へ
- *     変換して受け取る。iwac は plain な
- *     char / short / int が全部8バイトの値で、
- *     float 型自体がまだ無く double だけのため、
- *     この昇格は現行の表現では何もしない
- *     (呼び出し側も定義側も8バイトのまま)。
- *     型の幅を入れる将来の変更と衝突しないよう、
+ *     変換して受け取る。iwac は LP64
+ *     (char 1 / short 2 / int 4 バイト) で、
+ *     引数は渡す側で宣言の型の正規形に揃えて
+ *     渡すため、char / short 引数も定義側では
+ *     宣言の型の値として受け取れる。float 型
+ *     自体がまだ無く double だけである。
  *     意味はここと man に明記し、char / short /
  *     double 引数の受け渡しをテストで固定する。
  * 成功したら 1、失敗したら 0。関数は本体を読む前に名簿へ
@@ -3868,8 +3950,14 @@ int parse_funcdef(void) {
                 }
                 if (!expect_char(']', "引数の [ の後には ] が必要です"))
                     return 0;
+                /* 要素の大きさは歩幅になるので残す
+                 * (int a[] は 4 バイト歩幅。LP64 化で
+                 * int が 8 バイトでなくなったため、
+                 * 一律 8 にすると添字がずれる)。
+                 * 要素自体がポインタのときだけ 8 */
+                if (ppl[np] >= 1)
+                    pbs[np] = 8;
                 ppl[np]++;
-                pbs[np] = 8;
             }
             np++;
             skip_spaces();

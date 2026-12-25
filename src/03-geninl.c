@@ -447,10 +447,9 @@ static int inl_add_var(int src, int ret_et, int ret_pl) {
         for (int j = 3; j < 32; j++)
             var_names[i * 32 + j] = 0;
         var_name_len[i] = 3;
-        if ((ret_et & 15) == 1)
-            var_bsize[i] = 1;
-        else
-            var_bsize[i] = 8;
+        /* 基本の大きさは戻り値の型の幅 (LP64 化。
+         * ポインタ返しでは指す先の歩幅になる) */
+        var_bsize[i] = (ret_et & 15) ? (ret_et & 15) : 8;
         var_etype[i] = ret_et;
         var_struct[i] = 0;
         var_plevel[i] = ret_pl;
@@ -889,10 +888,7 @@ int gen_inline_call(int node, int ie) {
         return 0;
     apply_patches(inl_patch_head[inl_depth], nasm);
     gen_load_var(REG_T1, inl_result[ie]);
-    /* 戻り値の正規化は通常の呼び出しと同じ */
-    if (sig_ret_plevel[func_sig[g]] == 0 &&
-        sig_ret_struct[func_sig[g]] == 0)
-        emit_canon(func_ret_etype[g]);
+    /* 戻り値変数は幅の読みで正規形になる */
     return 1;
 }
 

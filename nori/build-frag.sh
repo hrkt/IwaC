@@ -44,9 +44,12 @@
 #     代数的恒等式の簡約・定数伝播・帰納変数の
 #     除去がそろった時点で 03-gen.eo が 313,008
 #     バイトになり 304KB を超えたので 320KB へ)
-#   名前プール     64KB → 13KB (プリプロセッサ段0で
-#     実測 12,360 になり 12,288 を超えたため
-#     13,312 へ引き上げ。それ以前は実測 8,874、
+#   名前プール     64KB → 14KB (LP64 化で
+#     emit_convert_r 等が増え実測 13,351 に
+#     なり 13,312 を超えたため 14,336 へ。
+#     プリプロセッサ段0で実測 12,360 になり
+#     12,288 を超えたため 13,312 へ引き上げ。
+#     それ以前は実測 8,874、
 #     v58 で測定。以下は v55 時点の記録:
 #     実測 7,236、
 #     v55 で測定。v52 の 7,007 から、v53・v55 で
@@ -58,9 +61,10 @@
 #   配列初期値    256KB → 128B (断片プロファイルの
 #     仕事は iwac 自身のリンクで、初期値は現れない)
 #   afix の控え   1024 → 32 (実測 0 件)
-#   edata / eabs  256 → 80 / 32 (edata はオブジェクト
-#     ごとに数える初期値つき変数で、実測のピーク 67
-#     (v53 で OP が4つ増えた)。eabs は実測 0 件)
+#   edata / eabs  256 → 96 / 32 (edata はオブジェクト
+#     ごとに数える初期値つき変数で、実測のピークは
+#     LP64 化で OP_LB が増え 03-gen が 81 になった
+#     ため 80 から 96 へ。eabs は実測 0 件)
 # 狙いは静的データ 1MB 未満。最後に測り、以上なら
 # 失敗として止まる。
 #
@@ -134,14 +138,14 @@ apply nori.c 'nafix >= 1024' 'nafix >= 32' 1
 apply nori.c 'eabs_idx[256]' 'eabs_idx[32]' 1
 apply nori.c 'eabs_val[256]' 'eabs_val[32]' 1
 apply nori.c 'neabs < 256' 'neabs < 32' 2
-apply nori.c 'edata_off[256]' 'edata_off[80]' 1
-apply nori.c 'edata_sym[256]' 'edata_sym[80]' 1
-apply nori.c 'edata_val[256]' 'edata_val[80]' 1
-apply nori.c 'edata_hit[256]' 'edata_hit[80]' 1
-apply nori.c 'nedata >= 256' 'nedata >= 80' 1
+apply nori.c 'edata_off[256]' 'edata_off[96]' 1
+apply nori.c 'edata_sym[256]' 'edata_sym[96]' 1
+apply nori.c 'edata_val[256]' 'edata_val[96]' 1
+apply nori.c 'edata_hit[256]' 'edata_hit[96]' 1
+apply nori.c 'nedata >= 256' 'nedata >= 96' 1
 # 名前プール (文字列置き場はストリーミング化で消えた)
-apply nori.c 'name_pool[65536]' 'name_pool[13312]' 1
-apply nori.c 'name_used >= 65536' 'name_used >= 13312' 1
+apply nori.c 'name_pool[65536]' 'name_pool[14336]' 1
+apply nori.c 'name_used >= 65536' 'name_used >= 14336' 1
 
 # 標準の iwac (ホスト版) でオブジェクト一式を用意する
 cat ../src/0*.c > "$WORK/iwac_all.c"

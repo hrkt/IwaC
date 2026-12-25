@@ -163,6 +163,9 @@ int OP_SLLIW = 72;     /* slliw (v60): I 形式、opcode
                                * 0x1B、funct3 は 1 */
 int OP_SRAIW = 73;     /* sraiw (v60): funct3 は 5、
                                * 即値の上位に funct7 (0x20) */
+int OP_LB = 74;        /* lb (LP64 化): 1バイト読み
+                               * (符号拡張。signed char 用。
+                               * funct3 は 0) */
 
 /* 命令表の上限は 24576 (v39 で 40960 → 49152、
  * v44 で → 57344、v45 で → 59392 と増量し、
@@ -180,7 +183,7 @@ int OP_SRAIW = 73;     /* sraiw (v60): funct3 は 5、
  * 255 になって負数判定が効かない (2026-12-17、
  * ゲスト iwac が消したはずの命令を wfi として
  * 残し、生成物が fault して発覚)。op の実値
- * (最大 73) と重ならない 127 を使う */
+ * (最大 74) と重ならない 127 を使う */
 int OP_DELETED = 127;
 char *asm_op;
 char *asm_rd;
@@ -756,7 +759,7 @@ void emit_load_i64(int reg, long v);
  * 指す要素の大きさ (v23)。配列なら宣言で決めた要素の
  * 大きさ、ポインタなら「指す先の大きさ」: ポインタの
  * ポインタ (段数 2 以上) が指す先はポインタなので 8、
- * 段数 1 なら宣言の基本の大きさ (char* は 1、int* は 8) */
+ * 段数 1 なら宣言の基本の大きさ (char* は 1、int* は 4) */
 int elem_esize(int node) {
     if (node_kind[node] == NODE_PINDEX) {
         int var = node_val[node];
@@ -910,6 +913,8 @@ int deref_etype(int addr) {
  * 1バイトは lbu、それ以外は ld */
 int mem_load_op(int et) {
     if (et & 32) {
+        if ((et & 15) == 1)
+            return (et & 16) ? OP_LBU : OP_LB;
         if ((et & 15) == 2)
             return (et & 16) ? OP_LHU : OP_LH;
         if ((et & 15) == 4)
@@ -945,8 +950,7 @@ void emit_bf_extract(int mi) {
         asm_push(OP_SLLI, REG_T1, REG_T1, 0, sh);
     sh = 64 - bw;
     if (sh > 0) {
-        int uns = (smem_etype[mi] & 16) ||
-                  smem_etype[mi] == 1;
+        int uns = (smem_etype[mi] & 16) != 0;
         asm_push(uns ? OP_SRLI : OP_SRAI,
                  REG_T1, REG_T1, 0, sh);
     }
@@ -1041,6 +1045,33 @@ void emit_canon_r(int et, int reg) {
 
 void emit_canon(int et) {
     emit_canon_r(et, REG_T1);
+}
+
+/* 正規形の値を別の型の正規形へ変換する (LP64 化)。
+ * 値は型タグ src の正規形で reg に入っている前提。
+ * 変換が要るのは、切り詰めが起きる場合 (src が
+ * dst より幅広い)、同じ幅で符号が違う場合
+ * (int の -1 → unsigned int の 4294967295 等)、
+ * 符号つきの小さい型から符号なしの大きい型へ
+ * 広げる場合 (short の -1 → unsigned int) だけ。
+ * それ以外 (int → long、unsigned int → long、
+ * short → int 等) は正規形のまま値が一致するので
+ * 命令を出さない。毎回 emit_canon すると命令数が
+ * 膨れて上限に当たるため、この形にした */
+void emit_convert_r(int dst, int src, int reg) {
+    if (!(dst & 32) || (dst & 15) >= 8)
+        return;
+    if (!(src & 32)) {
+        /* 相手の幅が分からない (住所等) は切り詰める */
+        emit_canon_r(dst, reg);
+        return;
+    }
+    int db = dst & 15;
+    int sb = src & 15;
+    if (sb > db ||
+        (sb == db && ((dst ^ src) & 16)) ||
+        (sb < db && (dst & 16) && !(src & 16)))
+        emit_canon_r(dst, reg);
 }
 
 /* 結果の型が「符号つき・幅つき・32ビット」か (v60、
@@ -1399,12 +1430,16 @@ void type_node(int node) {
     }
     int et = 8;
     if (k == NODE_NUM && node_etype[node] != 0)
-        /* 定数伝播で変数から置き換えた数ノードは
-         * 変数の型タグを持つ (03c-regplan.c)。
-         * 演算の幅と符号がその型で決まるので、
-         * 従来の 8 に戻さない。素のリテラルは
-         * 型タグが 0 のままなので 8 になる */
+        /* 数ノードの型タグ: リテラルは解析時に
+         * 接尾辞と値で決めた型 (LP64 化)、定数
+         * 伝播で変数から置き換えたものは変数の
+         * 型タグを持つ (03c-regplan.c)。演算の
+         * 幅と符号がその型で決まる。型タグの
+         * 無い数 (列挙子・文字・sizeof 等の
+         * 合成) は int として扱う */
         et = node_etype[node];
+    else if (k == NODE_NUM)
+        et = 4 + 32;
     else if (k == NODE_NUMFP)
         et = 8 + 64;  /* 浮動小数点リテラルは double (v46) */
     else if (k == NODE_VAR)
@@ -1438,20 +1473,26 @@ void type_node(int node) {
         int r = node_etype[node_rhs[node]];
         /* どちらかが double なら double に揃える (v46。
          * 使えない演算の拒否は生成側の仕事) */
-        if ((l & 64) || (r & 64))
-            et = 8 + 64;
-        else
-            et = (l & 32) ? l : (r & 32) ? r : 8;
+        /* 通常の算術変換の共通型 (LP64 化)。
+         * ポインタが混ざる加減は生成側が住所
+         * として扱い、正規化を出さない */
+        et = common_etype(l, r);
     }
     else if (k == NODE_SHL || k == NODE_SHR) {
         int l = node_etype[node_lhs[node]];
         if (l & 64)
             et = 8 + 64;  /* 生成側でエラーにする (v46) */
         else
-            et = (l & 32) ? l : 8;
+            et = promote_etype(l);
     }
     else if (k == NODE_NEG || k == NODE_BITNOT)
-        et = node_etype[node_lhs[node]];
+        et = promote_etype(node_etype[node_lhs[node]]);
+    else if (k == NODE_EQ || k == NODE_NE ||
+             k == NODE_LT || k == NODE_GT ||
+             k == NODE_LE || k == NODE_GE ||
+             k == NODE_LAND || k == NODE_LOR ||
+             k == NODE_NOT)
+        et = 4 + 32;  /* 比較・論理の結果は int */
     else if (k == NODE_ASSIGN)
         et = var_value_etype(node_val[node]);
     else if (k == NODE_STORE)
@@ -1477,11 +1518,7 @@ void type_node(int node) {
     else if (k == NODE_COND) {
         int t = node_etype[node_val[node]];
         int e = node_etype[node_rhs[node]];
-        if ((t & 64) || (e & 64))
-            et = 8 + 64;  /* 枝のどちらかが double なら
-                           * double に揃える (v46) */
-        else
-            et = (t & 32) ? t : (e & 32) ? e : 8;
+        et = common_etype(t, e);
     }
     node_etype[node] = et;
 }
@@ -1758,7 +1795,8 @@ int gen_expr_dst(int node, int dst) {
             }
         } else if (k == NODE_BITNOT) {
             asm_push(OP_XORI, dst, dst, 0, -1);
-            emit_canon_r(node_etype[node], dst);
+            if (node_etype[node] & 16)
+                emit_canon_r(node_etype[node], dst);
         } else if (k == NODE_NOT) {
             asm_push(OP_SLTIU, dst, dst, 0, 1);
         } else {
@@ -1782,11 +1820,22 @@ int gen_expr_dst(int node, int dst) {
         int scratch = (dst == REG_T2) ? REG_T1 : REG_T2;
         gen_load_leaf(dst, node_lhs[node]);
         gen_load_leaf(scratch, node_rhs[node]);
+        /* 両辺を共通型の正規形に揃える (LP64 化。
+         * gen_binop_operands と同じ約束) */
+        if (k != NODE_SHL && k != NODE_SHR) {
+            int common = common_etype(
+                node_etype[node_lhs[node]],
+                node_etype[node_rhs[node]]);
+            emit_convert_r(common,
+                node_etype[node_lhs[node]], dst);
+            emit_convert_r(common,
+                node_etype[node_rhs[node]], scratch);
+        }
         int et = node_etype[node];
         int w32 = et_is_s32(et);
-        int ucmp =
-            (node_etype[node_lhs[node]] == (8 + 16 + 32)) ||
-            (node_etype[node_rhs[node]] == (8 + 16 + 32));
+        int ucmp = (common_etype(
+            node_etype[node_lhs[node]],
+            node_etype[node_rhs[node]]) & 16) != 0;
         int cmpop = ucmp ? OP_SLTU : OP_SLT;
         if (k == NODE_ADD) {
             asm_push(w32 ? OP_ADDW : OP_ADD,
@@ -1813,13 +1862,19 @@ int gen_expr_dst(int node, int dst) {
                      dst, dst, scratch, 0);
         } else if (k == NODE_AND) {
             asm_push(OP_AND, dst, dst, scratch, 0);
-            emit_canon_r(et, dst);
+            /* ビット演算は正規形同士なら結果も
+             * 正規形 (符号ビット同士の演算が
+             * 拡張と一致する) */
         } else if (k == NODE_OR) {
             asm_push(OP_OR, dst, dst, scratch, 0);
-            emit_canon_r(et, dst);
+            /* ビット演算は正規形同士なら結果も
+             * 正規形 (符号ビット同士の演算が
+             * 拡張と一致する) */
         } else if (k == NODE_XOR) {
             asm_push(OP_XOR, dst, dst, scratch, 0);
-            emit_canon_r(et, dst);
+            /* ビット演算は正規形同士なら結果も
+             * 正規形 (符号ビット同士の演算が
+             * 拡張と一致する) */
         } else if (k == NODE_SHL) {
             asm_push(w32 ? OP_SLLW : OP_SLL,
                      dst, dst, scratch, 0);
@@ -2140,13 +2195,9 @@ int gen_expr(int node) {
         }
         asm_push(OP_JAL, REG_RA, 0, 0, -(node_val[node] + 1));
         asm_push(OP_ADDI, REG_T1, REG_A0, 0, 0);
-        /* 戻り値の型が幅つきなら正規形に直す (v35)。
-         * ただしポインタを返す関数では値が住所なので
-         * 直さない (v49: 指す先が幅つきだと住所が
-         * 切り詰められていた) */
-        if (sig_ret_plevel[func_sig[node_val[node]]] == 0 &&
-            sig_ret_struct[func_sig[node_val[node]]] == 0)
-            emit_canon(func_ret_etype[node_val[node]]);
+        /* 戻り値は渡す側 (return 文) で正規形に
+         * 揃える約束 (LP64 化の決定事項3) なので、
+         * 受ける側では直さない */
         if (func_ret_etype[node_val[node]] & 64)
             /* double の戻り値 (v46): ビットを ft0 へ */
             asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);
@@ -2194,12 +2245,8 @@ int gen_expr(int node) {
         }
         asm_push(OP_JALR, REG_RA, REG_T1, 0, 0);
         asm_push(OP_ADDI, REG_T1, REG_A0, 0, 0);
-        /* 戻り値の型が幅つきなら正規形に直す。
-         * ポインタを返す場合は直さない (v49、
-         * 直接呼び出しの版と同じ) */
-        if (sig_ret_plevel[sig] == 0 &&
-            sig_ret_struct[sig] == 0)
-            emit_canon(sig_ret_etype[sig]);
+        /* 戻り値の正規化は渡す側の約束
+         * (直接呼び出しの版と同じ) */
         if (sig_ret_etype[sig] & 64)
             /* double の戻り値 (v46): ビットを ft0 へ */
             asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);
@@ -2299,7 +2346,9 @@ int gen_expr(int node) {
             emit_canon(dst);
             return 1;
         }
-        emit_canon(dst);
+        emit_convert_r(dst,
+            ptr_elem_size(node_lhs[node]) > 0 ? 8 : src,
+            REG_T1);
         return 1;
     }
     if (node_kind[node] == NODE_BITNOT) {
@@ -2311,7 +2360,8 @@ int gen_expr(int node) {
         if (!gen_expr(node_lhs[node]))
             return 0;
         asm_push(OP_XORI, REG_T1, REG_T1, 0, -1);
-        emit_canon(node_etype[node]);
+        if (node_etype[node] & 16)
+            emit_canon(node_etype[node]);
         return 1;
     }
     if (node_kind[node] == NODE_COND) {
@@ -2335,6 +2385,14 @@ int gen_expr(int node) {
             /* 枝の型が int で全体が double (v46):
              * 枝の値を double に揃える */
             emit_cvt_d(REG_FT0, REG_T1, node_etype[node_val[node]]);
+        else if (!(node_etype[node] & 64))
+            /* 枝の値を共通型の正規形に揃える
+             * (LP64 化: int の枝と unsigned int の
+             * 枝の混在等。ポインタは型タグ 8 で
+             * 正規化なし) */
+            emit_convert_r(node_etype[node],
+                ptr_elem_size(node_val[node]) > 0 ? 8 :
+                node_etype[node_val[node]], REG_T1);
         int e_jump = nasm;
         asm_push(OP_JAL, 0, 0, 0, 0);
         apply_patches(f_head, nasm);
@@ -2343,6 +2401,10 @@ int gen_expr(int node) {
         if ((node_etype[node] & 64) &&
             !(node_etype[node_rhs[node]] & 64))
             emit_cvt_d(REG_FT0, REG_T1, node_etype[node_rhs[node]]);
+        else if (!(node_etype[node] & 64))
+            emit_convert_r(node_etype[node],
+                ptr_elem_size(node_rhs[node]) > 0 ? 8 :
+                node_etype[node_rhs[node]], REG_T1);
         if (e_jump < cap_insts)
             asm_imm[e_jump] = nasm;
         return 1;
@@ -2596,8 +2658,8 @@ int gen_expr(int node) {
     /* 比較の符号 (v35): どちらかが uint64 なら
      * 符号なしで比べる。それ以外は正規形のおかげで
      * 符号付き比較がそのまま正しい */
-    int ucmp = (node_etype[node_lhs[node]] == (8 + 16 + 32)) ||
-               (node_etype[rhs] == (8 + 16 + 32));
+    int ucmp = (common_etype(node_etype[node_lhs[node]],
+                             node_etype[rhs]) & 16) != 0;
     int cmpop = ucmp ? OP_SLTU : OP_SLT;
     if (node_kind[node] == NODE_ADD) {
         /* 符号つき int32 は addw 1 命令 (v60) */
@@ -2635,14 +2697,9 @@ int gen_expr(int node) {
     else if (node_kind[node] == NODE_AND) {
         asm_push(OP_AND, REG_T1, REG_T1, REG_T2, 0);
         /* ビット演算は、正規形同士なら結果も正規形
-         * (符号ビット同士の演算が拡張と一致する)。
-         * 両辺とも符号つき int32 のときだけ正規化を
-         * 省く (v60)。数リテラルは 0 埋めで作られる
-         * ことがあり、その場合は従来どおり要る */
-        if (!(et_is_s32(node_etype[node]) &&
-              et_is_s32(node_etype[node_lhs[node]]) &&
-              et_is_s32(node_etype[node_rhs[node]])))
-            emit_canon(node_etype[node]);
+         * (符号ビット同士の演算が拡張と一致する。
+         * 両辺は canon_binop_operands が共通型へ
+         * 変換済み) */
     }
     else if (node_kind[node] == NODE_MUL) {
         int w32 = et_is_s32(node_etype[node]);
@@ -2681,17 +2738,9 @@ int gen_expr(int node) {
                  REG_T1, REG_T1, REG_T2, 0);
     else if (node_kind[node] == NODE_OR) {
         asm_push(OP_OR, REG_T1, REG_T1, REG_T2, 0);
-        if (!(et_is_s32(node_etype[node]) &&
-              et_is_s32(node_etype[node_lhs[node]]) &&
-              et_is_s32(node_etype[node_rhs[node]])))
-            emit_canon(node_etype[node]);
     }
     else if (node_kind[node] == NODE_XOR) {
         asm_push(OP_XOR, REG_T1, REG_T1, REG_T2, 0);
-        if (!(et_is_s32(node_etype[node]) &&
-              et_is_s32(node_etype[node_lhs[node]]) &&
-              et_is_s32(node_etype[node_rhs[node]])))
-            emit_canon(node_etype[node]);
     }
     else if (node_kind[node] == NODE_LT)
         /* slt: 左 (t1) < 右 (t2) なら 1 */
@@ -2789,6 +2838,32 @@ static int hold_reg(int i) {
     return REG_T6;
 }
 
+/* 両辺 (t1 / t2) を通常の算術変換の共通型の
+ * 正規形に揃える (LP64 化)。int の -1 と
+ * unsigned int の混在では、int 側をゼロ拡張した
+ * 形にしないと比較・除算・剰余が食い違う。
+ * シフトは左辺の昇格だけ。ポインタが絡む形は
+ * 住所なので触らない */
+static void canon_binop_operands(int node) {
+    int k = node_kind[node];
+    if (ptr_elem_size(node_lhs[node]) > 0 ||
+        ptr_elem_size(node_rhs[node]) > 0)
+        return;
+    if ((node_etype[node_lhs[node]] & 64) ||
+        (node_etype[node_rhs[node]] & 64))
+        return;
+    if (k == NODE_SHL || k == NODE_SHR)
+        /* 昇格 (char / short → int) は正規形の
+         * まま値が一致するので変換は要らない */
+        return;
+    int common = common_etype(node_etype[node_lhs[node]],
+                              node_etype[node_rhs[node]]);
+    emit_convert_r(common, node_etype[node_lhs[node]],
+                   REG_T1);
+    emit_convert_r(common, node_etype[node_rhs[node]],
+                   REG_T2);
+}
+
 int gen_binop_operands(int node) {
     if (!gen_expr(node_lhs[node]))
         return 0;
@@ -2796,6 +2871,7 @@ int gen_binop_operands(int node) {
     if (is_leaf(rhs)) {
         /* 右が葉: そのまま t2 に入れる */
         gen_load_leaf(REG_T2, rhs);
+        canon_binop_operands(node);
         return 1;
     }
     /* 右も式: 左の結果 (t1) を退避して右を計算し、
@@ -2813,6 +2889,7 @@ int gen_binop_operands(int node) {
             return 0;
         asm_push(OP_ADDI, REG_T2, REG_T1, 0, 0);
         asm_push(OP_ADDI, REG_T1, hr, 0, 0);
+        canon_binop_operands(node);
         return 1;
     }
     asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
@@ -2822,6 +2899,7 @@ int gen_binop_operands(int node) {
     asm_push(OP_ADDI, REG_T2, REG_T1, 0, 0);
     asm_push(OP_LD, REG_T1, REG_SP, 0, 0);
     asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
+    canon_binop_operands(node);
     return 1;
 }
 
@@ -2911,8 +2989,6 @@ static int gen_imm_binop(int node) {
                     return -1;
                 asm_push(OP_ANDI, REG_T1, REG_T1, 0,
                          (int)m);
-                if (!et_is_s32(node_etype[node]))
-                    emit_canon(node_etype[node]);
                 return 1;
             }
         }
@@ -2941,16 +3017,13 @@ static int gen_imm_binop(int node) {
         op = OP_ANDI; imm = (int)c;
         /* 即値の符号拡張と左辺の正規形の組み合わせで
          * 結果は常に正規形になる (v60) */
-        if (s32)
-            canon = 0;
+        canon = 0;
     } else if (k == NODE_OR && c <= 2047) {
         op = OP_ORI; imm = (int)c;
-        if (s32)
-            canon = 0;
+        canon = 0;
     } else if (k == NODE_XOR && c <= 2047) {
         op = OP_XORI; imm = (int)c;
-        if (s32)
-            canon = 0;
+        canon = 0;
     } else if (k == NODE_SHL && c <= 63) {
         if (s32 && c <= 31) {
             op = OP_SLLIW; canon = 0;
@@ -2966,8 +3039,9 @@ static int gen_imm_binop(int node) {
         }
         imm = (int)c; canon = 0;
     } else if (k == NODE_LT && c <= 2047) {
-        int ucmp = (node_etype[node_lhs[node]] == (8 + 16 + 32)) ||
-                   (node_etype[rhs] == (8 + 16 + 32));
+        int ucmp = (common_etype(
+            node_etype[node_lhs[node]],
+            node_etype[rhs]) & 16) != 0;
         op = ucmp ? OP_SLTIU : OP_SLTI;
         imm = (int)c; canon = 0;
     } else if (k == NODE_MUL && c == 0) {
@@ -2988,6 +3062,13 @@ static int gen_imm_binop(int node) {
     }
     if (!gen_expr(node_lhs[node]))
         return -1;
+    if (k == NODE_LT)
+        /* 左辺を共通型の正規形に揃える (LP64 化:
+         * int と unsigned の混在比較) */
+        emit_convert_r(common_etype(
+            node_etype[node_lhs[node]],
+            node_etype[rhs]),
+            node_etype[node_lhs[node]], REG_T1);
     if (mode == 1)
         asm_push(OP_ADDI, REG_T1, REG_ZERO, 0, 0);
     else if (mode == 0)
@@ -3024,14 +3105,25 @@ static int gen_call_args(int arg, int f, int sig) {
     int idx = call_args_idx;
     call_args_idx = idx - 1;
     int pet;
-    if (f >= 0 && func_has_body[f] && idx < func_nparams[f])
+    int ppl = 0;
+    if (f >= 0 && func_has_body[f] && idx < func_nparams[f]) {
         pet = var_etype[func_param_var[f * 8 + idx]];
-    else if (sig >= 0 && idx < sig_nparams[sig])
+        ppl = var_plevel[func_param_var[f * 8 + idx]];
+    } else if (sig >= 0 && idx < sig_nparams[sig]) {
         pet = sig_petype[sig * 8 + idx];
-    else
+        ppl = sig_pplevel[sig * 8 + idx];
+    } else
         pet = node_etype[arg];  /* 型が分からなければ変換なし */
     if (!gen_value_as(arg, pet))
         return 0;
+    if (ppl == 0 && !(pet & 64))
+        /* 渡す側で引数の型の正規形に揃える
+         * (LP64 化の決定事項3。RISC-V ABI の
+         * 符号拡張の約束。ポインタは住所なので
+         * 触らない) */
+        emit_convert_r(pet,
+            ptr_elem_size(arg) > 0 ? 8 :
+            node_etype[arg], REG_T1);
     /* 入れ子の呼び出しが call_args_idx を上書きした
      * 分を戻す (次の外側の引数の番号は idx - 1) */
     call_args_idx = idx - 1;
@@ -3817,6 +3909,11 @@ static int gen_push_args_b(int arg, int sig, int ai) {
      * double の引数はビットとして積む) */
     if (!gen_value_as(arg, sig_petype[sig * 8 + ai]))
         return 0;
+    if (sig_pplevel[sig * 8 + ai] == 0 &&
+        !(sig_petype[sig * 8 + ai] & 64))
+        emit_convert_r(sig_petype[sig * 8 + ai],
+            ptr_elem_size(arg) > 0 ? 8 :
+            node_etype[arg], REG_T1);
     if (sig_petype[sig * 8 + ai] & 64)
         asm_push(OP_FMV_X_D, REG_T1, REG_FT0, 0, 0);
     asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
@@ -3893,12 +3990,9 @@ int gen_b_call(int node, int mode) {
         rel += 16;
     asm_push(OP_ADDI, REG_SP, REG_SP, 0, rel);
     if (!has_sret) {
-        /* スカラの戻り値: a0 → t1 + 正規形 (A 方式と同じ。
-         * ポインタを返す場合は直さない (v49) */
+        /* スカラの戻り値: a0 → t1 (正規化は
+         * 渡す側の約束。A 方式と同じ) */
         asm_push(OP_ADDI, REG_T1, REG_A0, 0, 0);
-        if (sig_ret_plevel[sig] == 0 &&
-            sig_ret_struct[sig] == 0)
-            emit_canon(sig_ret_etype[sig]);
         if (sig_ret_etype[sig] & 64)
             /* double の戻り値 (v46): ビットを ft0 へ */
             asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);

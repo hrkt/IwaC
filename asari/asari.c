@@ -119,10 +119,11 @@ static int OP_SLLW = 70;
 static int OP_SRAW = 71;
 static int OP_SLLIW = 72;
 static int OP_SRAIW = 73;
+static int OP_LB = 74;
 
 /* op の名前 → 番号。名前の表は iwac 本体の
  * op_name (src/04-encode.c) と対になる */
-static char *op_names[80];  /* OP の最大 (73 = OP_SRAIW) + 余り */
+static char *op_names[80];  /* OP の最大 (74 = OP_LB) + 余り */
 static int op_inited;
 static void op_init(void) {
     op_names[OP_LUI] = "lui";
@@ -199,11 +200,12 @@ static void op_init(void) {
     op_names[OP_SRAW] = "sraw";
     op_names[OP_SLLIW] = "slliw";
     op_names[OP_SRAIW] = "sraiw";
+    op_names[OP_LB] = "lb";
     op_inited = 1;
 }
 
 static int op_lookup(char *name) {
-    for (int i = 0; i < 72; i++)
+    for (int i = 0; i < 80; i++)
         if (ds_streq(op_names[i], name))
             return i;
     return -1;
@@ -754,8 +756,9 @@ static long encode_inst(int i) {
     } else if (op == OP_SD) {
         w = ((imm >> 5) << 25) | (rs2 << 20) | (rs1 << 15) |
             (3 << 12) | ((imm & 31) << 7) | 0x23;
-    } else if (op == OP_LBU) {
-        w = (imm << 20) | (rs1 << 15) | (4 << 12) |
+    } else if (op == OP_LBU || op == OP_LB) {
+        long f3 = op == OP_LBU ? 4 : 0;
+        w = (imm << 20) | (rs1 << 15) | (f3 << 12) |
             (rd << 7) | 0x03;
     } else if (op == OP_LH || op == OP_LHU || op == OP_LW ||
                op == OP_LWU) {

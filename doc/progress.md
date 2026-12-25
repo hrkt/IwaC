@@ -4035,3 +4035,30 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   doc/int-width-design.md の
   「段0の洗い出し」に記録。
   段1以降は合図から
+- int 4バイト化 段1+段2+段3
+  (2026-12-26): 本人の「short と int は
+  まとめてやろう」で LP64 化を実装。
+  short 2 / int 4 / enum 4 バイト、
+  long と long long は同一性を区別、
+  plain char は RISC-V ABI どおり
+  符号なし (signed char と区別)、
+  整数昇格・通常の算術変換・リテラルの型・
+  キャストの切り詰め・構造体の詰め・
+  引数と戻り値の正規化を入れた。
+  段0の物差しは LP64 の期待値へ書き換え
+  51確認に拡張。libc 追随も含め
+  limits.h の CHAR_MAX 255 / CHAR_MIN 0、
+  LONG_MAX の 1L 化、struct stat の
+  LP64 配置。iwac 0.2.0 / libc 0.23.0。
+  変換の命令は emit_convert_r で
+  必要な場合だけ出し、命令数の膨れを
+  抑えた (03-gen 断片 25,682 命令、
+  cap_insts 26,112 の内側)。断片 TU の
+  ノード数 12,883 で cap_nodes は
+  13,312 へ。Berkeley DB 1.85 は
+  c89 / c17 とも 31/31 通過を維持し、
+  DB 72 / BTREEINFO 48 / HASHINFO 32 /
+  RECNOINFO 48 / DBT 16 と主要
+  オフセットが gcc (LP64) と一致。
+  残りはセルフホスト固定点と
+  KosabaOS 側ゲスト確認
