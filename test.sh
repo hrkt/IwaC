@@ -10320,4 +10320,80 @@ EOF
 "$IWAC" --bare "$TMP/intwidth0.c" > "$TMP/intwidth0.bin" || fail "int幅段1+2: 物差しが訳せない"
 check_tail "$TMP/intwidth0.bin" AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "int幅段1+2: LP64 の幅・配置・溢れ・変換"
 
+# ポインタ値の型タグ (段4セルフホストの回帰、
+# 2026-12-26): char *list[] の list[i] や char* を
+# 返す呼び出しの値は住所 (8バイト) で、基底の
+# char / int のタグではない。LP64 化で基底に
+# 幅確定の印が付いたため、三項演算子の変換で
+# 住所が切り詰められていた。旧コードでは
+# 切り詰めた住所を読んで落ちる
+cat > "$TMP/ptrwidth.c" <<'EOF'
+static char *list[2];
+static int *ilist[2];
+static char *grid[2][2];
+char *getp(void) { return list[1]; }
+char *via_va(int n, ...) {
+    char *ap;
+    char *p;
+    va_start(ap, n);
+    p = 1 ? va_arg(ap, char *) : list[0];
+    va_end(ap);
+    return p;
+}
+int main(void) {
+    char *p;
+    int *q;
+    char *r;
+    char *(*fp)(void);
+    int x;
+    list[0] = "A"; list[1] = "B";
+    grid[0][1] = "C";
+    x = 68;
+    ilist[0] = &x;
+    fp = getp;
+    p = list[0] ? list[0] : list[1];
+    putc(p[0]);
+    q = ilist[0] ? ilist[0] : ilist[0];
+    putc(*q);
+    r = 1 ? getp() : list[0];
+    putc(r[0]);
+    r = 1 ? fp() : list[0];
+    putc(r[0]);
+    r = 1 ? (char *)grid[0][1] : list[0];
+    putc(r[0]);
+    r = via_va(1, grid[0][1]);
+    putc(r[0]);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/ptrwidth.c" > "$TMP/ptrwidth.bin" || fail "int幅: ポインタ値の物差しが訳せない"
+check_tail "$TMP/ptrwidth.bin" ADBBCC "int幅: ポインタ値 (要素・戻り値・キャスト・va_arg) が切り詰められない"
+
+# 宣言だけの関数へポインタ要素を渡す形 (段4で
+# free(alloc_list[i]) が落ちた形そのもの)。
+# 本体が別 TU にあるため引数の型が呼び側で
+# 分からず、値の型タグで変換していた。住所を
+# 1バイト / 4バイトに切り詰める命令
+# (slli t1, t1, 56 / 32) が出ないことを見る
+cat > "$TMP/ptrwidth2.c" <<'EOF'
+static char *list[2];
+static int *ilist[2];
+char *getp(void);
+void sink(void *p);
+int main(void) {
+    sink(list[0]);
+    sink(ilist[0]);
+    sink(getp());
+    sink((char *)list[0]);
+    return 0;
+}
+EOF
+"$IWAC" --kosaba --elf "$TMP/ptrwidth2.c" > "$TMP/ptrwidth2.eo" || fail "int幅: 宣言だけの関数への受け渡しが訳せない"
+hex=$(od -An -tx4 -v "$TMP/ptrwidth2.eo" | tr -d ' \n')
+case "$hex" in
+    *03831313*|*02031313*)
+        fail "int幅: 宣言だけの関数へ渡す住所が切り詰められている" ;;
+esac
+echo "ok: int幅: 宣言だけの関数へ渡す住所が切り詰められない"
+
 echo "PASS"
