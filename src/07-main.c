@@ -247,7 +247,13 @@ int main(int argc, char **argv) {
      * (C89〜C17 で受けて警告、C23 でエラー)。
      * __STDC_VERSION__ はまだ足さない (既定で
      * 新しく見えるマクロが移植コードの条件分岐を
-     * 変えないかの確認が先、設計メモ未決事項 3) */
+     * 変えないかの確認が先、設計メモ未決事項 3)。
+     * -D名前 / -D名前=値 / -U名前 (プリプロセッサ
+     * 段3): コマンドラインでマクロを定義・取り消す。
+     * -I と同じく繰り返し書け、書いた順に効く
+     * (-D の後の -U で消える)。ここでは並びを
+     * 持つだけで、効かせるのは前処理の入口。
+     * 値なしの -D名前 は 1 (gcc 互換) */
     while (argc >= argi + 1) {
         char *a;
         char *dir;
@@ -261,6 +267,27 @@ int main(int argc, char **argv) {
             }
             std_version = sv;
             argi++;
+            continue;
+        }
+        if (a[0] == '-' && (a[1] == 'D' || a[1] == 'U')) {
+            char *spec;
+            if (a[2] != '\0') {
+                spec = a + 2;
+                argi++;
+            } else if (argc >= argi + 2) {
+                spec = argv[argi + 1];
+                argi += 2;
+            } else {
+                print_str(2, "iwac: -D / -U には名前が要ります\n");
+                return 1;
+            }
+            if (cmd_def_n >= 64) {
+                print_str(2, "iwac: -D / -U は 64 個までです\n");
+                return 1;
+            }
+            cmd_defs[cmd_def_n] = spec;
+            cmd_def_undef[cmd_def_n] = a[1] == 'U';
+            cmd_def_n++;
             continue;
         }
         if (a[0] != '-' || a[1] != 'I')
@@ -287,7 +314,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (argc < argi + 1) {
-        print_str(2, "usage: iwac <ファイル.c>   (KosabaOS 用の ELF を出す。例: iwac hello.c)\n       iwac <ファイル1.c> <ファイル2.c> ...   (複数ファイルはつないで読む)\n       iwac '<プログラム>'   (従来の形: 引数そのものをコンパイル)\n       iwac --bare <ファイル.c>   (ベアメタル用の生バイナリを出す)\n       iwac --asari <ファイル.c>   (Asari 形式 (命令列のテキスト) を出す\n       iwac --elf <ファイル.c>   (ELF オブジェクトを出す (複数ファイルは連結して1つに)\n       iwac --out <名前> <ファイル.c>   (OS 上の出力名を指定)\n       iwac --stats <ファイル.c>   (成功時に各表の使用量を標準エラーへ出す)\n       iwac --kosaba <ファイル.c>   (既定と同じ。互換のために残してある)\n       iwac -I <dir> <ファイル.c>   (#include の探索経路を足す。繰り返し可)\n       iwac -std=c17 <ファイル.c>   (入力の版の宣言。c89 / c90 / c99 / c11 / c17 / c23、既定 c17)\n");
+        print_str(2, "usage: iwac <ファイル.c>   (KosabaOS 用の ELF を出す。例: iwac hello.c)\n       iwac <ファイル1.c> <ファイル2.c> ...   (複数ファイルはつないで読む)\n       iwac '<プログラム>'   (従来の形: 引数そのものをコンパイル)\n       iwac --bare <ファイル.c>   (ベアメタル用の生バイナリを出す)\n       iwac --asari <ファイル.c>   (Asari 形式 (命令列のテキスト) を出す\n       iwac --elf <ファイル.c>   (ELF オブジェクトを出す (複数ファイルは連結して1つに)\n       iwac --out <名前> <ファイル.c>   (OS 上の出力名を指定)\n       iwac --stats <ファイル.c>   (成功時に各表の使用量を標準エラーへ出す)\n       iwac --kosaba <ファイル.c>   (既定と同じ。互換のために残してある)\n       iwac -I <dir> <ファイル.c>   (#include の探索経路を足す。繰り返し可)\n       iwac -std=c17 <ファイル.c>   (入力の版の宣言。c89 / c90 / c99 / c11 / c17 / c23、既定 c17)\n       iwac -D名前=値 <ファイル.c>   (マクロを定義する。-U名前 で取り消す。繰り返し可、書いた順に効く)\n");
         return 1;
     }
     if (target_kosaba)

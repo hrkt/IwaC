@@ -4,7 +4,7 @@
  * 前処理 (v13 で #define、v18 で条件付きコンパイル、
  * プリプロセッサ段0で式の #if / #elif / #undef / 名前63文字、
  * 段1で文字列化 # と連結 ##、段2で可変長マクロと
- * __VA_OPT__)
+ * __VA_OPT__、段3でコマンドラインの -D / -U)
  *
  * 行頭 (空白の後ろでもよい) の指令行を読み取り、マクロを
  * 展開した新しいソースを作る。parse は展開後のソース
@@ -52,6 +52,12 @@
  *     評価する (下の評価器)
  *   - 定義済みマクロ: __IWAC__ は常に、__KOSABA__ は
  *     --kosaba のときに、どちらも 1。#undef もできる
+ *   - -D名前 / -D名前=値 / -U名前 (段3): 定義済み
+ *     マクロの後、ソースの前に、書いた順に効かせる。
+ *     値なしは 1、関数マクロ形式 -D'F(x)=...' も受ける
+ *     (gcc 互換)。再定義は、コマンドライン側が絡む
+ *     場合だけ警告して置き換える (gcc 互換)。ソース
+ *     の中だけの違う定義の再定義は従来どおりエラー
  * #include (v51、設計は doc/include.md):
  *   - 行ループが #include に当たったら、ファイルを
  *     読んで同じ行ループを再帰で回し、出力をその場へ
@@ -81,7 +87,8 @@ static char *def_params;   /* cap_defs 行 x 8 引数 x 64 */
 static int *def_param_len; /* cap_defs 行 x 8 */
 static int *def_expanding; /* 再走査中の印 (自己参照を止める) */
 static int *def_alive;     /* 0 = #undef 済み、1 = 利用者、
-                            * 2 = 定義済みマクロ (段0) */
+                            * 2 = 定義済みマクロ (段0)、
+                            * 3 = コマンドライン -D (段3) */
 static char *macro_args;     /* 展開済み実引数。深さ16 x 引数8 x 512 */
 static int *macro_arg_len;   /* 深さ16 x 引数8 */
 static char *macro_raw;      /* 展開前 (raw) 実引数。文字列化と
@@ -92,7 +99,11 @@ static char *macro_sub;      /* 深さ16 x 4096 */
 int ndef;       /* 使った枠の数 (死んだ枠を含む) */
 int ndef_base;  /* 定義済みマクロの分 */
 int ndef_user;  /* 生きている利用者マクロの数 (上限と
-                 * --stats の defs はこの数。段0) */
+                 * --stats の defs はこの数。段0。
+                 * コマンドライン -D の分も数える) */
+static int def_cmd_mode;  /* 1 = コマンドライン -D を
+                           * 登録中 (段3)。再定義を
+                           * 警告して置き換える側になる */
 
 char *exp_buf;  /* cap_src バイト (v65) */
 static char *inc_arena;  /* cap_inc バイト (v65)。宣言は
@@ -488,7 +499,12 @@ static int def_body_check(char *text, int tlen, int nparams,
  * 同じ定義の再定義はそのまま 1 (複数ファイルの連結で
  * 同じヘッダが何度も入るため)。違う定義の再定義は
  * エラー (段0の決定。gcc は警告して置き換えるが、
- * 黙って意味が変わる形は取らない) */
+ * 黙って意味が変わる形は取らない)。ただしコマンド
+ * ライン -D が絡む再定義だけは gcc に寄せて警告して
+ * 置き換える (段3): -D 同士、-D が定義済みマクロを
+ * 上書き、ソースの #define が -D を上書き、の3形。
+ * ビルド側の指定をソースが上書きする移植コードの
+ * 形を受けるためで、警告は出す */
 static int add_define(char *name, int nlen, char *text, int tlen,
                       int nparams, char *pnames, int *plens,
                       int variadic) {
@@ -522,6 +538,27 @@ static int add_define(char *name, int nlen, char *text, int tlen,
         }
         if (same)
             return 1;
+        if (def_cmd_mode || def_alive[dup] == 3) {
+            /* コマンドライン -D が絡む再定義 (段3):
+             * gcc 互換で警告して置き換える */
+            warn_msg("マクロの再定義を受けました (前の定義を置き換えます)");
+            for (int k = 0; k < tlen; k++)
+                def_text[dup * 512 + k] = text[k];
+            def_text_len[dup] = tlen;
+            def_nparams[dup] = nparams;
+            def_variadic[dup] = variadic;
+            for (int k = 0; k < nparams; k++) {
+                for (int m = 0; m < plens[k]; m++)
+                    def_params[(dup * 8 + k) * 64 + m] =
+                        pnames[k * 64 + m];
+                def_param_len[dup * 8 + k] = plens[k];
+            }
+            def_expanding[dup] = 0;
+            if (def_alive[dup] == 2)
+                ndef_user++;
+            def_alive[dup] = def_cmd_mode ? 3 : 1;
+            return 1;
+        }
         errmsg = "#define の名前が重なっています";
         return 0;
     }
@@ -558,7 +595,7 @@ static int add_define(char *name, int nlen, char *text, int tlen,
         def_param_len[d * 8 + k] = plens[k];
     }
     def_expanding[d] = 0;
-    def_alive[d] = 1;
+    def_alive[d] = def_cmd_mode ? 3 : 1;
     ndef_user++;
     return 1;
 }
@@ -570,7 +607,7 @@ static void undef_define(char *name, int len) {
     int d = find_define(name, len);
     if (d < 0)
         return;
-    if (def_alive[d] == 1)
+    if (def_alive[d] == 1 || def_alive[d] == 3)
         ndef_user--;
     def_alive[d] = 0;
     def_expanding[d] = 0;
@@ -2596,6 +2633,142 @@ static int expand_text(char *src, char *dir, int depth) {
     return 1;
 }
 
+/* コマンドラインの -D / -U を書いた順に効かせる
+ * (段3)。-D名前 は 1、-D名前=値 は値を置き換えに、
+ * -D'F(x)=...' の関数マクロ形式 (可変長含む) も
+ * 受ける。-U名前 は取り消しで、定義されていない
+ * 名前でも何もしない (gcc 互換)。名前が識別子で
+ * ないものはエラー。置き換えの上限 (511文字) と
+ * 引数の上限 (8個) は #define と同じ */
+static int apply_cmd_defines(void) {
+    for (int i = 0; i < cmd_def_n; i++) {
+        char *s = cmd_defs[i];
+        int j = 0;
+        if (!is_ident_start(s[j])) {
+            errmsg = cmd_def_undef[i] ? "-U の名前が不正です"
+                                      : "-D の名前が不正です";
+            return 0;
+        }
+        while (is_ident_char(s[j]))
+            j++;
+        int nlen = j;
+        if (cmd_def_undef[i]) {
+            if (s[j] != '\0') {
+                errmsg = "-U の名前が不正です";
+                return 0;
+            }
+            undef_define(s, nlen);
+            continue;
+        }
+        if (pp_word_eq(s, 0, nlen, "__VA_ARGS__") ||
+            pp_word_eq(s, 0, nlen, "__VA_OPT__")) {
+            errmsg = "__VA_ARGS__ / __VA_OPT__ はマクロ名にできません";
+            return 0;
+        }
+        int nparams = -1;
+        int variadic = 0;
+        int plens[8];
+        if (s[j] == '(') {
+            nparams = 0;
+            j++;
+            for (;;) {
+                j = pp_skip_inline(s, j);
+                if (j < 0)
+                    return 0;
+                if (s[j] == ')') {
+                    j++;
+                    break;
+                }
+                if (nparams >= 8) {
+                    errmsg = "#define の引数が多すぎます";
+                    return 0;
+                }
+                if (s[j] == '.') {
+                    if (s[j + 1] != '.' || s[j + 2] != '.') {
+                        errmsg = "#define の引数は名前か ... で書きます";
+                        return 0;
+                    }
+                    j += 3;
+                    char *va = "__VA_ARGS__";
+                    for (int k = 0; k < 11; k++)
+                        pp_pnames[nparams * 64 + k] = va[k];
+                    plens[nparams] = 11;
+                    nparams++;
+                    variadic = 1;
+                    j = pp_skip_inline(s, j);
+                    if (j < 0)
+                        return 0;
+                    if (s[j] != ')') {
+                        errmsg = "... は #define の引数の最後に書きます";
+                        return 0;
+                    }
+                    j++;
+                    break;
+                }
+                if (!is_ident_start(s[j])) {
+                    errmsg = "#define の引数は名前で書きます";
+                    return 0;
+                }
+                int ps = j;
+                while (is_ident_char(s[j]))
+                    j++;
+                int plen = j - ps;
+                if (plen > 63) {
+                    errmsg = "#define の引数名が長すぎます";
+                    return 0;
+                }
+                if (pp_word_eq(s, ps, plen, "__VA_ARGS__") ||
+                    pp_word_eq(s, ps, plen, "__VA_OPT__")) {
+                    errmsg = "__VA_ARGS__ / __VA_OPT__ は引数名にできません";
+                    return 0;
+                }
+                for (int k = 0; k < plen; k++)
+                    pp_pnames[nparams * 64 + k] = s[ps + k];
+                plens[nparams] = plen;
+                nparams++;
+                j = pp_skip_inline(s, j);
+                if (j < 0)
+                    return 0;
+                if (s[j] == '.') {
+                    errmsg = "名前付き可変長マクロは対応していません";
+                    return 0;
+                }
+                if (s[j] == ',') {
+                    j++;
+                    continue;
+                }
+                if (s[j] == ')') {
+                    j++;
+                    break;
+                }
+                errmsg = "#define の引数は , か ) で区切ります";
+                return 0;
+            }
+        }
+        char *body;
+        int blen;
+        if (s[j] == '=') {
+            body = s + j + 1;
+            blen = 0;
+            while (body[blen] != '\0')
+                blen++;
+        } else if (s[j] == '\0') {
+            body = "1";
+            blen = 1;
+        } else {
+            errmsg = "-D の書き方が不正です (-D名前 か -D名前=値)";
+            return 0;
+        }
+        def_cmd_mode = 1;
+        int ok = add_define(s, nlen, body, blen, nparams,
+                            pp_pnames, plens, variadic);
+        def_cmd_mode = 0;
+        if (!ok)
+            return 0;
+    }
+    return 1;
+}
+
 /* 前処理の入口: 状態を用意し、定義済みマクロを登録
  * してから本体 (expand_text) を回す。dir は最初の
  * ファイルのあるディレクトリ (#include の解決用) */
@@ -2618,6 +2791,10 @@ int expand_defines(char *src, char *dir) {
     for (int i = 0; i < ndef; i++)
         def_alive[i] = 2;
     ndef_user = 0;
+    /* コマンドラインの -D / -U (段3)。定義済み
+     * マクロの後、ソースの前に書いた順に効かせる */
+    if (!apply_cmd_defines())
+        return 0;
     if (!expand_text(src, dir, 0))
         return 0;
     if (exp_failed) {

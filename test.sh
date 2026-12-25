@@ -9762,5 +9762,73 @@ EOF
 "$IWAC" --bare "$TMP/bdb_addr.c" > "$TMP/bdb_addr.bin" || fail "BDB段8: &メンバ[i] / for 更新部の *p++ が訳せない"
 check_tail "$TMP/bdb_addr.bin" ABC "BDB段8: &ポインタメンバ[i] と for 更新部の *p++ = ch"
 
+# --- プリプロセッサ段3: -D / -U オプション ---
+# 設計は doc/preproc-design.md。コマンドラインで
+# マクロを定義・取り消す。旧ビルドは -D を知らず
+# ファイル名として読んで落ちる
+# 基本形: 値なしは 1、値あり、関数マクロ形式、
+# 空の値、別引数の形 (-D 名前=値)
+cat > "$TMP/pp3a.c" <<'EOF'
+int main(void) {
+    putc(64 + FOO);
+    putc(BAR);
+    putc(FN(66));
+    putc(EMPTY 68);
+    putc(BAZ);
+    return 0;
+}
+EOF
+"$IWAC" --bare -DFOO -DBAR=66 -D'FN(x)=x+1' -DEMPTY= -D BAZ=69 "$TMP/pp3a.c" > "$TMP/pp3a.bin" || fail "pp段3: -D の基本形が訳せない"
+check_tail "$TMP/pp3a.bin" ABCDE "pp段3: -D 値なし=1・値・関数マクロ・空・別引数"
+# 順序どおりに効く: -D の後の -U で消え、
+# -U の後の -D で付く。-U は定義済みマクロにも効く
+cat > "$TMP/pp3b.c" <<'EOF'
+int main(void) {
+#ifdef A
+    putc(88);
+#else
+    putc(65);
+#endif
+#ifdef B
+    putc(66);
+#else
+    putc(88);
+#endif
+#ifdef __IWAC__
+    putc(88);
+#else
+    putc(67);
+#endif
+    return 0;
+}
+EOF
+"$IWAC" --bare -DA -UA -UB -DB -U__IWAC__ "$TMP/pp3b.c" > "$TMP/pp3b.bin" || fail "pp段3: -D / -U の順序が訳せない"
+check_tail "$TMP/pp3b.bin" ABC "pp段3: -D / -U は書いた順に効く"
+# 再定義: -D 同士と、ソースの #define が -D を
+# 上書きする形は、警告して置き換える (gcc 互換)
+cat > "$TMP/pp3c.c" <<'EOF'
+#define S 67
+int main(void) {
+    putc(R);
+    putc(S);
+    return 0;
+}
+EOF
+"$IWAC" --bare -DR=65 -DR=66 -DS=65 "$TMP/pp3c.c" > "$TMP/pp3c.bin" 2> "$TMP/pp3c.log" || fail "pp段3: 再定義が訳せない"
+check_tail "$TMP/pp3c.bin" BC "pp段3: -D が絡む再定義は置き換える"
+grep -q 'iwac: warning: マクロの再定義' "$TMP/pp3c.log" || fail "pp段3: 再定義の警告が出ていない"
+echo "ok: pp段3: 再定義の警告"
+# 名前が識別子でない -D / -U はエラーで出力が空
+if "$IWAC" --bare -D1FOO "$TMP/pp3a.c" > "$TMP/pp3d.bin" 2>/dev/null; then
+    fail "pp段3: -D1FOO が通ってしまった"
+fi
+if [ -s "$TMP/pp3d.bin" ]; then
+    fail "pp段3: -D1FOO で出力が出ている"
+fi
+if "$IWAC" --bare -UFOO=1 "$TMP/pp3a.c" > "$TMP/pp3e.bin" 2>/dev/null; then
+    fail "pp段3: -UFOO=1 が通ってしまった"
+fi
+echo "ok: pp段3: 不正な -D / -U はエラー"
+
 
 echo "PASS"
