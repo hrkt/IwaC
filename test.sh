@@ -5953,6 +5953,27 @@ int kosaba_sig_disposition(int sig, int mode) {
     mem_sig_mode[sig] = mode;
     return prev;
 }
+/* sig_mask の代わり: マスクを1つ持ち、
+ * how (0 追加 / 1 解除 / 2 置き換え /
+ * -1 問い合わせ) で更新して変更前を返す。
+ * SIGKILL (1<<9) と存在しない番号のビットは
+ * カーネルと同じく黙って落とす */
+static unsigned long long mem_sig_mask;
+long kosaba_sig_mask(int how,
+                     unsigned long long mask) {
+    unsigned long long prev;
+    mask &= (1ULL << 2) | (1ULL << 15);
+    prev = mem_sig_mask;
+    if (how == 0)
+        mem_sig_mask |= mask;
+    else if (how == 1)
+        mem_sig_mask &= ~mask;
+    else if (how == 2)
+        mem_sig_mask = mask;
+    else if (how != -1)
+        return -1;
+    return (long)prev;
+}
 int kosaba_kill(int pid, int sig) {
     char *msg;
     int i;
@@ -7093,10 +7114,86 @@ static int check_signal(void) {
     if (raise(1) != -1 || errno != EINVAL) bad++;
     return bad;
 }
+static int check_sigset(void) {
+    sigset_t set;
+    sigset_t oset;
+    int bad;
+    bad = 0;
+    /* 集合の操作 */
+    if (sigemptyset(&set) != 0) bad++;
+    if (sigismember(&set, SIGINT) != 0) bad++;
+    if (sigaddset(&set, SIGINT) != 0) bad++;
+    if (sigismember(&set, SIGINT) != 1) bad++;
+    if (sigismember(&set, SIGTERM) != 0) bad++;
+    if (sigdelset(&set, SIGINT) != 0) bad++;
+    if (sigismember(&set, SIGINT) != 0) bad++;
+    if (sigfillset(&set) != 0) bad++;
+    if (sigismember(&set, SIGINT) != 1) bad++;
+    if (sigismember(&set, SIGTERM) != 1) bad++;
+    if (sigaddset(&set, 0) != -1) bad++;
+    if (errno != EINVAL) bad++;
+    if (sigaddset(&set, NSIG) != -1) bad++;
+    if (sigismember(&set, -1) != -1) bad++;
+    /* マスクの変更と問い合わせ。初期値は空 */
+    if (sigprocmask(SIG_BLOCK, NULL, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 0) bad++;
+    if (sigemptyset(&set) != 0) bad++;
+    if (sigaddset(&set, SIGINT) != 0) bad++;
+    if (sigprocmask(SIG_BLOCK, &set, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 0) bad++;
+    if (sigprocmask(SIG_BLOCK, NULL, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 1) bad++;
+    if (sigismember(&oset, SIGTERM) != 0) bad++;
+    /* 追加で SIGTERM も止める */
+    if (sigemptyset(&set) != 0) bad++;
+    if (sigaddset(&set, SIGTERM) != 0) bad++;
+    if (sigprocmask(SIG_BLOCK, &set, NULL) != 0)
+        bad++;
+    if (sigprocmask(0, NULL, &oset) != 0) bad++;
+    if (sigismember(&oset, SIGINT) != 1) bad++;
+    if (sigismember(&oset, SIGTERM) != 1) bad++;
+    /* SIGINT だけ解除 */
+    if (sigemptyset(&set) != 0) bad++;
+    if (sigaddset(&set, SIGINT) != 0) bad++;
+    if (sigprocmask(SIG_UNBLOCK, &set, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 1) bad++;
+    if (sigprocmask(SIG_UNBLOCK, NULL, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 0) bad++;
+    if (sigismember(&oset, SIGTERM) != 1) bad++;
+    /* 全入りで置き換え。SIGKILL は止まらない */
+    if (sigfillset(&set) != 0) bad++;
+    if (sigprocmask(SIG_SETMASK, &set, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGTERM) != 1) bad++;
+    if (sigprocmask(SIG_SETMASK, NULL, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 1) bad++;
+    if (sigismember(&oset, SIGTERM) != 1) bad++;
+    if (sigismember(&oset, SIGKILL) != 0) bad++;
+    /* 空で置き換えて戻す (BDB の形) */
+    if (sigemptyset(&set) != 0) bad++;
+    if (sigprocmask(SIG_SETMASK, &set, NULL) != 0)
+        bad++;
+    if (sigprocmask(SIG_SETMASK, NULL, &oset) != 0)
+        bad++;
+    if (sigismember(&oset, SIGINT) != 0) bad++;
+    if (sigismember(&oset, SIGTERM) != 0) bad++;
+    /* 不正な how は EINVAL、問い合わせでは無視 */
+    if (sigprocmask(99, &set, NULL) != -1) bad++;
+    if (errno != EINVAL) bad++;
+    if (sigprocmask(99, NULL, &oset) != 0) bad++;
+    return bad;
+}
 int main(void) {
     char *argv[4];
     int bad;
     bad = check_signal();
+    bad += check_sigset();
     printf("signal bad=%d\n", bad);
     /* kill 本体は exit する。引数は memio が出す */
     argv[0] = "kill"; argv[1] = "-TERM"; argv[2] = "3";

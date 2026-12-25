@@ -1390,7 +1390,13 @@ void caps_apply(int preset) {
         cap_labels = 512;
         cap_arrs = 192; cap_arrpool = 49152; cap_fref = 1024;
         cap_fpbits = 1024; cap_econ = 256; cap_sl = 256;
-        cap_defs = 258; cap_strpool = 24576; cap_strs = 768;
+        /* cap_defs は sigprocmask 対応
+         * (2026-12-25) で signal.h に
+         * SIG_BLOCK 等が増え、tee の TU の
+         * #define が 256 を超えたので 290
+         * (使えるのは 288) へ (実測に合わせる
+         * v65 の流儀) */
+        cap_defs = 290; cap_strpool = 24576; cap_strs = 768;
         cap_insts = 24576; cap_relocs = 6144; cap_dfaddr = 1024; cap_inls = 288; cap_xloops = 256;
         cap_xptrs = 512; cap_xmods = 1024;
     }

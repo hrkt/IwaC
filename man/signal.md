@@ -98,6 +98,7 @@ POSIX の signal / kill の形に合わせた
   sig_take_pending (独自の口) で行う
 - kill の負数 (プロセスグループ) と
   0 (自グループ) は使えない (ESRCH)
-- sigaction、sigprocmask 等は無い
+- sigaction 等は無い。sigprocmask と
+  sigset_t 一式はある (man/sigprocmask.md)
 - sys_signame は "INT" / "KILL" / "TERM"
   だけ名前を持ち、他は NULL。NSIG は 16

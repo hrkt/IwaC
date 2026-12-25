@@ -3864,3 +3864,35 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
 - 土台は bdb-libc-names (ded1205)。
   マージ順序は bdb-libc-names が先、
   この branch が後
+
+## 2026-12-25 sigset_t / sigprocmask (libc 0.22.0)
+
+- libc に sigset_t、sigemptyset /
+  sigfillset / sigaddset / sigdelset /
+  sigismember、sigprocmask を実装。
+  実体はカーネルの sig_mask (syscall 85、
+  KosabaOS main 8c82219)。a0 は how
+  (0 追加 / 1 解除 / 2 置き換え /
+  -1 問い合わせ)、a1 はマスクのビット列
+  (ビット位置 = シグナル番号)、戻り値は
+  変更前のマスク。SIGKILL は止められない。
+  man/sigprocmask.md
+- SIG_BLOCK / SIG_UNBLOCK / SIG_SETMASK は
+  OpenBSD の値 (1 / 2 / 3) で、カーネルの
+  how へ libc/signal.c で写す。set が NULL
+  なら how によらず問い合わせのみ
+- その次の壁として出た mkstemp も実装
+  (libc/file.c、man/mkstemp.md)。O_EXCL の
+  原子性が無い割り切りを明記
+- signal.h の #define が増えて tee の TU が
+  std の cap_defs (256) を超えたので
+  290 (使えるのは 288) へ引き上げ、
+  man/iwac.md の上限も更新
+- BDB 再実測は -D__DBINTERFACE_PRIVATE
+  付きで通過 28/31 (26/31 から)。
+  詳細は doc/bdb-probe.md
+- 土台は preproc-d-option (d7d544f)。
+  マージ順序は bdb-libc-names、
+  preproc-d-option が先、この branch が後。
+  for 更新部対応 (for-update-assign) とは
+  独立で、後になった側が main を取り込む
