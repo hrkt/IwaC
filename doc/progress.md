@@ -4132,3 +4132,12 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   man/fileops.md、man/mkstemp.md 更新。
   BDB のリンク・実行の残りは mmap の
   ファイル共有・書き戻し等。
+- BDB段12 (2026-12-26): リンク・実行実測で
+  見つけた btree 誤訳 (配列メンバ + i + 1 の
+  2回目の歩幅が1バイト。size_type_of の decay
+  漏れ) とリンクの壁3件 (nori MAX_OBJ 128 /
+  MAX_SEQ 8192、extern 先行の関数ポインタ変数の
+  UND 化、nori の static 名の断片間衝突・誤結合)
+  を修正。回避策なし52断片でリンクし、ゲストで
+  hash / btree / recno ALL OK。詳細は
+  doc/bdb-probe.md「リンク・実行実測と段12」。

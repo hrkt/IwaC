@@ -30,10 +30,14 @@ int ds_streq(char *a, char *b);
 int ds_hexval(int c);
 
 /* ================= 大きさの約束 ================= */
-static int MAX_OBJ = 32;       /* オブジェクトの数 */
+static int MAX_OBJ = 128;      /* オブジェクトの数
+                                * (2026-12-26: BDB 1.85 の
+                                * 素直な分割 52 断片で 32 を
+                                * 超えたため 128 へ) */
 static int MAX_SYM = 4096;     /* 名前表 */
 static int MAX_AINIT = 262144; /* 配列の初期値の置き場 (v40) */
-static int MAX_SEQ = 4096;     /* 登録順の控え */
+static int MAX_SEQ = 8192;     /* 登録順の控え (同上:
+                                * 52 断片で宣言込み 4,890 件) */
 /* バイト列の置き場 (静的データとして持つ) */
 /* ストリーミング化 (doc/nori-streaming.md):
  * オブジェクトは2回読む。パスA はシンボルと
@@ -62,14 +66,14 @@ static int fail(char *msg) {
 
 /* ================= オブジェクトの控え ================= */
 static int nobj;
-static char *obj_path[32];     /* パスB で読み直すための名前 */
-static long obj_file_len[32];  /* パスA で読んだ長さ (照合用) */
-static long obj_text_off[32];  /* ファイルの中の .text の位置 */
-static int obj_code_len[32];
-static int obj_entry[32];      /* 入口の長さ。無ければ -1 */
-static long obj_str_foff[32];  /* ファイルの中の文字列節の位置 */
-static int obj_str_len[32];
-static int obj_str_final[32];  /* 配置後の文字列のずれ */
+static char *obj_path[128];     /* パスB で読み直すための名前 */
+static long obj_file_len[128];  /* パスA で読んだ長さ (照合用) */
+static long obj_text_off[128];  /* ファイルの中の .text の位置 */
+static int obj_code_len[128];
+static int obj_entry[128];      /* 入口の長さ。無ければ -1 */
+static long obj_str_foff[128];  /* ファイルの中の文字列節の位置 */
+static int obj_str_len[128];
+static int obj_str_final[128];  /* 配置後の文字列のずれ */
 
 /* ================= 名前表 =================
  * 種類: 0 = 未定 (参照だけ)、1 = 関数、2 = 変数、3 = 配列 */
@@ -95,6 +99,9 @@ static int sym_called[4096];   /* 強い呼び出し (call) の相手に
                                 * なったか。未定義の点検用 */
 static int sym_addref[4096];   /* 住所作り (addr) の相手に
                                 * なったか。未定義の点検用 */
+static int sym_priv_obj[4096]; /* ファイル範囲 static の
+                                * 持ち主オブジェクト。
+                                * 大域は -1 (2026-12-26) */
 static int ainit_used;         /* ainit_buf の使用量 */
 /* 関数ポインタ配列の初期値の穴埋め (v44):
  * .rela.iwac.arrays の記録。配置が決まってから
@@ -118,8 +125,24 @@ static int name_eq_at(int off, char *s) {
 }
 
 static int find_sym(char *name) {
+    /* 大域の検索は私用 sym を飛ばす。飛ばさないと
+     * 後から来た大域定義が先の static に合流して
+     * 「定義が二つ」になる (2026-12-26、BDB の
+     * hash.c static hdestroy と hsearch.c 大域
+     * hdestroy で発覚) */
     for (int i = 0; i < nsym; i++)
-        if (name_eq_at(sym_name[i], name))
+        if (sym_priv_obj[i] < 0 && name_eq_at(sym_name[i], name))
+            return i;
+    return -1;
+}
+
+/* 私用 sym を持ち主オブジェクトで引く (パスB 用)。
+ * 同名 static が複数断片にあっても、また大域と
+ * 同名でも、自分の断片のものだけを返す */
+static int find_sym_private(char *name, int obj) {
+    for (int i = 0; i < nsym; i++)
+        if (sym_priv_obj[i] == obj &&
+            name_eq_at(sym_name[i], name))
             return i;
     return -1;
 }
@@ -158,6 +181,7 @@ static int append_sym(char *name) {
     sym_ainit_len[s] = -1;
     sym_called[s] = 0;
     sym_addref[s] = 0;
+    sym_priv_obj[s] = -1;
     return s;
 }
 
@@ -171,8 +195,11 @@ static int new_sym(char *name) {
 /* ファイル範囲 static の sym (v64): 名前で引く
  * 大域名簿には入れず、常に追加する。参照は
  * オブジェクト内の再配置からだけ来る */
-static int new_sym_private(char *name) {
-    return append_sym(name);
+static int new_sym_private(char *name, int obj) {
+    int s = append_sym(name);
+    if (s >= 0)
+        sym_priv_obj[s] = obj;
+    return s;
 }
 
 static char *sym_str(int s) {
@@ -196,7 +223,7 @@ static int err_sym;            /* エラーが指す名前 (-1 = 無し) */
 
 /* ================= 登録順の控え ================= */
 static int nseq;
-static int seq_sym[4096];
+static int seq_sym[8192];
 
 /* ================= オブジェクトを読む ================= */
 static long in_len;
@@ -456,7 +483,7 @@ static int read_object_elf(int obj) {
          * 名前で引いて全オブジェクトで共有する
          * (私用にすると組の数だけ名簿を食い潰す) */
         int s = (bind == 0 && gnm[0] != '\0')
-                    ? new_sym_private(gnm)
+                    ? new_sym_private(gnm, obj)
                     : new_sym(gnm);
         if (s < 0)
             return 0;
@@ -919,7 +946,12 @@ static int passb_prepare(int obj) {
         if (name_off == 0)
             continue;
         char *gnm = in_buf + strtab_off + name_off;
-        int s = find_sym(gnm);
+        /* LOCAL は自分の断片の私用 sym を引く。
+         * 名前だけで引くと大域や他断片の同名 static
+         * へ黙って貼り替わる (2026-12-26) */
+        int s = (bind == 0 && gnm[0] != '\0')
+                    ? find_sym_private(gnm, obj)
+                    : find_sym(gnm);
         if (s < 0)
             continue;   /* iwac_entry など名前表に無いもの */
         esym_sym[si] = s;

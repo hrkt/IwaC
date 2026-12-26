@@ -3159,14 +3159,17 @@ int parse_decl_stmt(void) {
             int expr = parse_expr();
             if (expr < 0)
                 return -1;
-            int nvar_before = nvar;
-            int var = define_var_full(dname, dlen, 8, 0, 1,
-                                      8, -1, 1);
+            /* decl_define_var 経由にする (2026-12-26):
+             * extern 宣言が先にある関数ポインタ変数は、
+             * define_var_full 直呼びだと extern ビットが
+             * 残って UND のまま出ていた (BDB hash_func.c の
+             * __default_hash)。extern + 初期値のエラーも
+             * 通常の変数と揃う */
+            int var = decl_define_var(dname, dlen, 8, 0, 8, -1, 1,
+                qual_resolve(rawq, trailq, 0) | 32);
             if (var < 0)
                 return -1;
             var_fsig[var] = (char)(dsig + 1);
-            if (nvar > nvar_before)
-                var_qual[var] = (char)qual_resolve(rawq, trailq, 0);
             if (!expect_char(';', "宣言の終わりには ; が必要です"))
                 return -1;
             if (parse_cur_func < 0) {
@@ -3205,14 +3208,11 @@ int parse_decl_stmt(void) {
         }
         if (*cur == ';') {
             cur++;
-            int nvar_before = nvar;
-            int var = define_var_full(dname, dlen, 8, 0, 1,
-                                      8, -1, 1);
+            int var = decl_define_var(dname, dlen, 8, 0, 8, -1, 1,
+                qual_resolve(rawq, trailq, 0));
             if (var < 0)
                 return -1;
             var_fsig[var] = (char)(dsig + 1);
-            if (nvar > nvar_before)
-                var_qual[var] = (char)qual_resolve(rawq, trailq, 0);
             return new_node(NODE_VDECL, var, 0, 0);
         }
         errmsg = "宣言は 型 (*名前) (引数) ; の形です";
@@ -3648,6 +3648,15 @@ int size_type_of(int node) {
         int mi = node_val[node];
         sot_etype = smem_etype[mi];
         sot_plevel = smem_plevel[mi];
+        /* 配列メンバそのもの (NODE_MEMBER) は先頭要素への
+         * ポインタに化ける (decay)。大域配列の NODE_ARRAY と
+         * 同じ扱いにする。これが無いと q->a + i + 1 の
+         * 2回目の + で歩幅が1バイトになる (2026-12-26、
+         * BDB btree の h->linp + index + 1 で発覚)。
+         * 要素そのものの NODE_MELEM は対象外。
+         * sizeof(配列メンバ) は expr_size が特別扱いする */
+        if (k == NODE_MEMBER && smem_count[mi] > 0)
+            sot_plevel++;
         sot_struct = smem_struct[mi] - 1;
         return 1;
     }
