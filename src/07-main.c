@@ -178,7 +178,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     target_kosaba = 1;
-    target_arch = 0;
+    target_arch = default_target_arch;
     obj_mode = 0;
     asari_mode = 0;
     elf_mode = 0;

@@ -661,6 +661,7 @@ extern int xform_nel;
 int loop_cd_reg(int node);
 int loop_indelim_update(int node);
 void loop_cd_exit(int node);
+extern int default_target_arch;
 extern int target_arch;
 void write_binary_arm64(void);
 

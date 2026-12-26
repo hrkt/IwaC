@@ -14,7 +14,8 @@
 #   kosaba.ld     配置 (0x40000000、OS 側 user.ld と同じ約束)
 #
 # 使い方:
-#   ./kosaba/build-kosaba.sh   → kosaba/iwac.elf ができる
+#   ./kosaba/build-kosaba.sh               → kosaba/iwac.elf (riscv64)
+#   ARCH=arm64 ./kosaba/build-kosaba.sh    → kosaba/iwac.elf (arm64)
 # できた ELF を OS のファイルシステムに置き、OS のファイル
 # hello.c を用意してシェルから `run iwac.elf --kosaba hello.c` すると、
 # hello.elf が作られる。続けて `run hello.elf` で実行できる。
@@ -26,24 +27,49 @@
 #
 # ツール選択 (OS の build.sh と同じ順):
 #   1. $CC 環境変数
-#   2. 隣の KosabaOS プロジェクトの tools (../../../kosaba-os/tools)
-#   3. システムの riscv64-linux-gnu-gcc
+#   2. 隣の tools (../../tools または ../../../kosaba-os/tools)
+#   3. システムのクロス gcc
 set -e
 cd "$(dirname "$0")"
 
-if [ -z "$CC" ] && [ -x "../../../kosaba-os/tools/riscv-gcc/bin/riscv-none-elf-gcc" ]; then
-    CC="../../../kosaba-os/tools/riscv-gcc/bin/riscv-none-elf-gcc"
+LC_ALL=C
+export LC_ALL
+
+ARCH=${ARCH:-riscv64}
+
+if [ "$ARCH" = "arm64" ]; then
+    if [ -z "$CC" ]; then
+        if [ -x "../../tools/aarch64-gcc/bin/aarch64-none-elf-gcc" ]; then
+            CC="../../tools/aarch64-gcc/bin/aarch64-none-elf-gcc"
+        elif [ -x "../../../kosaba-os/tools/aarch64-gcc/bin/aarch64-none-elf-gcc" ]; then
+            CC="../../../kosaba-os/tools/aarch64-gcc/bin/aarch64-none-elf-gcc"
+        fi
+    fi
+    CC=${CC:-aarch64-linux-gnu-gcc}
+    ARCH_FLAGS="-march=armv8-a -Wl,--no-warn-rwx-segments -Wl,-z,max-page-size=4096"
+elif [ "$ARCH" = "riscv64" ]; then
+    if [ -z "$CC" ]; then
+        if [ -x "../../tools/riscv-gcc/bin/riscv-none-elf-gcc" ]; then
+            CC="../../tools/riscv-gcc/bin/riscv-none-elf-gcc"
+        elif [ -x "../../../kosaba-os/tools/riscv-gcc/bin/riscv-none-elf-gcc" ]; then
+            CC="../../../kosaba-os/tools/riscv-gcc/bin/riscv-none-elf-gcc"
+        fi
+    fi
+    CC=${CC:-riscv64-linux-gnu-gcc}
+    ARCH_FLAGS="-march=rv64gc -mabi=lp64 -mcmodel=medany"
+else
+    echo "build-kosaba: 未対応の ARCH=$ARCH (riscv64 / arm64)" >&2
+    exit 1
 fi
-CC=${CC:-riscv64-linux-gnu-gcc}
-echo "build-kosaba: CC=$CC"
+echo "build-kosaba: ARCH=$ARCH CC=$CC"
 
 # 本体は src/ の断片を番号順に連結して1つの翻訳単位にする
 # (ホスト版の build.sh と同じ約束)
 cat ../src/0*.c > iwac_all.c
 
-# -mcmodel=medany / -ffreestanding / -nostdlib は OS の
-# ユーザープログラムと同じ決め事 (0x40000000 に置かれるため)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding \
+# -ffreestanding / -nostdlib は OS のユーザープログラムと
+# 同じ決め事 (0x40000000 に置かれるため)
+"$CC" $ARCH_FLAGS -ffreestanding \
     -nostdlib -no-pie -Wl,--build-id=none -O2 \
     -I ../src -T kosaba.ld -o iwac.elf iwac_all.c kosaba_lib.c kosaba_crt.S
 echo "build-kosaba: iwac.elf を作りました"
