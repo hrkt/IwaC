@@ -832,3 +832,54 @@ c23 は 1/31。
 8バイト) と、リンク・実行
 (mmap のファイル共有・書き戻し等) は
 通過数とは別に残る。
+
+## リンク・実行実測と段12 (2026-12-26)
+
+KosabaOS 側の実測で、BDB 1.85 は分割コンパイル
+31ファイル + nori でリンクでき、hash / recno は
+ゲスト (QEMU virt) で ALL OK だった。btree は
+既存キー上書きで壊れた (alpha/beta/gamma 投入後
+alpha 上書きで beta/gamma が空キー・空値)。
+あわせてリンクの壁3件が見つかった。
+
+切り分けの結果、btree の根は誤訳だった。
+配列メンバにポインタ演算を2回続けると
+(`q->a + i + 1`)、2回目の歩幅が要素サイズでなく
+1バイトになる。bt_put.c の
+`memmove(h->linp + index + 1, ...)` の宛先が
+1バイト手前になり、linp のバイト列がずれていた
+(bt_split.c、recno/rec_put.c にも同形)。
+根は size_type_of が配列メンバの decay
+(先頭要素へのポインタ化) を数えていなかったこと
+で、大域配列 (NODE_ARRAY) と非対称だった。
+NODE_MEMBER で smem_count > 0 のとき
+sot_plevel を1つ増やす形に直した
+(sizeof は expr_size が特別扱いするので不変)。
+
+リンクの壁3件も直した。
+
+1. nori の容量: MAX_OBJ 32 → 128 (控え配列8本も)、
+   MAX_SEQ 4096 → 8192 (素直な52断片は宣言込み
+   4,890件)。断片プロファイルの seq は 4096 のまま
+   (build-frag.sh の置換を追随)。
+2. extern 宣言が先にある関数ポインタ変数が
+   UND のまま出る: 関数ポインタ宣言の経路が
+   decl_define_var を通らず extern ビットを
+   落としていなかった (hash_func.c の
+   __default_hash)。2経路とも decl_define_var
+   経由にし、extern + 初期値のエラーも揃えた。
+3. nori が static 名を断片ごとに区別しない:
+   私用 sym の持ち主オブジェクトを控え
+   (sym_priv_obj)、大域の検索は私用を飛ばし、
+   パスB は LOCAL を持ち主で引く形にした。
+   順序によっては黙って誤結合していた
+   (hash.c の static hdestroy と hsearch.c の
+   大域 hdestroy)。
+
+再実測 (回避策なし、素直な52断片分割:
+テスト1 + BDB 31 + libc 20): リンク成功
+(ELF 353,474バイト)。QEMU virt ゲストで
+/tmp、/mnt/sd とも hash / btree / recno
+ALL OK (200件 + 上書き + seq 203件 + del +
+開き直し)。テストは test.sh「BDB段12」。
+BDB の同梱判断はこの後。

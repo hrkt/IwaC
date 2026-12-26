@@ -10487,4 +10487,124 @@ case "$hex" in
 esac
 echo "ok: int幅: 宣言だけの関数へ渡す住所が切り詰められない"
 
+
+# --- BDB段12: リンク・実行実測で見つけた誤訳と壁 ---
+# (2026-12-26、BDB 1.85 を分割コンパイル + nori で
+# リンクして KosabaOS ゲストで実行。hash / recno は
+# 動いたが btree は既存キー上書きで壊れた)
+# 1. 配列メンバにポインタ演算を2回続けると、2回目の
+#    歩幅が1バイトになっていた (bt_put.c の
+#    memmove(h->linp + index + 1, ...) の宛先が
+#    1バイト手前になり linp のバイト列がずれた)。
+#    size_type_of が配列メンバの decay を数えて
+#    いなかったのが根。旧コードは A 以外が出る
+cat > "$TMP/bdb12_stride.c" <<'EOF'
+typedef struct { unsigned short a[8]; } SB;
+typedef struct { int a[8]; } SI;
+typedef struct { long a[8]; } SL;
+static SB sb;
+static SI si;
+static SL sl;
+int main(void) {
+    SB *q;
+    int i;
+    q = &sb;
+    i = 2;
+    sb.a[3] = 103;
+    si.a[3] = 104;
+    sl.a[3] = 105;
+    putc((char *)(q->a + i + 1) - (char *)q->a == 6 ? 65 : 88);
+    putc(*(q->a + i + 1) == 103 ? 65 : 88);
+    putc((char *)(sb.a + 1 + i) - (char *)sb.a == 6 ? 65 : 88);
+    putc((char *)(si.a + i + 1) - (char *)si.a == 12 ? 65 : 88);
+    putc(*(si.a + i + 1) == 104 ? 65 : 88);
+    putc((char *)(sl.a + i + 1) - (char *)sl.a == 24 ? 65 : 88);
+    putc(*(sl.a + i + 1) == 105 ? 65 : 88);
+    putc(sizeof(q->a) == 16 ? 65 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/bdb12_stride.c" > "$TMP/bdb12_stride.bin" || fail "BDB段12: 配列メンバの歩幅が訳せない"
+check_tail "$TMP/bdb12_stride.bin" AAAAAAAA "BDB段12: 配列メンバ + i + 1 の歩幅 (btree 上書きの根)"
+
+# 2. extern 宣言が先にある関数ポインタ変数は、初期値
+#    つき定義でも UND のまま出ていた (hash_func.c の
+#    __default_hash)。仮定義も同じ。extern + 初期値は
+#    通常の変数と同じくエラー
+cat > "$TMP/bdb12_fp.c" <<'EOF'
+extern unsigned int (*g)(const void *, unsigned long);
+extern int (*h)(int);
+static unsigned int f(const void *p, unsigned long n) { return n; }
+unsigned int (*g)(const void *, unsigned long) = f;
+int (*h)(int);
+int main(void) { return g(0, 42); }
+EOF
+"$IWAC" --kosaba --elf "$TMP/bdb12_fp.c" > "$TMP/bdb12_fp.eo" || fail "BDB段12: extern 先行の関数ポインタが訳せない"
+"$TMP/nori" "$TMP/bdb12_fp.eo" > "$TMP/bdb12_fp.elf" || fail "BDB段12: extern 先行の関数ポインタ定義が UND のまま"
+echo "ok: BDB段12: extern 先行の関数ポインタ変数 (初期値つき・仮定義) が定義として出る"
+check_error 'extern int (*g)(int) = 0; int main(void) { return 0; }' "BDB段12: extern 関数ポインタへの初期値"
+
+# 3. nori が static 名を断片ごとに区別せず、大域と
+#    同名だと衝突 (static が先) / 黙って誤結合
+#    (大域が先) していた (hash.c の static hdestroy と
+#    hsearch.c の大域 hdestroy)。両順序でリンクでき、
+#    同名 static 同士も両順序で通ることを見る
+cat > "$TMP/bdb12_sa.c" <<'EOF'
+static int helper(int n) { return n <= 0 ? 3 : helper(n - 1) + 1; }
+static int val = 40;
+int geta(void) { return helper(0) + val; }
+EOF
+cat > "$TMP/bdb12_sb.c" <<'EOF'
+int helper(int n) { return n <= 0 ? 100 : helper(n - 1) + 1; }
+int val = 1;
+int getb(void) { return helper(0) + val; }
+EOF
+cat > "$TMP/bdb12_sc.c" <<'EOF'
+static int helper(int n) { return n <= 0 ? 7 : helper(n - 1) + 1; }
+static int val = 2;
+int getc(void) { return helper(0) + val; }
+EOF
+cat > "$TMP/bdb12_sm.c" <<'EOF'
+int geta(void);
+int getb(void);
+int getc(void);
+int main(void) { return geta() + getb() + getc(); }
+EOF
+for x in sa sb sc sm; do
+    "$IWAC" --kosaba --elf "$TMP/bdb12_$x.c" > "$TMP/bdb12_$x.eo" || fail "BDB段12: $x の .eo 出力に失敗"
+done
+"$TMP/nori" "$TMP/bdb12_sm.eo" "$TMP/bdb12_sa.eo" "$TMP/bdb12_sb.eo" "$TMP/bdb12_sc.eo" > "$TMP/bdb12_s1.elf" || fail "BDB段12: static が先の同名リンクが衝突した"
+"$TMP/nori" "$TMP/bdb12_sm.eo" "$TMP/bdb12_sb.eo" "$TMP/bdb12_sa.eo" "$TMP/bdb12_sc.eo" > "$TMP/bdb12_s2.elf" || fail "BDB段12: 大域が先の同名リンクに失敗"
+echo "ok: BDB段12: static と大域の同名が両順序でリンクできる"
+
+# 4. nori の容量: オブジェクト数 32 と登録順 4096 が
+#    BDB の素直な分割 (52 断片、宣言込み 4,890 件) で
+#    足りなかった。40 断片 × 宣言 120 件で両方を超える
+#    形をリンクする
+mkdir -p "$TMP/bdb12_many"
+many_objs=""
+i=0
+while [ $i -lt 40 ]; do
+    {
+        j=0
+        while [ $j -lt 120 ]; do
+            echo "int decl_$j(void);"
+            j=$((j + 1))
+        done
+        echo "int fn_$i(void) { return $i; }"
+    } > "$TMP/bdb12_many/f$i.c"
+    "$IWAC" --kosaba --elf "$TMP/bdb12_many/f$i.c" > "$TMP/bdb12_many/f$i.eo" || fail "BDB段12: many f$i の .eo 出力に失敗"
+    many_objs="$many_objs $TMP/bdb12_many/f$i.eo"
+    i=$((i + 1))
+done
+cat > "$TMP/bdb12_many/main.c" <<'EOF'
+int fn_0(void);
+int fn_39(void);
+int main(void) { return fn_0() + fn_39(); }
+EOF
+"$IWAC" --kosaba --elf "$TMP/bdb12_many/main.c" > "$TMP/bdb12_many/main.eo" || fail "BDB段12: many main の .eo 出力に失敗"
+# shellcheck disable=SC2086
+"$TMP/nori" "$TMP/bdb12_many/main.eo" $many_objs > "$TMP/bdb12_many.elf" || fail "BDB段12: 41 断片・宣言 4800 件のリンクに失敗"
+echo "ok: BDB段12: nori が 41 断片・宣言 4800 件をリンクできる"
+
 echo "PASS"
