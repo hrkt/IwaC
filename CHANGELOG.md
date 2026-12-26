@@ -5,6 +5,9 @@ iwac 本体のリリースノート。libc は別に
 `VERSION`。番号を上げるときはここに節を
 足し、`src/07-main.c` の表示も一緒に変える
 (test.sh が一致を確認する)。
+どのコマンドがいつ入ったかは
+[`doc/command-history.md`](doc/command-history.md)
+に一覧がある。
 
 ## 0.3.0 (2026-12-27)
 

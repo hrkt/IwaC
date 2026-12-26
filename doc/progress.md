@@ -4141,3 +4141,18 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   を修正。回避策なし52断片でリンクし、ゲストで
   hash / btree / recno ALL OK。詳細は
   doc/bdb-probe.md「リンク・実行実測と段12」。
+- コマンド来歴一覧 (2026-12-27): 本人の
+  「ヒストリー的に、どのコマンドがいつ入ったか
+  とか、リリースノートでたどれるといいよね」
+  「別ファイルで一覧にして入れておいて」で
+  doc/command-history.md を新設。コマンド37個
+  (自作13・移植24) の導入日・種別・出所・
+  当時の libc 版・導入コミットを時系列と
+  名前順の両方で引ける形にし、差し替え・
+  改名・移動、道具 (iwac / nori / Asari /
+  Misoni / libdashi / shirasu) の来歴、libc の
+  関数一族の版ごとの索引も置いた。更新の仕方
+  (追加時に1行足す) を冒頭に明記し、README と
+  CHANGELOG からリンクした。移植の版選択は
+  doc/ports.md、libc の詳細は libc/CHANGELOG.md
+  が正本のまま。

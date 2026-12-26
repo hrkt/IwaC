@@ -8,7 +8,9 @@ OS上のシェルからコンパイラを実行して Hello World をコンパ�
 
 欲張らない方針で進める。プリプロセッサなどは対象外
 （計画は `doc/roadmap.md`、設計は `doc/design.md`、
-できたことは `doc/progress.md`、決めたことは `doc/notes.md`）。
+できたことは `doc/progress.md`、決めたことは `doc/notes.md`、
+どのコマンドがいつ入ったかは
+[`doc/command-history.md`](doc/command-history.md)）。
 
 ここまでの歩み（v0〜v4）を図で説明したページもある:
 [`doc/phases.html`](doc/phases.html)（単体で開ける HTML、
