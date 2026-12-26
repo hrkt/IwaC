@@ -14,6 +14,7 @@ obj 03-genstmt.eo src/03-genstmt.c
 obj 03b-genfp.eo src/03b-genfp.c
 obj 03c-regplan.eo src/03c-regplan.c
 obj 04-encode.eo src/04-encode.c
+obj 04b-arm64.eo src/04b-arm64.c
 obj 05-input.eo src/05-input.c
 obj 06-preproc.eo src/06-preproc.c
 obj 07-main.eo src/07-main.c

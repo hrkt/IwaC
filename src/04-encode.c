@@ -836,6 +836,8 @@ static void write_asari(void) {
 
     obj_str("asari 1\n");
     obj_str("target kosaba\n");
+    if (target_arch == 1)
+        obj_str("arch arm64\n");
     obj_str("prefix ");
     obj_num(obj_prefix_insts);
     obj_str("\n");
@@ -1697,12 +1699,16 @@ static void write_elf_object(void) {
 }
 
 void write_binary(void) {
-    if (elf_mode) {
-        write_elf_object();
-        return;
-    }
     if (asari_mode) {
         write_asari();
+        return;
+    }
+    if (target_arch == 1) {
+        write_binary_arm64();
+        return;
+    }
+    if (elf_mode) {
+        write_elf_object();
         return;
     }
     if (target_kosaba)

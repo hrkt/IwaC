@@ -178,6 +178,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     target_kosaba = 1;
+    target_arch = 0;
     obj_mode = 0;
     asari_mode = 0;
     elf_mode = 0;
@@ -192,6 +193,18 @@ int main(int argc, char **argv) {
          str_eq(argv[argi], "--bare"))) {
         print_str(2, "iwac: --bare と --kosaba は一緒に使えません\n");
         return 1;
+    }
+    /* --arch <riscv64|arm64>: 出力アーキテクチャの選択 (既定 riscv64) */
+    if (argc >= argi + 2 && str_eq(argv[argi], "--arch")) {
+        if (str_eq(argv[argi + 1], "riscv64"))
+            target_arch = 0;
+        else if (str_eq(argv[argi + 1], "arm64"))
+            target_arch = 1;
+        else {
+            print_str(2, "iwac: --arch は riscv64 / arm64 のどちらかです\n");
+            return 1;
+        }
+        argi += 2;
     }
     /* オブジェクト出力は ELF (v39) と Asari 形式
      * (v38) の2つ。旧 --object (.iwo) は v42 で引退
@@ -236,6 +249,17 @@ int main(int argc, char **argv) {
             return 1;
         }
         caps_explicit = 1;
+        argi += 2;
+    }
+    if (argc >= argi + 2 && str_eq(argv[argi], "--arch")) {
+        if (str_eq(argv[argi + 1], "riscv64"))
+            target_arch = 0;
+        else if (str_eq(argv[argi + 1], "arm64"))
+            target_arch = 1;
+        else {
+            print_str(2, "iwac: --arch は riscv64 / arm64 のどちらかです\n");
+            return 1;
+        }
         argi += 2;
     }
     /* -I <dir> / -I<dir>: #include の探索経路を足す
@@ -311,6 +335,10 @@ int main(int argc, char **argv) {
     }
     if (obj_mode && !target_kosaba) {
         print_str(2, "iwac: --asari / --elf は --bare と一緒に使えません\n");
+        return 1;
+    }
+    if (target_arch == 1 && !target_kosaba) {
+        print_str(2, "iwac: --arch arm64 は --bare と一緒に使えません\n");
         return 1;
     }
     if (argc < argi + 1) {
