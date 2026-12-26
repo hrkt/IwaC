@@ -74,7 +74,9 @@ KosabaOS 上では実行時側がファイルへ書き、
   使用量を標準エラーへ出す。
 - `--arch 名前`: 出力アーキテクチャを
   選ぶ。名前は riscv64 / arm64 で、
-  既定は riscv64。arm64 では KosabaOS
+  既定は riscv64 (Arm64 版の iwac.elf
+  だけ既定が arm64 になる)。arm64 では
+  KosabaOS
   Arm64 用の ELF (EM_AARCH64) を出し、
   `--elf` / `--asari` のオブジェクトも
   Arm64 の形になる (nori / asari が

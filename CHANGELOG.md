@@ -6,10 +6,11 @@ iwac 本体のリリースノート。libc は別に
 足し、`src/07-main.c` の表示も一緒に変える
 (test.sh が一致を確認する)。
 
-## Unreleased
+## 0.3.0 (2026-12-27)
 
-Arm64 バックエンド段1・段2
-(branch `arch/arm64`):
+Arm64 バックエンド段1〜段3
+(branch `arch/arm64` /
+`arch/arm64-stage3`):
 
 - `--arch arm64` (既定 `riscv64`) で
   KosabaOS Arm64 用 ELF を出す。
@@ -24,9 +25,15 @@ Arm64 バックエンド段1・段2
   バイト一致する
 - kosaba ランタイム (crt / syscall3) の
   Arm64 ABI (x8 / x0..x2 / `svc #0`) 対応
-- バージョンは据え置き (iwac 0.2.0 /
-  libc 0.24.0)。段3 (libc・素材の
-  Arm64 ビルド) と段4 (Arm64 上の
+- 段3: kosaba/build-kosaba.sh の
+  ARCH=arm64 対応。Arm64 版 iwac.elf
+  だけ既定出力が arm64 になる
+  (default_target_arch。ホスト版と
+  RISC-V 版は既定 riscv64 のまま)。
+  libc・素材の Arm64 ビルドと
+  KosabaOS Arm64 上の動作を確認した
+- iwac 0.3.0 (libc は据え置き
+  0.24.0)。段4 (Arm64 上の
   セルフホスト) はこれから
 
 ## 0.2.0 (2026-12-26)
