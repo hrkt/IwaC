@@ -6,6 +6,29 @@ iwac 本体のリリースノート。libc は別に
 足し、`src/07-main.c` の表示も一緒に変える
 (test.sh が一致を確認する)。
 
+## Unreleased
+
+Arm64 バックエンド段1・段2
+(branch `arch/arm64`):
+
+- `--arch arm64` (既定 `riscv64`) で
+  KosabaOS Arm64 用 ELF を出す。
+  AArch64 エンコーダは別断片
+  `src/04b-arm64.c` (断片は14個)。
+  仕様の根拠は ARMv8-A Architecture
+  Reference Manual / AAELF64
+- nori が EM_AARCH64 と R_AARCH64_*
+  再配置を受け、asari が `arch arm64`
+  を受ける。一括出力と `--elf` + nori、
+  `--asari` → asari と `--elf` は
+  バイト一致する
+- kosaba ランタイム (crt / syscall3) の
+  Arm64 ABI (x8 / x0..x2 / `svc #0`) 対応
+- バージョンは据え置き (iwac 0.2.0 /
+  libc 0.24.0)。段3 (libc・素材の
+  Arm64 ビルド) と段4 (Arm64 上の
+  セルフホスト) はこれから
+
 ## 0.2.0 (2026-12-26)
 
 LP64 化 (設計は doc/int-width-design.md)。

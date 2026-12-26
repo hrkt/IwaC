@@ -21,7 +21,8 @@ doc/clean-room.md の「C 規格の版と参照」
 
 ```
 iwac [--kosaba] [出力形式] [--out 名前]
-     [--stats] [--caps 名前] [-std=値]
+     [--stats] [--caps 名前] [--arch 名前]
+     [-std=値]
      [-I dir ...] ファイル.c ...
 iwac --bare ファイル.c ...
 iwac --version
@@ -71,6 +72,14 @@ KosabaOS 上では実行時側がファイルへ書き、
   ファイル名を指定する。
 - `--stats`: コンパイル成功時に、各表の
   使用量を標準エラーへ出す。
+- `--arch 名前`: 出力アーキテクチャを
+  選ぶ。名前は riscv64 / arm64 で、
+  既定は riscv64。arm64 では KosabaOS
+  Arm64 用の ELF (EM_AARCH64) を出し、
+  `--elf` / `--asari` のオブジェクトも
+  Arm64 の形になる (nori / asari が
+  受ける)。`--bare` とは一緒に使えない。
+  知らない名前はエラーになる。
 - `--caps 名前`: 表の上限のプリセットを
   選ぶ。名前は shirasu / frag / std / big。
   無指定なら std から始めて、メモリに
