@@ -13,6 +13,7 @@
  *   - 仕様の根拠: ARMv8-A Architecture Reference Manual / AAELF64。
  * ================================================================ */
 
+int default_target_arch = 0;  /* 0 = riscv64, 1 = arm64 */
 int target_arch = 0;  /* 0 = riscv64, 1 = arm64 */
 
 /* 仮想命令番号 → AArch64 コード先頭からのバイトオフセット */

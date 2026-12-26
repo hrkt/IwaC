@@ -16,6 +16,9 @@
     .globl _start
 _start:
 #ifdef __aarch64__
+    adrp x9, default_target_arch
+    mov w10, #1
+    str w10, [x9, :lo12:default_target_arch]
     bl  main                /* x0 = argc, x1 = argv は入口のまま */
     mov x19, x0             /* main の戻り値 (ステータス) を退避 */
     bl  kosaba_flush        /* 出力バッファをファイルへ書き切る */
