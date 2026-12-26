@@ -916,12 +916,12 @@ echo "ok: v33: 再宣言は合併し、初期値の二重は止まる"
 # TU 基準化で一括セルフコンパイルが上限超えになった
 # ため引退した
 if [ -x "$TMP/nori" ]; then
-    for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
+    for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 04b-arm64 05-input 06-preproc 07-main; do
         "$IWAC" --kosaba --elf "src/$f.c" > "$TMP/v33-$f.eo" || fail "v33: 断片 $f のオブジェクト化に失敗"
     done
     "$IWAC" --kosaba --elf kosaba/kosaba_rt.c > "$TMP/v33-rt.eo" || fail "v33: rt のオブジェクト化に失敗"
     "$IWAC" --kosaba --elf kosaba/kosaba_malloc.c > "$TMP/v33-malloc.eo" || fail "v33: malloc のオブジェクト化に失敗"
-    "$TMP/nori" "$TMP/v33-01-head.eo" "$TMP/v33-02-parse.eo" "$TMP/v33-02b-decl.eo" "$TMP/v33-02c-fpconv.eo" "$TMP/v33-03-gen.eo" "$TMP/v33-03-geninl.eo" "$TMP/v33-03-genstmt.eo" "$TMP/v33-03b-genfp.eo" "$TMP/v33-03c-regplan.eo" "$TMP/v33-04-encode.eo" "$TMP/v33-05-input.eo" "$TMP/v33-06-preproc.eo" "$TMP/v33-07-main.eo" "$TMP/v33-rt.eo" "$TMP/v33-malloc.eo" > "$TMP/v33split.elf" || fail "v33: 分割リンクに失敗"
+    "$TMP/nori" "$TMP/v33-01-head.eo" "$TMP/v33-02-parse.eo" "$TMP/v33-02b-decl.eo" "$TMP/v33-02c-fpconv.eo" "$TMP/v33-03-gen.eo" "$TMP/v33-03-geninl.eo" "$TMP/v33-03-genstmt.eo" "$TMP/v33-03b-genfp.eo" "$TMP/v33-03c-regplan.eo" "$TMP/v33-04-encode.eo" "$TMP/v33-04b-arm64.eo" "$TMP/v33-05-input.eo" "$TMP/v33-06-preproc.eo" "$TMP/v33-07-main.eo" "$TMP/v33-rt.eo" "$TMP/v33-malloc.eo" > "$TMP/v33split.elf" || fail "v33: 分割リンクに失敗"
     size=$(wc -c < "$TMP/v33split.elf")
     [ "$size" -gt 100000 ] || fail "v33: 分割セルフホストの出力が小さすぎる ($size バイト)"
     [ "$size" -lt 1000000 ] || fail "v33: 分割セルフホストの出力が大きすぎる ($size バイト)"
@@ -1051,7 +1051,7 @@ asari_check() {
     cmp -s "$TMP/v38.eo" "$TMP/v38a.eo" || fail "v38: Asari の出力が内部 encode と違う ($label)"
 }
 asari_check hello examples/hello-kosaba.c
-for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
+for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 04b-arm64 05-input 06-preproc 07-main; do
     asari_check "断片 $f" "src/$f.c"
 done
 echo "ok: v38: Asari が全断片で内部 encode とバイト一致"
@@ -1093,7 +1093,7 @@ elf_check() {
 elf_check hello examples/hello-kosaba.c
 # 全断片 (rt と組でリンクし、一括版と比べる)
 V39_OBJS_EO=""
-for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
+for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 04b-arm64 05-input 06-preproc 07-main; do
     "$IWAC" --kosaba --elf "src/$f.c" > "$TMP/v39-$f.eo" || fail "v39: 断片 $f の ELF 出力に失敗"
     V39_OBJS_EO="$V39_OBJS_EO $TMP/v39-$f.eo"
 done
@@ -4099,7 +4099,7 @@ check_tail "$TMP/indelim2.bin" '5459' "indelim: 更新の後の読みがある�
 # (段3で上限が TU 基準になり、iwac 自身の一括は上限
 # 超えになったため、一括側は nori 本体で代表する)
 "$IWAC" --kosaba --stats nori/nori.c libdashi/libdashi.c kosaba/kosaba_rt.c > /dev/null 2> "$TMP/cap-all.txt"
-for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
+for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 04b-arm64 05-input 06-preproc 07-main; do
     "$IWAC" --kosaba --elf --stats "src/$f.c" > /dev/null 2> "$TMP/cap-$f.txt"
 done
 capmax() {
@@ -10606,5 +10606,79 @@ EOF
 # shellcheck disable=SC2086
 "$TMP/nori" "$TMP/bdb12_many/main.eo" $many_objs > "$TMP/bdb12_many.elf" || fail "BDB段12: 41 断片・宣言 4800 件のリンクに失敗"
 echo "ok: BDB段12: nori が 41 断片・宣言 4800 件をリンクできる"
+
+# --- Arm64 バックエンド 段1+段2: --arch arm64 / nori / asari ---
+# ホストだけで検証できる範囲: ELF64 / LE / EM_AARCH64 (183) の構造、
+# 一括出力 == --elf + nori のバイト一致、--asari → asari == --elf の
+# バイト一致、2 TU 分割リンク、不正オプション拒否
+if [ ! -x "$TMP/nori" ]; then
+    "$CC" -std=c11 -O2 -o "$TMP/nori" nori/nori.c libdashi/libdashi.c || fail "Arm64: nori のホストビルドに失敗"
+fi
+if [ ! -x "$TMP/asari" ]; then
+    "$CC" -std=c11 -O2 -o "$TMP/asari" asari/asari.c libdashi/libdashi.c || fail "Arm64: asari のホストビルドに失敗"
+fi
+"$IWAC" --arch arm64 examples/hello-kosaba.c > "$TMP/a64_hello.elf" || fail "Arm64: hello-kosaba.c の一括出力に失敗"
+"$IWAC" --arch arm64 --elf examples/hello-kosaba.c > "$TMP/a64_hello.eo" || fail "Arm64: hello-kosaba.c の .eo 出力に失敗"
+"$IWAC" --arch arm64 --asari examples/hello-kosaba.c > "$TMP/a64_hello.ias" || fail "Arm64: hello-kosaba.c の .ias 出力に失敗"
+"$TMP/asari" "$TMP/a64_hello.ias" > "$TMP/a64_hello_asari.eo" || fail "Arm64: asari の .eo 生成に失敗"
+cmp -s "$TMP/a64_hello.eo" "$TMP/a64_hello_asari.eo" || fail "Arm64: asari の .eo が iwac --elf と違う"
+"$TMP/nori" "$TMP/a64_hello.eo" > "$TMP/a64_hello_link.elf" || fail "Arm64: nori のリンクに失敗"
+cmp -s "$TMP/a64_hello.elf" "$TMP/a64_hello_link.elf" || fail "Arm64: 一括と nori リンクが一致しない"
+python3 - "$TMP/a64_hello.elf" "$TMP/a64_hello.eo" <<'PY' || fail "Arm64: ELF ヘッダ検証に失敗"
+import struct, sys
+with open(sys.argv[1], "rb") as f:
+    b = f.read(64)
+assert b[:6] == b"\x7fELF\x02\x01"
+e_type, e_machine = struct.unpack_from("<HH", b, 16)
+(e_entry,) = struct.unpack_from("<Q", b, 24)
+assert e_type == 2 and e_machine == 183 and e_entry == 0x40000000
+with open(sys.argv[2], "rb") as f:
+    b = f.read(64)
+e_type, e_machine = struct.unpack_from("<HH", b, 16)
+assert e_type == 1 and e_machine == 183
+PY
+cat > "$TMP/a64_s1.c" <<'EOF'
+int ext_v = 7;
+int ext_arr[4] = { 1, 2, 3, 4 };
+static int local_f(int x) { return x + 1; }
+int ext_add(int a, int b) { return a + b + local_f(ext_v); }
+EOF
+cat > "$TMP/a64_s2.c" <<'EOF'
+extern int ext_v;
+extern int ext_arr[4];
+int ext_add(int a, int b);
+static int local_f(int x) { return x * 2; }
+int (*tbl[1])(int) = { local_f };
+int main(void) {
+    double d = 1.5 + (double)ext_arr[2];
+    return ext_add(ext_v, tbl[0](3)) + (int)d;
+}
+EOF
+"$IWAC" --arch arm64 --elf "$TMP/a64_s1.c" > "$TMP/a64_s1.eo" || fail "Arm64: 2TU s1 の .eo 出力に失敗"
+"$IWAC" --arch arm64 --elf "$TMP/a64_s2.c" > "$TMP/a64_s2.eo" || fail "Arm64: 2TU s2 の .eo 出力に失敗"
+"$IWAC" --arch arm64 --asari "$TMP/a64_s2.c" > "$TMP/a64_s2.ias" || fail "Arm64: 2TU s2 の .ias 出力に失敗"
+"$TMP/asari" "$TMP/a64_s2.ias" > "$TMP/a64_s2_a.eo" || fail "Arm64: 2TU s2 の asari に失敗"
+cmp -s "$TMP/a64_s2.eo" "$TMP/a64_s2_a.eo" || fail "Arm64: 2TU s2 で asari と --elf が違う"
+"$TMP/nori" "$TMP/a64_s2.eo" "$TMP/a64_s1.eo" > "$TMP/a64_split.elf" || fail "Arm64: 2TU リンクに失敗"
+python3 - "$TMP/a64_split.elf" <<'PY' || fail "Arm64: 2TU リンク ELF ヘッダ検証に失敗"
+import struct, sys
+with open(sys.argv[1], "rb") as f:
+    b = f.read(64)
+e_type, e_machine = struct.unpack_from("<HH", b, 16)
+assert b[:6] == b"\x7fELF\x02\x01" and e_type == 2 and e_machine == 183
+PY
+# 混在 (RISC-V + Arm64) は nori がエラーで止めること
+"$IWAC" --kosaba --elf "$TMP/a64_s1.c" > "$TMP/a64_s1_rv.eo" || fail "Arm64: 混在確認用の rv .eo に失敗"
+if "$TMP/nori" "$TMP/a64_s2.eo" "$TMP/a64_s1_rv.eo" > /dev/null 2>&1; then
+    fail "Arm64: RISC-V と Arm64 の混在リンクが通ってしまった"
+fi
+# 不正な --arch / --bare 併用はエラーで出力が空
+if "$IWAC" --arch mips examples/hello-kosaba.c > "$TMP/a64_err.out" 2>/dev/null || [ -s "$TMP/a64_err.out" ]; then
+    fail "Arm64: 不正な --arch が通ってしまった"
+fi
+if "$IWAC" --bare --arch arm64 examples/hello-kosaba.c > "$TMP/a64_err.out" 2>/dev/null || [ -s "$TMP/a64_err.out" ]; then
+    fail "Arm64: --bare --arch arm64 が通ってしまった"
+fi
+echo "ok: Arm64 バックエンド: EM_AARCH64 / nori / asari / 2TU 分割リンクが一致"
 
 echo "PASS"
