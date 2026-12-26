@@ -7,7 +7,11 @@
  *             振り分ける。stderr 設計段1)
  *   readv  -> 68 / writev -> 69 (libc/uio.c の相手。
  *             カーネルが 1 回でまとめて処理する)
- *   open   -> 4 (O_CREAT のときは create の 9)
+ *   open   -> 86 open_ex (旗と mode を写す。
+ *             存在確認と作成・ロック取得まで
+ *             1 回で完結する)
+ *   flock  -> 87 / fsync -> 88 /
+ *   ftruncate -> 89 (libc/file.c の相手)
  *   close  -> 6
  *   lseek  -> 17
  *   _exit  -> 3
@@ -40,9 +44,12 @@
  * read / write / sleep は errno=EINTR に写して
  * -1 (sleep は要求秒数) を返す。
  *
- * OS は失敗を -1 で返すだけで理由を分けない
- * ので、errno は呼び出しの種類から大まかに
- * 割り当てる (open 失敗は ENOENT 等)。
+ * 旧来の口は失敗を -1 で返すだけで理由を
+ * 分けないので、errno は呼び出しの種類から
+ * 大まかに割り当てる。86〜89 は失敗が負の
+ * errno で返るので、そのまま写す
+ * (KosabaOS doc/syscalls.md「ファイル管理の
+ * 続き 2」、2026-12-26)。
  *
  * kosaba_rt.c の write (fd=1 がファイルになる
  * iwac 本体専用の約束) とは別物。libc を使う
@@ -146,53 +153,62 @@ mode_t umask(mode_t mask) {
  * ここに置く */
 static int kosaba_cloexec[256];
 
+/* open: open_ex (86) への写し。libc の旗
+ * (Linux / BSD の並び) をカーネルの旗へ写す:
+ * 下位2ビット = アクセス方式 (0 読み専用 /
+ * 1 書き専用 / 2 両用、3 は -EINVAL)、
+ * CREAT=4、EXCL=8、TRUNC=16、APPEND=32、
+ * SHLOCK=64、EXLOCK=128、NONBLOCK=256。
+ * 写し先の無い旗 (O_NOFOLLOW 等) は黙って
+ * 落とさず EINVAL で失敗させる。mode は
+ * O_CREAT のときだけ読み、新規作成時の
+ * 下位9ビットとして umask で落として渡す
+ * (既存ファイルの mode はカーネルが変えない)。
+ * 失敗は負の errno で返るので errno へ写す
+ * (-4 は EINTR)。旧カーネルでは 86 が未定義で
+ * -1 になり errno = EPERM になる。旧い口への
+ * フォールバックは無い (ロックと O_EXCL の
+ * 原子性の約束を黙って落とさないため。
+ * readv / writev と同じ判断、man/open.md) */
 int open(char *path, int flags, ...) {
     int fd;
     int mode;
-    int existed;
-    struct stat sb;
+    int kflags;
     va_list ap;
-    va_start(ap, flags);
-    mode = va_arg(ap, int);
-    va_end(ap);
-    /* ファイルロックは OS に実体が無い。
-     * 黙って無視するとロックの約束が消える
-     * ので、ENOSYS で失敗させる (man/open.md、
-     * Berkeley DB 1.85 対応 2026-12-25) */
-    if (flags & (O_SHLOCK | O_EXLOCK)) {
-        errno = ENOSYS;
-        return -1;
-    }
-    existed = (stat(path, &sb) == 0);
-    /* O_CREAT | O_EXCL は既にあれば失敗する
-     * (POSIX)。存在確認と作成の間に原子性は
-     * 無い (OS に口が無いため。man/open.md) */
-    if ((flags & O_CREAT) && (flags & O_EXCL) &&
-        existed) {
-        errno = EEXIST;
-        return -1;
-    }
+    mode = 0;
     if (flags & O_CREAT) {
-        /* create の第2引数: 0 = 同名があれば空に
-         * する、1 = 中身を保って書き込み用に開く
-         * (Nish リダイレクト段2で OS に入った)。
-         * O_APPEND は中身を保って末尾へ寄せる */
-        fd = syscall3(9, path, (flags & O_APPEND) ? 1 : 0, 0);
-        if (fd >= 0 && (flags & O_APPEND))
-            syscall3(17, fd, 0, 2);
-    } else {
-        fd = syscall3(4, path, 0, 0);
+        va_start(ap, flags);
+        mode = va_arg(ap, int);
+        va_end(ap);
     }
+    if (flags & ~(O_ACCMODE | O_CREAT | O_EXCL |
+                  O_TRUNC | O_APPEND | O_NONBLOCK |
+                  O_SHLOCK | O_EXLOCK)) {
+        errno = EINVAL;
+        return -1;
+    }
+    kflags = flags & O_ACCMODE;
+    if (flags & O_CREAT)
+        kflags |= 4;
+    if (flags & O_EXCL)
+        kflags |= 8;
+    if (flags & O_TRUNC)
+        kflags |= 16;
+    if (flags & O_APPEND)
+        kflags |= 32;
+    if (flags & O_SHLOCK)
+        kflags |= 64;
+    if (flags & O_EXLOCK)
+        kflags |= 128;
+    if (flags & O_NONBLOCK)
+        kflags |= 256;
+    fd = syscall3(86, path, kflags,
+                  (mode & 0777) & ~kosaba_umask);
     if (fd < 0) {
-        errno = ENOENT;
-        return fd;
+        errno = -fd;
+        return -1;
     }
-    /* 新規作成のときは mode を umask で落として
-     * 付ける (cp が実行ビットを写すのに要る)。
-     * 既存ファイルの mode は変えない */
-    if ((flags & O_CREAT) && !existed && mode != 0)
-        syscall3(60, path, mode & 07777 & ~kosaba_umask, 0);
-    if (fd >= 0 && fd < 256)
+    if (fd < 256)
         kosaba_cloexec[fd] = 0;
     return fd;
 }
@@ -564,4 +580,23 @@ int kosaba_getcwd(char *buf, int size) {
 
 int kosaba_chmod(char *path, int mode) {
     return syscall3(60, path, mode, 0);
+}
+
+/* flock / fsync / ftruncate の OS 側の口
+ * (libc/file.c が使う)。87〜89 は失敗が負の
+ * errno で返るので、戻り値は OS のまま渡し、
+ * file.c が errno へ写す。flock の op は
+ * BSD 値 (LOCK_SH=1 / LOCK_EX=2 /
+ * LOCK_NB=4 / LOCK_UN=8) のまま渡る。
+ * ftruncate の長さは符号付き64ビット */
+int kosaba_flock(int fd, int operation) {
+    return syscall3(87, fd, operation, 0);
+}
+
+int kosaba_fsync(int fd) {
+    return syscall3(88, fd, 0, 0);
+}
+
+int kosaba_ftruncate(int fd, long length) {
+    return syscall3(89, fd, length, 0);
 }

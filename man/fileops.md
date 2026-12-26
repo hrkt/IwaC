@@ -76,9 +76,11 @@ mode 適用は libc/kosaba_io.c)。
   成功 (モードは open / mkdir / chmod の
   時点で付ける)。fchmodat は AT_FDCWD の
   ときだけ chmod へ写す
-- fsync: 何もせず成功
-- ftruncate: 伸ばす方向だけ受ける
-  (末尾を 0 で埋める)。縮める方向は ENOSYS
+- fsync: カーネルの fsync (88) への写し。
+  通常ファイルのみ
+- ftruncate: カーネルの ftruncate (89) への
+  写し。縮小・延長とも可
+- flock: man/flock.md
 - statfs / fstatfs: ENOSYS
 - arc4random_buf: xorshift の簡易な乱数。
   暗号用途には使えない

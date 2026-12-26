@@ -16,6 +16,8 @@ char *strerror(int errnum) {
         return "Interrupted system call";
     if (errnum == EIO)
         return "Input/output error";
+    if (errnum == EAGAIN)
+        return "Resource temporarily unavailable";
     if (errnum == EBADF)
         return "Bad file descriptor";
     if (errnum == ENOMEM)
@@ -32,6 +34,10 @@ char *strerror(int errnum) {
         return "Invalid argument";
     if (errnum == ENOSPC)
         return "No space left on device";
+    if (errnum == EROFS)
+        return "Read-only file system";
+    if (errnum == EDEADLK)
+        return "Resource deadlock avoided";
     if (errnum == EXDEV)
         return "Cross-device link";
     if (errnum == ENOTEMPTY)

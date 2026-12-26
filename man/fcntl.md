@@ -37,4 +37,8 @@ POSIX の形。未準拠・割り切り:
 
 - FD_CLOEXEC の実効 (子起動で閉じる) は
   OS 対応待ち
-- F_GETFL / F_SETFL / ロック系は ENOSYS
+- F_GETFL / F_SETFL と fcntl 経由の
+  ロック (F_SETLK 等) は ENOSYS。
+  ファイルロック自体は flock と open の
+  O_SHLOCK / O_EXLOCK にある
+  (man/flock.md、man/open.md)

@@ -10,6 +10,10 @@
  *   rmdir    -> 14    chmod 60 で後付け)
  *   chdir    -> 15    getcwd -> 16
  *   chmod    -> 60
+ *   flock    -> 87    fsync  -> 88
+ *   ftruncate -> 89
+ *   (87〜89 は失敗が負の errno で返る。
+ *   2026-12-26、man/flock.md)
  *
  * OS に口が無いものは割り切る:
  * - rename: 通常ファイルはコピー+unlink。
@@ -33,6 +37,7 @@
 #include <limits.h>
 #include <sys/stat.h>
 #include <sys/mount.h>
+#include <sys/file.h>
 
 int kosaba_unlink(char *path);
 int kosaba_mkdir(char *path);
@@ -40,6 +45,9 @@ int kosaba_rmdir(char *path);
 int kosaba_chdir(char *path);
 int kosaba_getcwd(char *buf, int size);
 int kosaba_chmod(char *path, int mode);
+int kosaba_flock(int fd, int operation);
+int kosaba_fsync(int fd);
+int kosaba_ftruncate(int fd, long length);
 
 int unlink(char *path) {
     int r;
@@ -281,38 +289,47 @@ int fchownat(int fd, char *path, uid_t owner,
     return -1;
 }
 
-int fsync(int fd) {
-    /* 書き込みは即時反映の約束なので何もしない */
+/* flock: カーネルの flock (87) への写し。
+ * operation は BSD 値 (LOCK_SH / LOCK_EX /
+ * LOCK_NB / LOCK_UN) のまま渡る。失敗は
+ * 負の errno で返るので errno へ写す
+ * (競合 + LOCK_NB は EWOULDBLOCK、待ち中の
+ * シグナルは EINTR、死活検出は EDEADLK。
+ * man/flock.md) */
+int flock(int fd, int operation) {
+    int r;
+    r = kosaba_flock(fd, operation);
+    if (r < 0) {
+        errno = -r;
+        return -1;
+    }
     return 0;
 }
 
-/* ftruncate: 伸ばす方向だけ受ける (cp の
- * 穴あけ回避が末尾の 0 埋めに使う)。
- * 縮める方向は OS に口が無いので ENOSYS */
+/* fsync: カーネルの fsync (88) への写し。
+ * 通常ファイルのみ。以前の no-op は外した
+ * (man/fileops.md) */
+int fsync(int fd) {
+    int r;
+    r = kosaba_fsync(fd);
+    if (r < 0) {
+        errno = -r;
+        return -1;
+    }
+    return 0;
+}
+
+/* ftruncate: カーネルの ftruncate (89) への
+ * 写し。縮小・延長とも可で、読み書き位置の
+ * 保存・復元は要らない (以前の伸ばす方向だけ
+ * の受け口は外した。man/fileops.md) */
 int ftruncate(int fd, off_t length) {
-    long cur;
-    long end;
-    char zero;
-    cur = lseek(fd, 0, SEEK_CUR);
-    if (cur < 0)
-        return -1;
-    end = lseek(fd, 0, SEEK_END);
-    if (end < 0)
-        return -1;
-    if (length < end) {
-        lseek(fd, cur, SEEK_SET);
-        errno = ENOSYS;
+    int r;
+    r = kosaba_ftruncate(fd, length);
+    if (r < 0) {
+        errno = -r;
         return -1;
     }
-    if (length > end) {
-        zero = 0;
-        lseek(fd, length - 1, SEEK_SET);
-        if (write(fd, &zero, 1) != 1) {
-            lseek(fd, cur, SEEK_SET);
-            return -1;
-        }
-    }
-    lseek(fd, cur, SEEK_SET);
     return 0;
 }
 
@@ -594,9 +611,10 @@ void arc4random_buf(void *buf, size_t nbytes) {
  * 置き換えて一時ファイルを作る (POSIX)。
  * 名前は arc4random_buf の乱数から作り、
  * O_CREAT | O_EXCL で開く。既にあれば
- * 名前を変えて繰り返す。O_EXCL の原子性が
- * 無い (man/open.md) ので、競合相手がいる
- * ときの保証は本物より弱い。モードは
+ * 名前を変えて繰り返す。存在確認と作成は
+ * open_ex (86) の中で完結するので、競合
+ * 相手がいても既存ファイルは開かない。
+ * モードは
  * 0600 (POSIX の推奨) を open へ渡す。
  * 失敗したら template は不定 (POSIX)。
  * Berkeley DB 1.85 の一時ファイル用

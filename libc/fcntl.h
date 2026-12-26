@@ -2,8 +2,8 @@
  *
  * 値は Linux の x86_64 / RISC-V の並びに
  * そろえた。OS への受け口 (kosaba_io.c) が
- * O_CREAT を見て create システムコールへ
- * 振り分ける。
+ * カーネルの open_ex (86) の旗へ写す
+ * (2026-12-26)。
  */
 #ifndef FCNTL_H
 #define FCNTL_H
@@ -17,8 +17,8 @@
 #define O_ACCMODE (O_RDONLY | O_WRONLY | O_RDWR)
 #define O_CREAT 64
 /* O_CREAT と一緒のとき、既にあれば失敗する
- * (POSIX)。実体は kosaba_io.c の open で、
- * 存在確認と作成の間は原子性が無い
+ * (POSIX)。存在確認と作成は open_ex (86) の
+ * 1 回の中で完結するので原子性がある
  * (man/open.md) */
 #define O_EXCL 128
 #define O_TRUNC 512
@@ -27,11 +27,11 @@
 #define O_NOFOLLOW 131072
 
 /* 開くときのファイルロック (BSD 拡張)。
- * 値は BSD の並び。KosabaOS に flock 相当が
- * 無いので、open は黙って無視せず
- * errno = ENOSYS で失敗する。ロックの約束を
- * 黙って落とさないため (man/open.md)。
- * Berkeley DB 1.85 の dbopen が名前を使う */
+ * 値は BSD の並び。実体はカーネルの
+ * open_ex (86) で、開くのと同時に共有 /
+ * 排他ロックを取る (man/open.md、
+ * man/flock.md)。Berkeley DB 1.85 の
+ * dbopen が使う */
 #define O_SHLOCK 16
 #define O_EXLOCK 32
 
@@ -52,8 +52,8 @@
 #define AT_SYMLINK_NOFOLLOW 256
 
 /* POSIX の形: 第3引数は mode (O_CREAT のとき)。
- * KosabaOS には mode の概念が無いので受けて
- * 捨てる */
+ * 新規作成のときだけ、下位9ビットを umask で
+ * 落として open_ex (86) へ渡す (man/open.md) */
 int open(char *path, int flags, ...);
 int fcntl(int fd, int cmd, ...);
 

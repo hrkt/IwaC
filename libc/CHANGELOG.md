@@ -6,6 +6,30 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.24.0 (2026-12-26)
+
+KosabaOS のファイルロック実装 (main 56f853c、
+syscall 86〜89) に合わせて受け口を差し替えた。
+86〜89 は失敗が負の errno で返る:
+
+- open: open_ex (86) への写しになった。
+  O_CREAT | O_EXCL の存在確認と作成は
+  1 回の中で完結し原子性がある。
+  O_SHLOCK / O_EXLOCK (BSD 拡張) は
+  ENOSYS でなく実体のあるロックになった。
+  mode は新規作成時の下位9ビットを umask で
+  落として渡す。写し先の無い旗は EINVAL。
+  旧カーネルへのフォールバックは無い
+  (man/open.md)
+- sys/file.h: LOCK_SH / LOCK_EX / LOCK_NB /
+  LOCK_UN と flock (87 への写し、実体は
+  libc/file.c。man/flock.md)
+- fsync: no-op を外し 88 への写しになった。
+  ftruncate: 伸ばす方向だけの受け口を外し
+  89 への写しになった (縮小も可)
+- errno.h: EAGAIN / EWOULDBLOCK (11)、
+  EROFS (30)、EDEADLK (35) と strerror
+
 ## 0.23.0 (2026-12-26)
 
 LP64 化への追随 (iwac 0.2.0 と対。
