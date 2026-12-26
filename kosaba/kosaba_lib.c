@@ -22,9 +22,20 @@
  * だけで、同じソースがホストでも OS でも動く。
  */
 
-/* システムコールを1つ呼ぶ道具。番号は a7、引数は a0..a2、
- * 戻り値は a0 (KosabaOS の約束) */
+/* システムコールを1つ呼ぶ道具 (KosabaOS の約束:
+ * RISC-V は a7 / a0..a2 / ecall、Arm64 は x8 / x0..x2 / svc #0) */
 static long syscall3(long num, long a0, long a1, long a2) {
+#ifdef __aarch64__
+    register long r_x0 __asm__("x0") = a0;
+    register long r_x1 __asm__("x1") = a1;
+    register long r_x2 __asm__("x2") = a2;
+    register long r_x8 __asm__("x8") = num;
+    __asm__ volatile("svc #0"
+                     : "+r"(r_x0)
+                     : "r"(r_x1), "r"(r_x2), "r"(r_x8)
+                     : "memory");
+    return r_x0;
+#else
     register long r_a0 __asm__("a0") = a0;
     register long r_a1 __asm__("a1") = a1;
     register long r_a2 __asm__("a2") = a2;
@@ -34,6 +45,7 @@ static long syscall3(long num, long a0, long a1, long a2) {
                      : "r"(r_a1), "r"(r_a2), "r"(r_a7)
                      : "memory");
     return r_a0;
+#endif
 }
 
 /* 番号の約束 (KosabaOS doc/syscalls.md v1) */

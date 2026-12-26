@@ -54,6 +54,7 @@ static char name_pool[65536];  /* 名前の文字列 */
 /* 配置の約束 (KosabaOS のユーザープログラム) */
 static long CODE_BASE = 0x40000000;
 static long DATA_BASE = 0x40200000;
+static int link_machine;       /* 243 = RISC-V, 183 = AArch64 */
 
 /* ================= 道具 ================= */
 /* エラー: 理由を置いて 0 を返す (main が表示する) */
@@ -368,8 +369,17 @@ static int read_object_elf(int obj) {
     obj_arr_n = 0;
     if (eget8(4) != 2 || eget8(5) != 1)
         return fail("ELF の形が違います (64ビット LE のみ)");
-    if (eget16(16) != 1 || eget16(18) != 243)
-        return fail("ELF の形が違います (ET_REL / RISC-V のみ)");
+    int mach = eget16(18);
+    if (eget16(16) != 1 || (mach != 243 && mach != 183))
+        return fail("ELF の形が違います (ET_REL / RISC-V または AArch64 のみ)");
+    if (link_machine == 0)
+        link_machine = mach;
+    else if (link_machine != mach)
+        return fail("アーキテクチャが食い違います");
+    int r_abs64 = mach == 183 ? 257 : 2;
+    int r_call = mach == 183 ? 283 : 17;
+    int r_pcrel = mach == 183 ? 275 : 23;
+    int r_abs_hi = mach == 183 ? -1 : 26;
     long shoff = eget64(40);
     int shnum = eget16(60);
     int shstrndx = eget16(62);
@@ -597,9 +607,9 @@ static int read_object_elf(int obj) {
             long radd = eget64(rb + 16);
             if (is_arrays) {
                 /* 関数ポインタ配列の初期値 (v44、
-                 * R_RISCV_64): 相手は関数。埋めるのは
+                 * R_RISCV_64 / R_AARCH64_ABS64): 相手は関数。埋めるのは
                  * 配置が決まってから (afix に記録) */
-                if (rtype != 2 || rsym < 0 ||
+                if (rtype != r_abs64 || rsym < 0 ||
                     esym_sym[rsym] < 0 ||
                     sym_kind[esym_sym[rsym]] != 1)
                     return fail("知らない配列再配置があります");
@@ -625,8 +635,8 @@ static int read_object_elf(int obj) {
             }
             if (is_data) {
                 /* 文字列か関数へのポインタ初期値
-                 * (R_RISCV_64) */
-                if (rtype != 2)
+                 * (R_RISCV_64 / R_AARCH64_ABS64) */
+                if (rtype != r_abs64)
                     return fail("知らないデータ再配置があります");
                 int is_str = (esym_tag[rsym] == 1);
                 int fsym = -1;
@@ -659,8 +669,8 @@ static int read_object_elf(int obj) {
                 edata_hit[hit] = 1;
                 continue;
             }
-            if (rtype == 17) {
-                /* R_RISCV_JAL: 関数呼び出し。パスA では
+            if (rtype == r_call) {
+                /* R_RISCV_JAL / R_AARCH64_CALL26: 関数呼び出し。パスA では
                  * 検証と印だけ (穴埋めはパスB) */
                 if (esym_tag[rsym] != 0 && esym_tag[rsym] != 4)
                     return fail("呼び出しの相手が違います");
@@ -668,19 +678,29 @@ static int read_object_elf(int obj) {
                     return fail("穴の場所が決まりません");
                 if (esym_tag[rsym] == 0)
                     sym_called[esym_sym[rsym]] = 1;
-            } else if (rtype == 23) {
-                /* R_RISCV_PCREL_HI20: 住所作りの組の頭。
-                 * 組は2語なので、後半の収まりも見る */
-                if (esym_tag[rsym] != 1 &&
-                    esym_tag[rsym] != 0 && esym_tag[rsym] != 4)
+            } else if (rtype == r_pcrel) {
+                /* R_RISCV_PCREL_HI20 / R_AARCH64_ADR_PREL_PG_HI21:
+                 * 住所作りの組の頭。組は2語なので、後半の収まりも見る。
+                 * AArch64 では絶対アドレス (SHN_ABS) も ADRP+ADD で組む */
+                if (mach == 183 && esym_tag[rsym] == 2) {
+                    int found = 0;
+                    for (int e = 0; e < neabs; e++) {
+                        if (eabs_idx[e] == (int)rsym)
+                            found = 1;
+                    }
+                    if (!found)
+                        return fail("絶対アドレスが見つかりません");
+                } else if (esym_tag[rsym] != 1 &&
+                           esym_tag[rsym] != 0 && esym_tag[rsym] != 4) {
                     return fail("住所作りの相手が違います");
+                }
                 if (!off_covered(obj, roff) ||
                     !off_covered(obj, roff + 4))
                     return fail("穴の場所が決まりません");
                 if (esym_tag[rsym] == 0 ||
                     esym_tag[rsym] == 4)
                     sym_addref[esym_sym[rsym]] = 1;
-            } else if (rtype == 26) {
+            } else if (r_abs_hi >= 0 && rtype == r_abs_hi) {
                 /* R_RISCV_HI20: 絶対アドレスの組の頭 */
                 int found = 0;
                 for (int e = 0; e < neabs; e++) {
@@ -693,7 +713,7 @@ static int read_object_elf(int obj) {
                     !off_covered(obj, roff + 4))
                     return fail("穴の場所が決まりません");
             }
-            /* 24 / 27 (LO12) と 51 (RELAX) は組の後半
+            /* LO12 (24/27/277) と RELAX (51) は組の後半
              * または印なので読み飛ばす */
         }
     }
@@ -794,7 +814,9 @@ static int layout(void) {
         sym_addr[s] = CODE_BASE + out_len;  /* 0x40000000 */
         out_len += sym_size[s];
     }
-    big_link = out_len > 1048572;
+    big_link = link_machine == 183
+                   ? out_len > 134217724
+                   : out_len > 1048572;
     /* 文字列: オブジェクトの並び順に */
     long spos = 0;
     for (int o = 0; o < nobj; o++) {
@@ -985,6 +1007,44 @@ static int patch_one(int obj, long off, int place, int kind,
                      int s, long val) {
     long pc = CODE_BASE + place;
     long foff = pb_text_off + off;
+    if (link_machine == 183) {
+        if (kind == 1 || kind == 2) {
+            if (sym_obj[s] < 0) {
+                if (kind == 1) {
+                    err_sym = s;
+                    return fail("未定義の関数が呼ばれています");
+                }
+                put32(foff, 0xD503201FL);  /* AArch64 nop */
+                return 1;
+            }
+            long diff = sym_addr[s] - pc;
+            if (diff < -134217728L || diff > 134217724L)
+                return fail("呼び出しが届きません (約128MBまで)");
+            long w = (get32(foff) & 0xFC000000L) |
+                     ((diff >> 2) & 0x03FFFFFFL);
+            put32(foff, w);
+            return 1;
+        }
+        long target;
+        if (kind == 3)
+            target = sym_addr[s] + val;
+        else if (kind == 4)
+            target = DATA_BASE + obj_str_final[obj] + val;
+        else
+            target = val;
+        long pc_page = pc & ~4095L;
+        long tgt_page = target & ~4095L;
+        long pgr = (tgt_page - pc_page) >> 12;
+        long immlo = pgr & 3L;
+        long immhi = (pgr >> 2) & 0x7FFFFL;
+        long w0 = (get32(foff) & 0x9F00001FL) |
+                  (immlo << 29) | (immhi << 5);
+        put32(foff, w0);
+        long lo12 = target & 4095L;
+        long w1 = (get32(foff + 4) & 0xFFC003FFL) | (lo12 << 10);
+        put32(foff + 4, w1);
+        return 1;
+    }
     if (kind == 1 || kind == 2) {
         if (sym_obj[s] < 0) {
             if (kind == 1) {
@@ -1042,6 +1102,9 @@ static int patch_object(int obj) {
         esec_name(shoff, shstr_off, target_i, tnm);
         if (!ds_streq(tnm, ".text"))
             continue;
+        int r_call = link_machine == 183 ? 283 : 17;
+        int r_pcrel = link_machine == 183 ? 275 : 23;
+        int r_abs_hi = link_machine == 183 ? -1 : 26;
         long cnt = esec_size / 24;
         for (long ri = 0; ri < cnt; ri++) {
             long rb = esec_off + ri * 24;
@@ -1050,7 +1113,7 @@ static int patch_object(int obj) {
             long rsym = rinfo / (1L << 32);
             long rtype = rinfo % (1L << 32);
             long radd = eget64(rb + 16);
-            if (rtype == 17) {
+            if (rtype == r_call) {
                 int place = site_final(obj, (int)roff);
                 if (place < 0)
                     return fail("穴の場所が決まりません");
@@ -1058,11 +1121,18 @@ static int patch_object(int obj) {
                 if (!patch_one(obj, roff, place, kind,
                                esym_sym[rsym], 0))
                     return 0;
-            } else if (rtype == 23) {
+            } else if (rtype == r_pcrel) {
                 int place = site_final(obj, (int)roff);
                 if (place < 0)
                     return fail("穴の場所が決まりません");
-                if (esym_tag[rsym] == 1) {
+                if (link_machine == 183 && esym_tag[rsym] == 2) {
+                    long val = 0;
+                    for (int e = 0; e < neabs; e++)
+                        if (eabs_idx[e] == (int)rsym)
+                            val = eabs_val[e];
+                    if (!patch_one(obj, roff, place, 5, -1, val))
+                        return 0;
+                } else if (esym_tag[rsym] == 1) {
                     if (!patch_one(obj, roff, place, 4, -1,
                                    radd))
                         return 0;
@@ -1071,7 +1141,7 @@ static int patch_object(int obj) {
                                    esym_sym[rsym], radd))
                         return 0;
                 }
-            } else if (rtype == 26) {
+            } else if (r_abs_hi >= 0 && rtype == r_abs_hi) {
                 int place = site_final(obj, (int)roff);
                 if (place < 0)
                     return fail("穴の場所が決まりません");
@@ -1082,7 +1152,7 @@ static int patch_object(int obj) {
                 if (!patch_one(obj, roff, place, 5, -1, val))
                     return 0;
             }
-            /* 24 / 27 / 51 は組の後半または印 */
+            /* LO12 (24 / 27 / 277) と RELAX (51) は組の後半または印 */
         }
     }
     return 1;
@@ -1208,8 +1278,8 @@ static int write_elf(void) {
     out_byte(0);
     for (int i = 0; i < 8; i++)
         out_byte(0);
-    out16(2);         /* ET_EXEC */
-    out16(243);       /* RISC-V */
+    out16(2);              /* ET_EXEC */
+    out16(link_machine);   /* RISC-V (243) / AArch64 (183) */
     out32(1);
     out64(code_base); /* e_entry */
     out64(64);        /* e_phoff */

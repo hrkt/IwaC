@@ -238,6 +238,10 @@ static int ninst;
 /* 入口の情報 */
 static int prefix_n;
 static int has_entry;
+static int asari_arch;         /* 0 = riscv64, 1 = arm64 */
+static int a_inst_off[40961];  /* Arm64 各命令の展開先バイト位置 */
+static int a_cur_off;
+static int a_do_emit;
 
 /* 呼び出しの注記 (来た順) */
 static int call_site[8192];
@@ -449,7 +453,10 @@ static int read_input(char *path) {
             return fail("end がありません");
         if (ds_streq(tok_buf, "end"))
             break;
-        if (ds_streq(tok_buf, "prefix")) {
+        if (ds_streq(tok_buf, "arch")) {
+            read_tok();
+            asari_arch = ds_streq(tok_buf, "arm64") ? 1 : 0;
+        } else if (ds_streq(tok_buf, "prefix")) {
             prefix_n = (int)read_num();
         } else if (ds_streq(tok_buf, "flush")) {
             read_num();  /* 振り分けは書き手が済ませている */
@@ -899,6 +906,219 @@ static void ebytes(char *p, long n) {
         ebyte(p[i] & 0xff);
 }
 
+/* ================= AArch64 エンコーダ (src/04b-arm64.c と対) ================= */
+/* mode 0: raw, 1: R, 2: I12, 3: U, 4: LDUR/STUR, 5: 32bit定数ロード */
+static void a_enc(int mode, unsigned int b, int d, int n, int m) {
+    if (mode == 5) {
+        long v = (long)m;
+        int lo = (int)(v & 0xFFFFL);
+        int hi = (int)((v >> 16) & 0xFFFFL);
+        if (v >= 0 && v <= 65535L) { a_enc(3, 0xD2800000u, d, lo, 0); return; }
+        if (v < 0 && v >= -65536L) { a_enc(3, 0x92800000u, d, (~lo) & 0xFFFF, 0); return; }
+        if (v >= 0) {
+            if (lo == 0) a_enc(3, 0xD2A00000u, d, hi, 0);
+            else { a_enc(3, 0xD2800000u, d, lo, 0); a_enc(3, 0xF2A00000u, d, hi, 0); }
+        } else {
+            a_enc(3, 0x92A00000u, d, (~hi) & 0xFFFF, 0);
+            if (lo != 0xFFFF) a_enc(3, 0xF2800000u, d, lo, 0);
+        }
+        return;
+    }
+    unsigned int w = b;
+    if (mode == 1) w = b | ((unsigned int)m << 16) | ((unsigned int)n << 5) | (unsigned int)d;
+    else if (mode == 2) w = b | ((unsigned int)m << 10) | ((unsigned int)n << 5) | (unsigned int)d;
+    else if (mode == 3) w = b | ((unsigned int)n << 5) | (unsigned int)d;
+    else if (mode == 4) w = b | (((unsigned int)m & 0x1FFu) << 12) | ((unsigned int)n << 5) | (unsigned int)d;
+    if (a_do_emit) eu32((long)w);
+    a_cur_off = a_cur_off + 4;
+}
+
+static void a_mem_op(unsigned int uop, int rt, int rn, int is_sp, int imm) {
+    unsigned int sop = uop + 0x01000000u;
+    int shift = (int)((uop >> 30) & 3u);
+    if (imm >= -256 && imm <= 255) { a_enc(4, uop, rt, rn, imm); return; }
+    if (imm >= 0 && (imm & ((1 << shift) - 1)) == 0 && (imm >> shift) < 4096) {
+        a_enc(2, sop, rt, rn, imm >> shift);
+        return;
+    }
+    if (imm > -4096 && imm < 4096)
+        a_enc(2, imm >= 0 ? 0x91000000u : 0xD1000000u, 16, rn, imm >= 0 ? imm : -imm);
+    else {
+        a_enc(5, 0u, 16, 0, imm);
+        a_enc(1, is_sp ? 0x8B206000u : 0x8B000000u, 16, rn, 16);
+    }
+    a_enc(3, sop, rt, 16, 0);
+}
+
+static int a_emit_inst(int i) {
+    int op = iop[i];
+    int rd = ird[i];
+    int rs1 = irs1[i];
+    int rs2 = irs2[i];
+    int imm = (int)iimm[i];
+    char *rm = "BABBB,-.@6#$%&'()*789:;<=>?5/012";
+    char *ks = "0011504080540001110301111008004444551010679999000:;::;;<<088883302222022004";
+    int ard = (rm[rd & 31] & 0xff) - 35;
+    int an = (rm[rs1 & 31] & 0xff) - 35;
+    int am = (rm[rs2 & 31] & 0xff) - 35;
+    int k = (ks[op] & 0xff) - 48;
+    unsigned int b = 0u;
+
+    if (k > 0) {
+        char *bs =
+            "00000000000000008b000000cb000000380000000000000038400000000000000000000000000000"
+            "f8000000f84000000000000000000000000000008a0000009b007c009ac00c0000000000ca000000"
+            "000000009ac020009ac02800aa000000ca0000000000000000000000000000010000000000000000"
+            "7880000078400000b8800000b840000078000000b80000009ac00800000000009ac0240000000000"
+            "fc400000fc0000001e6028001e6038001e6008001e6018000000000000000000000000009e670000"
+            "9e6600009e6200009e6300009e7800009e7900001e6140001e604000000000000000000b0000000a"
+            "00000003000000028a000000aa000000000000000b0000004b0000001b007c001ac00c0000000000"
+            "1ac020001ac02800000000000000000038800000";
+        for (int j = 0; j < 8; j++)
+            b = (b << 4) | (unsigned int)ds_hexval(bs[op * 8 + j]);
+        if (k == 1) a_enc(1, b, ard, an, am);
+        else if (k == 2) {
+            a_enc(1, b, ard, an, am);
+            if (rd != 0) a_enc(3, 0x93407C00u, ard, ard, 0);
+        } else if (k == 3) {
+            a_enc(5, 0u, 16, 0, imm);
+            a_enc(1, b, ard, an, 16);
+        } else if (k <= 7) {
+            int rt = k == 4 ? ard : (k == 5 ? am : (k == 6 ? (rd & 31) : (rs2 & 31)));
+            a_mem_op(b, rt, rs1 == 2 ? 31 : an, rs1 == 2, imm);
+        } else if (k == 8) {
+            int off = a_do_emit ? (a_inst_off[imm] - (a_cur_off + 4)) : 0;
+            a_enc(1, 0xEB00001Fu, 31, an, am);
+            a_enc(0, 0x54000000u | ((((unsigned int)(off >> 2)) & 0x7FFFFu) << 5) | b, 0, 0, 0);
+        } else if (k == 9) a_enc(1, b, rd & 31, rs1 & 31, rs2 & 31);
+        else if (k == 10) a_enc(3, b, rd & 31, an, 0);
+        else if (k == 11) a_enc(3, b, ard, rs1 & 31, 0);
+        else a_enc(3, b, rd & 31, rs1 & 31, 0);
+        return 1;
+    }
+
+    if (op == OP_AUIPC) {
+        int tmp = rd == 2 ? 16 : ard;
+        a_enc(3, 0x90000000u, tmp, 0, 0);
+        if (!a_do_emit && i + 1 < ninst) a_inst_off[i + 1] = a_cur_off;
+        a_enc(3, 0x91000000u, rd == 2 ? 31 : ard, tmp, 0);
+        return 2;
+    }
+    if (op == OP_LUI) {
+        if (rd == 0) a_enc(0, 0xD503201Fu, 0, 0, 0);
+        else a_enc(5, 0u, ard, 0, (int)((unsigned int)imm << 12));
+        return 1;
+    }
+    if (op == OP_ADDI || op == OP_ADDIW) {
+        int isw = op == OP_ADDIW;
+        if (rd == 0) a_enc(0, 0xD503201Fu, 0, 0, 0);
+        else if (rs1 == 0) a_enc(5, 0u, ard, 0, imm);
+        else if (isw && imm == 0) a_enc(3, 0x93407C00u, ard, an, 0);
+        else if (!isw && imm == 0 && rd != 2 && rs1 != 2)
+            a_enc(1, 0xAA0003E0u, ard, 31, an);
+        else {
+            int dr = (!isw && rd == 2) ? 31 : ard;
+            int sr = (!isw && rs1 == 2) ? 31 : an;
+            if (imm > -4096 && imm < 4096)
+                a_enc(2, imm >= 0 ? (isw ? 0x11000000u : 0x91000000u)
+                                  : (isw ? 0x51000000u : 0xD1000000u),
+                      dr, sr, imm >= 0 ? imm : -imm);
+            else {
+                a_enc(5, 0u, 16, 0, imm);
+                a_enc(1, isw ? 0x0B000000u : ((rd == 2 || rs1 == 2) ? 0x8B206000u : 0x8B000000u),
+                      dr, sr, 16);
+            }
+            if (isw) a_enc(3, 0x93407C00u, ard, ard, 0);
+        }
+        return 1;
+    }
+    if (op == OP_SLLI || op == OP_SRLI || op == OP_SRAI ||
+        op == OP_SLLIW || op == OP_SRAIW) {
+        if (rd == 0) { a_enc(0, 0xD503201Fu, 0, 0, 0); return 1; }
+        int isw = (op == OP_SLLIW || op == OP_SRAIW);
+        int sh = imm & (isw ? 31 : 63);
+        if (op == OP_SLLI || op == OP_SLLIW) {
+            if (sh == 0)
+                a_enc(isw ? 3 : 1, isw ? 0x93407C00u : 0xAA0003E0u,
+                      ard, isw ? an : 31, isw ? 0 : an);
+            else {
+                int w = isw ? 32 : 64;
+                a_enc(0, (isw ? 0x53000000u : 0xD3400000u) |
+                      ((unsigned int)(w - sh) << 16) |
+                      ((unsigned int)(w - 1 - sh) << 10) |
+                      ((unsigned int)an << 5) | (unsigned int)ard, 0, 0, 0);
+                if (isw) a_enc(3, 0x93407C00u, ard, ard, 0);
+            }
+        } else {
+            a_enc(1, op == OP_SRLI ? 0xD340FC00u :
+                     (op == OP_SRAI ? 0x9340FC00u : 0x13007C00u), ard, an, sh);
+            if (isw) a_enc(3, 0x93407C00u, ard, ard, 0);
+        }
+        return 1;
+    }
+    if (op == OP_REM || op == OP_REMU || op == OP_REMW) {
+        int isw = op == OP_REMW;
+        a_enc(1, isw ? 0x1AC00C00u : (op == OP_REM ? 0x9AC00C00u : 0x9AC00800u),
+              16, an, am);
+        a_enc(0, (isw ? 0x1B008000u : 0x9B008000u) | ((unsigned int)am << 16) |
+              ((unsigned int)an << 10) | (16u << 5) | (unsigned int)ard, 0, 0, 0);
+        if (isw && rd != 0) a_enc(3, 0x93407C00u, ard, ard, 0);
+        return 1;
+    }
+    if (op == OP_SLT || op == OP_SLTU || op == OP_SLTI || op == OP_SLTIU ||
+        op == OP_FEQ_D || op == OP_FLT_D || op == OP_FLE_D) {
+        unsigned int inv = 2u;
+        if (op == OP_SLT || op == OP_SLTI) inv = 10u;
+        else if (op == OP_FEQ_D) inv = 1u;
+        else if (op == OP_FLT_D) inv = 5u;
+        else if (op == OP_FLE_D) inv = 8u;
+        if (op == OP_FEQ_D || op == OP_FLT_D || op == OP_FLE_D)
+            a_enc(1, 0x1E602000u, 0, rs1 & 31, rs2 & 31);
+        else {
+            int rhs = am;
+            if (op == OP_SLTI || op == OP_SLTIU) { a_enc(5, 0u, 16, 0, imm); rhs = 16; }
+            a_enc(1, 0xEB00001Fu, 31, an, rhs);
+        }
+        a_enc(0, 0x9A9F07E0u | (inv << 12) | (unsigned int)ard, 0, 0, 0);
+        return 1;
+    }
+    if (op == OP_JAL) {
+        unsigned int base = rd == 0 ? 0x14000000u : 0x94000000u;
+        int off = (!is_call[i] && a_do_emit) ? (a_inst_off[imm] - a_cur_off) : 0;
+        a_enc(0, base | (((unsigned int)(off >> 2)) & 0x03FFFFFFu), 0, 0, 0);
+        return 1;
+    }
+    if (op == OP_JALR) {
+        if (rd == 0 && rs1 == 1 && imm == 0) a_enc(0, 0xD65F03C0u, 0, 0, 0);
+        else a_enc(3, rd != 0 ? 0xD63F0000u : 0xD61F0000u, 0, an, 0);
+        return 1;
+    }
+    if (op == OP_ECALL) {
+        a_enc(0, 0xAA0703E8u, 0, 0, 0);
+        a_enc(0, 0xD4000001u, 0, 0, 0);
+        return 1;
+    }
+    a_enc(0, op == OP_CSRS ? 0xD503201Fu : 0xD503203Fu, 0, 0, 0);
+    return 1;
+}
+
+static void a_measure_all(void) {
+    a_do_emit = 0;
+    a_cur_off = 0;
+    for (int i = 0; i < ninst; ) {
+        a_inst_off[i] = a_cur_off;
+        i = i + a_emit_inst(i);
+    }
+    a_inst_off[ninst] = a_cur_off;
+}
+
+static void a_emit_range(int start) {
+    a_do_emit = 1;
+    a_cur_off = a_inst_off[start];
+    for (int i = start; i < ninst; )
+        i = i + a_emit_inst(i);
+}
+
 /* ================= レコードの数えと検索 =================
  * ELF のシンボル表は「関数は名簿の順、変数は枠の順、
  * 配列は名簿の順」で並ぶ。レコードはその順で届いて
@@ -1121,6 +1341,12 @@ static void edescribe_local(int i, int start) {
         ed_shndx = i;
         return;
     }
+    if (asari_arch == 1) {
+        int r = i - 6;
+        ed_shndx = 0xfff1;  /* SHN_ABS */
+        ed_value = abs_val[r];
+        return;
+    }
     if (i < 6 + naddr) {
         int r = i - 6;
         ed_shndx = 1;  /* .text */
@@ -1144,7 +1370,9 @@ static void edescribe_global(int g, int has_entry, int start) {
     if (has_entry && g == 0) {
         ed_name = "iwac_entry";
         ed_shndx = 1;
-        ed_size = (long)prefix_n * 4;
+        ed_size = asari_arch == 1
+                      ? (long)a_inst_off[prefix_n]
+                      : (long)prefix_n * 4;
         return;
     }
     if (g < off0 + cnt_func()) {
@@ -1159,8 +1387,15 @@ static void edescribe_global(int g, int has_entry, int start) {
                 if (rec_kind[r] == 'f') {
                     ed_info = rec_local[r] ? 0x02 : 0x12;
                     ed_shndx = 1;
-                    ed_value = (rec_n1[r] - start) * 4;
-                    ed_size = rec_n2[r] * 4;
+                    if (asari_arch == 1) {
+                        ed_value = (long)a_inst_off[rec_n1[r]] -
+                                   (long)a_inst_off[start];
+                        ed_size = (long)a_inst_off[rec_n1[r] + rec_n2[r]] -
+                                  (long)a_inst_off[rec_n1[r]];
+                    } else {
+                        ed_value = (rec_n1[r] - start) * 4;
+                        ed_size = rec_n2[r] * 4;
+                    }
                 } else if (rec_local[r]) {
                     ed_info = 0;  /* LOCAL / NOTYPE (v64) */
                 } else if (ds_streq(ed_name, "kosaba_flush")) {
@@ -1249,6 +1484,7 @@ static int el_nsym;
 static int el_nrela_data;
 static long el_data_size;
 static long el_bss_size;
+static long el_text_size;
 static long el_strings_off;
 static long el_strings_size;
 static long el_arrays_off;
@@ -1290,6 +1526,8 @@ static void eshdr(int name, int type, long flags, long off,
 /* 段1: 数えて置き場所を決め、ヘッダ・.text・
  * .iwac.strings・.iwac.arrays の中身を書く */
 static void elf_part1(void) {
+    if (asari_arch == 1)
+        a_measure_all();
     el_start = has_entry ? 0 : prefix_n;
     el_off0 = has_entry ? 1 : 0;
     el_aend = ainit_end();
@@ -1297,10 +1535,13 @@ static void elf_part1(void) {
     int nv = cnt_var();
     int na = cnt_arr();
     int flush_extra = (has_callopt() && !flush_in_recs()) ? 1 : 0;
-    int nlocals = 6 + naddr + nabs;
+    int nlocals = asari_arch == 1 ? (6 + nabs) : (6 + naddr + nabs);
     int nglob = el_off0 + nf + nv + na + flush_extra;
     long img = img_slots();
-    long text_size = (long)(ninst - el_start) * 4;
+    long text_size = asari_arch == 1
+                         ? (long)a_inst_off[ninst] - (long)a_inst_off[el_start]
+                         : (long)(ninst - el_start) * 4;
+    el_text_size = text_size;
     long strtab_size = 1;
     for (int s2 = 0; s2 < nlocals + nglob; s2++)
         strtab_size += ds_strlen(esym_name(s2, nlocals,
@@ -1346,8 +1587,8 @@ static void elf_part1(void) {
     ebyte(2); ebyte(1); ebyte(1); ebyte(0);
     for (int k = 0; k < 8; k++)
         ebyte(0);
-    eu16(1);          /* ET_REL */
-    eu16(243);        /* EM_RISCV */
+    eu16(1);                            /* ET_REL */
+    eu16(asari_arch == 1 ? 183 : 243);  /* EM_AARCH64 / EM_RISCV */
     eu32(1);
     eu64(0);
     eu64(0);
@@ -1359,9 +1600,13 @@ static void elf_part1(void) {
     eu16(64);
     eu16(12);
     eu16(11);
-    /* .text (呼び出しの穴は encode_inst が正規形に) */
-    for (int i = el_start; i < ninst; i++)
-        eu32(encode_inst(i));
+    /* .text */
+    if (asari_arch == 1) {
+        a_emit_range(el_start);
+    } else {
+        for (int i = el_start; i < ninst; i++)
+            eu32(encode_inst(i));
+    }
     /* .iwac.strings */
     ebytes(str_bytes, str_len);
     /* .iwac.arrays の中身 (初期値があるときだけ) */
@@ -1408,81 +1653,93 @@ static void elf_part2(void) {
     }
     /* .rela.text: 呼び出し */
     epad8();
-    for (int r = 0; r < ncall; r++) {
-        int sym;
-        if (call_kind[r] == 2) {
-            if (flush_in_recs())
+    {
+        long r_call = asari_arch == 1 ? 283L : 17L;
+        long r_abs64 = asari_arch == 1 ? 257L : 2L;
+        long base_off = asari_arch == 1 ? (long)a_inst_off[el_start] : 0L;
+        for (int r = 0; r < ncall; r++) {
+            int sym;
+            if (call_kind[r] == 2) {
+                if (flush_in_recs())
+                    sym = el_nlocals + el_off0 +
+                          func_rank("kosaba_flush");
+                else
+                    sym = el_nlocals + el_off0 + el_nf + el_nv +
+                          el_na;
+            } else {
                 sym = el_nlocals + el_off0 +
-                      func_rank("kosaba_flush");
-            else
-                sym = el_nlocals + el_off0 + el_nf + el_nv +
-                      el_na;
-        } else {
-            sym = el_nlocals + el_off0 +
-                  func_rank(name_pool + call_name[r]);
-        }
-        eu64((long)(call_site[r] - el_start) * 4);
-        eu64(((long)sym << 32) | 17);  /* R_RISCV_JAL */
-        eu64(0);
-    }
-    /* .rela.text: 住所作りの組 (HI20 + LO12) */
-    for (int r = 0; r < naddr; r++) {
-        int sym;
-        long add = 0;
-        if (addr_kind[r] == 1) {
-            sym = 4;  /* .iwac.strings のセクション */
-            add = addr_val[r];
-        } else if (addr_kind[r] == 2) {
-            sym = el_nlocals + el_off0 + el_nf +
-                  var_rank(name_pool + addr_name[r]);
-        } else if (addr_kind[r] == 4) {
-            /* 関数のシンボル (v44) */
-            sym = el_nlocals + el_off0 +
-                  func_rank(name_pool + addr_name[r]);
-        } else {
-            sym = el_nlocals + el_off0 + el_nf + el_nv +
-                  arr_rank(name_pool + addr_name[r]);
-        }
-        eu64((long)(addr_site[r] - el_start) * 4);
-        eu64(((long)sym << 32) | 23);  /* PCREL_HI20 */
-        eu64(add);
-        eu64((long)(addr_site[r] - el_start) * 4 + 4);
-        eu64(((long)(6 + r) << 32) | 24);  /* PCREL_LO12_I */
-        eu64(0);
-    }
-    /* .rela.text: 絶対アドレスの組 */
-    for (int r = 0; r < nabs; r++) {
-        int sym = 6 + naddr + r;
-        eu64((long)(abs_site[r] - el_start) * 4);
-        eu64(((long)sym << 32) | 26);  /* R_RISCV_HI20 */
-        eu64(0);
-        eu64((long)(abs_site[r] - el_start) * 4 + 4);
-        eu64(((long)sym << 32) | 27);  /* R_RISCV_LO12_I */
-        eu64(0);
-    }
-    /* .rela.data: 文字列と関数へのポインタの初期値
-     * (レコードの順 = 枠の順、本体と同じ並び) */
-    for (int r = 0; r < nrec; r++) {
-        if (rec_kind[r] == 'p') {
-            eu64(var_slotpos(name_pool + rec_name[r]) * 8);
-            eu64(((long)4 << 32) | 2);  /* R_RISCV_64 */
-            eu64(rec_n1[r]);
-        } else if (rec_kind[r] == 'F') {
-            int sym = el_nlocals + el_off0 +
-                      func_rank(name_pool + rec_n1[r]);
-            eu64(var_slotpos(name_pool + rec_name[r]) * 8);
-            eu64(((long)sym << 32) | 2);  /* R_RISCV_64 */
+                      func_rank(name_pool + call_name[r]);
+            }
+            long roff = asari_arch == 1
+                            ? (long)a_inst_off[call_site[r]] - base_off
+                            : (long)(call_site[r] - el_start) * 4;
+            eu64(roff);
+            eu64(((long)sym << 32) | r_call);
             eu64(0);
         }
-    }
-    /* .rela.iwac.arrays: 関数ポインタ配列の初期値
-     * (v44) */
-    for (int i = 0; i < naf; i++) {
-        int sym = el_nlocals + el_off0 +
-                  func_rank(name_pool + af_func[i]);
-        eu64(af_off[i]);
-        eu64(((long)sym << 32) | 2);  /* R_RISCV_64 */
-        eu64(0);
+        /* .rela.text: 住所作りの組 */
+        for (int r = 0; r < naddr; r++) {
+            int sym;
+            long add = 0;
+            if (addr_kind[r] == 1) {
+                sym = 4;  /* .iwac.strings のセクション */
+                add = addr_val[r];
+            } else if (addr_kind[r] == 2) {
+                sym = el_nlocals + el_off0 + el_nf +
+                      var_rank(name_pool + addr_name[r]);
+            } else if (addr_kind[r] == 4) {
+                sym = el_nlocals + el_off0 +
+                      func_rank(name_pool + addr_name[r]);
+            } else {
+                sym = el_nlocals + el_off0 + el_nf + el_nv +
+                      arr_rank(name_pool + addr_name[r]);
+            }
+            long roff = asari_arch == 1
+                            ? (long)a_inst_off[addr_site[r]] - base_off
+                            : (long)(addr_site[r] - el_start) * 4;
+            eu64(roff);
+            eu64(((long)sym << 32) | (asari_arch == 1 ? 275L : 23L));
+            eu64(add);
+            eu64(roff + 4);
+            eu64(((long)(asari_arch == 1 ? sym : (6 + r)) << 32) |
+                 (asari_arch == 1 ? 277L : 24L));
+            eu64(asari_arch == 1 ? add : 0L);
+        }
+        /* .rela.text: 絶対アドレスの組 */
+        for (int r = 0; r < nabs; r++) {
+            int sym = asari_arch == 1 ? (6 + r) : (6 + naddr + r);
+            long roff = asari_arch == 1
+                            ? (long)a_inst_off[abs_site[r]] - base_off
+                            : (long)(abs_site[r] - el_start) * 4;
+            eu64(roff);
+            eu64(((long)sym << 32) | (asari_arch == 1 ? 275L : 26L));
+            eu64(0);
+            eu64(roff + 4);
+            eu64(((long)sym << 32) | (asari_arch == 1 ? 277L : 27L));
+            eu64(0);
+        }
+        /* .rela.data */
+        for (int r = 0; r < nrec; r++) {
+            if (rec_kind[r] == 'p') {
+                eu64(var_slotpos(name_pool + rec_name[r]) * 8);
+                eu64(((long)4 << 32) | r_abs64);
+                eu64(rec_n1[r]);
+            } else if (rec_kind[r] == 'F') {
+                int sym = el_nlocals + el_off0 +
+                          func_rank(name_pool + rec_n1[r]);
+                eu64(var_slotpos(name_pool + rec_name[r]) * 8);
+                eu64(((long)sym << 32) | r_abs64);
+                eu64(0);
+            }
+        }
+        /* .rela.iwac.arrays */
+        for (int i = 0; i < naf; i++) {
+            int sym = el_nlocals + el_off0 +
+                      func_rank(name_pool + af_func[i]);
+            eu64(af_off[i]);
+            eu64(((long)sym << 32) | r_abs64);
+            eu64(0);
+        }
     }
 }
 
@@ -1523,8 +1780,7 @@ static void elf_part3(void) {
             noff[i] = acc;
             acc += ds_strlen(esec_name(i)) + 1;
         }
-        eshdr((int)noff[1], 1, 6, 64,
-              (long)(ninst - el_start) * 4, 4);
+        eshdr((int)noff[1], 1, 6, 64, el_text_size, 4);
         eshdr((int)noff[2], 1, 3, el_data_off, el_data_size, 8);
         eshdr((int)noff[3], 8, 3, el_data_off + el_data_size,
               el_bss_size, 8);

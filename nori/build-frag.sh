@@ -18,16 +18,19 @@
 # ストリーミング化 (doc/nori-streaming.md) で、
 # コード置き場・文字列置き場・再配置表は消えた。
 # 残る容量プロファイル (標準 → 断片):
-#   名前表         4096 → 1152 (配列 18 本とも。
+#   名前表         4096 → 1280 (配列 18 本とも。
 #     v56 で 640 → 704、v57 で 768、v58 で 896:
 #     名前の数が 765 になり上限に近づいた。v67 で
 #     実測 889 になり上限 896 まで残り 7 だったため
 #     1,024 へ引き上げ。プリプロセッサ段0で
 #     06-preproc の静的関数・変数が増え実測 1,053
-#     になったため 1,152 へ引き上げ)
-#   登録順         8192 → 4096 (標準は 2026-12-26 に
-#     BDB の 52 断片用で 8192 へ。断片版は従来どおり
-#     4096。v56 で 2688 →
+#     になったため 1,152 へ引き上げ。Arm64 段2で
+#     04b-arm64.c が加わり 1,152 を超えたため
+#     1,280 へ引き上げ)
+#   登録順         8192 → 4608 (標準は 2026-12-26 に
+#     BDB の 52 断片用で 8192 へ。断片版は 13 断片時
+#     4096 だったが、04b-arm64.c 追加で 14 断片に
+#     なり 4,096 近辺に達したため 4,608 へ。v56 で 2688 →
 #     2816、v57 で 3072、v58 で 3328、v59 以降
 #     3,584。v67 で断片が 13 個になり実測 3,761
 #     で上限 3,584 を超えたため、標準値 4,096 に
@@ -46,7 +49,9 @@
 #     代数的恒等式の簡約・定数伝播・帰納変数の
 #     除去がそろった時点で 03-gen.eo が 313,008
 #     バイトになり 304KB を超えたので 320KB へ)
-#   名前プール     64KB → 14KB (LP64 化で
+#   名前プール     64KB → 16KB (Arm64 段2で
+#     04b-arm64.c の関数・変数名が加わり 16,384 へ。
+#     LP64 化で
 #     emit_convert_r 等が増え実測 13,351 に
 #     なり 13,312 を超えたため 14,336 へ。
 #     プリプロセッサ段0で実測 12,360 になり
@@ -114,13 +119,13 @@ apply() {
     echo "build-frag (nori): $file: '$from' → '$to' ($n 件)"
 }
 
-# 名前表は 1,152 へ。登録順 (seq) は標準値 8,192
-# (2026-12-26、BDB の 52 断片用) だが、断片版は
-# セルフホスト用で実測約 3,761 なので 4,096 のまま
-apply nori.c '[4096]' '[1152]' 18
-apply nori.c 'seq_sym[8192]' 'seq_sym[4096]' 1
-apply nori.c 'MAX_SEQ = 8192' 'MAX_SEQ = 4096' 1
-apply nori.c 'MAX_SYM = 4096' 'MAX_SYM = 1152' 1
+# 名前表は 1,280 へ (04b-arm64.c の断片追加で 1,152 超え)。
+# 登録順 (seq) は 14 断片で 4,096 近辺になるため 4,608 へ。
+# 名前プールも 16KB へ引き上げる
+apply nori.c '[4096]' '[1280]' 18
+apply nori.c 'seq_sym[8192]' 'seq_sym[4608]' 1
+apply nori.c 'MAX_SEQ = 8192' 'MAX_SEQ = 4608' 1
+apply nori.c 'MAX_SYM = 4096' 'MAX_SYM = 1280' 1
 # オブジェクト1つのシンボル表の鏡 (esym、v46 で穴の表と分離)
 apply nori.c 'esym_tag[8192]' 'esym_tag[3584]' 1
 apply nori.c 'esym_sym[8192]' 'esym_sym[3584]' 1
@@ -147,15 +152,15 @@ apply nori.c 'edata_val[256]' 'edata_val[96]' 1
 apply nori.c 'edata_hit[256]' 'edata_hit[96]' 1
 apply nori.c 'nedata >= 256' 'nedata >= 96' 1
 # 名前プール (文字列置き場はストリーミング化で消えた)
-apply nori.c 'name_pool[65536]' 'name_pool[14336]' 1
-apply nori.c 'name_used >= 65536' 'name_used >= 14336' 1
+apply nori.c 'name_pool[65536]' 'name_pool[16384]' 1
+apply nori.c 'name_used >= 65536' 'name_used >= 16384' 1
 
 # 標準の iwac (ホスト版) でオブジェクト一式を用意する
 cat ../src/0*.c > "$WORK/iwac_all.c"
 "$HOSTCC" -std=c11 -Wall -Wextra -O2 -I ../src -o "$WORK/iwac-std" "$WORK/iwac_all.c"
 mkdir -p "$WORK/objs"
 OBJS=""
-for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 05-input 06-preproc 07-main; do
+for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 04b-arm64 05-input 06-preproc 07-main; do
     "$WORK/iwac-std" --kosaba --elf ../src/$f.c > "$WORK/objs/$f.eo"
     OBJS="$OBJS objs/$f.eo"
 done
