@@ -25,6 +25,12 @@ OS上のシェルからコンパイラを実行して Hello World をコンパ�
 移植 (OpenBSD ユーザーランド等) の例外は
 [`doc/clean-room.md`](doc/clean-room.md) に置く。
 
+二つのエージェント (Muse と Gemini) がこの
+リポジトリを触るための引き継ぎ連絡は
+[`doc/handoff/README.md`](doc/handoff/README.md)
+の手順で置く。作業開始前に未完了の引き継ぎを
+確認すること。
+
 ## 現在地: v67（ビットフィールド）を main に追加
 
 構造体のメンバに `: 幅` を付けられるように
