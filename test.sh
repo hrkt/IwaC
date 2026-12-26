@@ -7750,6 +7750,41 @@ int kosaba_chmod(char *path, int mode) {
     return 0;
 }
 
+/* flock / fsync / ftruncate の相手 (87〜89)。
+ * 失敗は負の errno で返す形に合わせる。
+ * ロックの競合は相手がいないので成功だけ */
+int kosaba_flock(int fd, int operation) {
+    int i;
+    i = fd - 3;
+    if (i < 0 || i >= MEM_NFILE || !mem_used[i])
+        return -EBADF;
+    return 0;
+}
+
+int kosaba_fsync(int fd) {
+    int i;
+    i = fd - 3;
+    if (i < 0 || i >= MEM_NFILE || !mem_used[i])
+        return -EBADF;
+    return 0;
+}
+
+int kosaba_ftruncate(int fd, long length) {
+    int i;
+    long k;
+    i = fd - 3;
+    if (i < 0 || i >= MEM_NFILE || !mem_used[i])
+        return -EBADF;
+    if (length < 0)
+        return -EINVAL;
+    if (length > MEM_SIZE)
+        length = MEM_SIZE;
+    for (k = mem_len[i]; k < length; k++)
+        mem_data[i][k] = 0;
+    mem_len[i] = length;
+    return 0;
+}
+
 /* mv のように exit する本体の後始末確認用。
  * 設定されていれば _exit の前に1回呼ぶ */
 void (*memfs_on_exit)(int);
@@ -9757,7 +9792,7 @@ int main(void) {
 EOF
 "$IWAC" --bare -I libc "$TMP/bdb_names.c" libc/errno.c libc/string.c > "$TMP/bdb_names.bin" || fail "BDB段8: libc の名前が訳せない"
 check_tail "$TMP/bdb_names.bin" ABCDEFGH "BDB段8: libc の名前の補充"
-# open の O_EXCL / ロックの ENOSYS と fcntl の実体は
+# open の O_EXCL / O_EXLOCK と fcntl の実体は
 # kosaba_io.c (syscall3 を使うので ELF として訳せる
 # ことだけ見る。振る舞いはゲスト確認)
 cat > "$TMP/bdb_open.c" <<'EOF'
@@ -9772,15 +9807,14 @@ int main(void) {
         return 2;
     if (fcntl(fd, F_GETFD) != FD_CLOEXEC)
         return 3;
-    if (open("f", O_RDWR | O_EXLOCK, 0) >= 0)
+    if (open("f", O_RDWR | O_EXLOCK) < 0)
         return 4;
-    if (errno != ENOSYS)
-        return 5;
     return 0;
 }
 EOF
 "$IWAC" -I libc "$TMP/bdb_open.c" libc/kosaba_io.c libc/errno.c libc/string.c libc/malloc.c libc/stat.c libc/abort.c libc/signal.c > "$TMP/bdb_open.elf" || fail "BDB段8: open / fcntl / abort の ELF が出ない"
 echo "ok: BDB段8: open / fcntl / abort の ELF が出た"
+
 # キャスト越しの書き込み文 (*(int *)p = 42;)。
 # 文の頭・while 本体1文・for 更新部・複合代入と、
 # 書く幅がキャスト先の型で決まること
@@ -9917,6 +9951,62 @@ int main(void) {
 EOF
 "$IWAC" --bare "$TMP/bdb_addr.c" > "$TMP/bdb_addr.bin" || fail "BDB段8: &メンバ[i] / for 更新部の *p++ が訳せない"
 check_tail "$TMP/bdb_addr.bin" ABC "BDB段8: &ポインタメンバ[i] と for 更新部の *p++ = ch"
+
+# --- ファイルロック: open_ex / flock / fsync / ftruncate (86〜89) ---
+# KosabaOS のファイルロック実装 (main 56f853c) に
+# 合わせた受け口。名前と値、strerror は bare で
+# 確かめ、実体は ELF が出ることだけ見る
+# (振る舞いは KosabaOS 側のゲスト確認)
+cat > "$TMP/filelock_names.c" <<'EOF'
+#include <sys/file.h>
+#include <errno.h>
+#include <string.h>
+int main(void) {
+    putc(LOCK_SH == 1 && LOCK_EX == 2 &&
+         LOCK_NB == 4 && LOCK_UN == 8 ? 65 : 88);
+    putc(EAGAIN == 11 && EWOULDBLOCK == EAGAIN ? 66 : 88);
+    putc(EROFS == 30 && EDEADLK == 35 ? 67 : 88);
+    putc(strcmp(strerror(EWOULDBLOCK),
+                "Resource temporarily unavailable") == 0
+         ? 68 : 88);
+    putc(strcmp(strerror(EROFS),
+                "Read-only file system") == 0 ? 69 : 88);
+    putc(strcmp(strerror(EDEADLK),
+                "Resource deadlock avoided") == 0 ? 70 : 88);
+    return 0;
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/filelock_names.c" libc/errno.c libc/string.c > "$TMP/filelock_names.bin" || fail "ファイルロック: LOCK_* / errno の名前が訳せない"
+check_tail "$TMP/filelock_names.bin" ABCDEF "ファイルロック: LOCK_* と EAGAIN / EROFS / EDEADLK"
+cat > "$TMP/filelock.c" <<'EOF'
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#include <errno.h>
+int main(void) {
+    int fd = open("f", O_CREAT | O_EXCL | O_RDWR |
+                  O_EXLOCK, 0600);
+    if (fd < 0)
+        return 1;
+    if (flock(fd, LOCK_EX | LOCK_NB) < 0)
+        return 2;
+    if (fsync(fd) < 0)
+        return 3;
+    if (ftruncate(fd, 16) < 0)
+        return 4;
+    if (ftruncate(fd, 4) < 0)
+        return 5;
+    if (flock(fd, LOCK_UN) < 0)
+        return 6;
+    if (open("f", O_CREAT | O_EXCL | O_RDWR, 0600) >= 0)
+        return 7;
+    if (errno != EEXIST)
+        return 8;
+    return 0;
+}
+EOF
+"$IWAC" -I libc "$TMP/filelock.c" libc/kosaba_io.c libc/file.c libc/errno.c libc/string.c libc/malloc.c libc/stat.c libc/stdio.c libc/fmt_float.c libc/stdlib.c libc/ctype.c libc/abort.c libc/signal.c libc/env.c > "$TMP/filelock.elf" || fail "ファイルロック: open / flock / fsync / ftruncate の ELF が出ない"
+echo "ok: ファイルロック: open_ex / flock / fsync / ftruncate の ELF が出た"
 
 # --- プリプロセッサ段3: -D / -U オプション ---
 # 設計は doc/preproc-design.md。コマンドラインで

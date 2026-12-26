@@ -1,9 +1,12 @@
 /* errno.h -- エラー番号 (設計は doc/libc.md)
  *
- * OS のシステムコールは失敗を -1 で返すだけで
+ * 旧来のシステムコールは失敗を -1 で返すだけで
  * 理由を分けないので、libc の受け口
  * (kosaba_io.c) が呼び出しの種類から大まかに
- * 割り当てる。warn の表示に使うのが主な用途。
+ * 割り当てる。ファイル管理の続き 2
+ * (86 open_ex 〜 89 ftruncate、2026-12-26) は
+ * 失敗が負の errno で返るので、そのまま写す。
+ * warn の表示に使うのが主な用途。
  */
 #ifndef ERRNO_H
 #define ERRNO_H
@@ -13,6 +16,8 @@
 #define ESRCH 3
 #define EINTR 4
 #define EIO 5
+#define EAGAIN 11
+#define EWOULDBLOCK 11
 #define EBADF 9
 #define ENOMEM 12
 #define EACCES 13
@@ -21,6 +26,8 @@
 #define EISDIR 21
 #define EINVAL 22
 #define ENOSPC 28
+#define EROFS 30
+#define EDEADLK 35
 #define ERANGE 34
 #define ESPIPE 29
 #define ENOSYS 78

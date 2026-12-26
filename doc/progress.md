@@ -4113,3 +4113,22 @@ ELF_SEC_STRINGS / node_maybe_fp も削除した。
   バイト一致 (sha256 4f1e1a4f…)。
   詳細は doc/int-width-design.md
   「アリーナの拡張」
+- ファイルロックの libc 受け口 (2026-12-26):
+  KosabaOS のファイルロック実装 (main
+  56f853c、syscall 86 open_ex / 87 flock /
+  88 fsync / 89 ftruncate。失敗は負の
+  errno) に合わせ、libc 側を差し替えた
+  (libc 0.24.0)。open は open_ex への写しで、
+  O_CREAT | O_EXCL の原子性と O_SHLOCK /
+  O_EXLOCK の実体が入り、stat 事前確認と
+  create 振り分け、ENOSYS は外れた。mode は
+  新規作成時の下位9ビットを umask で落として
+  渡す。flock は sys/file.h の LOCK_* と
+  libc/file.c の写し、fsync の no-op と
+  ftruncate の伸ばす方向だけの受け口は
+  外した。errno.h に EAGAIN / EWOULDBLOCK
+  (11)、EROFS (30)、EDEADLK (35)。
+  man/open.md、man/flock.md (新規)、
+  man/fileops.md、man/mkstemp.md 更新。
+  BDB のリンク・実行の残りは mmap の
+  ファイル共有・書き戻し等。
