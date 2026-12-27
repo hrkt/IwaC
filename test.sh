@@ -1698,7 +1698,7 @@ check_error 'int main() { double d = 1.5; return (int)(d << 1); }' "v46: 浮動�
 check_error 'int main() { double d = 1.5; return (int)(~d); }' "v46: 浮動小数点の ~"
 check_error 'int main() { double d = 1.5; switch (d) { case 1: return 1; } return 0; }' "v46: switch の制御式に浮動小数点"
 check_error 'int main() { int x = 1; switch (x) { case 1.5: return 1; } return 0; }' "v46: case ラベルに浮動小数点"
-check_error 'double a[2] = { 1.5, 2.5 }; int main() { return 0; }' "v46: 浮動小数点の配列初期化子"
+check_error 'int a[2] = { 1.5, 2.5 }; int main() { return 0; }' "v46: 整数配列への浮動小数点の初期化子"
 check_error 'int main() { double d = .5; return 0; }' "v46: . から始まるリテラル"
 check_error 'int main() { char *s = "x"; double d = s + 1.5; return 0; }' "v46: ポインタと浮動小数点の演算"
 check_error 'int x = 1.5; int main() { return 0; }' "v46: 整数変数への浮動小数点の初期化子"
@@ -1717,6 +1717,12 @@ cat > "$TMP/v46rt.c" <<'V46RT'
 void kosaba_flush(void) { }
 V46RT
 printf 'void kosaba_flush();\n' > "$TMP/v46pre.c"
+if [ ! -x "$TMP/nori" ]; then
+    "$CC" -std=c11 -O2 -o "$TMP/nori" nori/nori.c libdashi/libdashi.c || fail "v46: nori のホストビルドに失敗"
+fi
+if [ ! -x "$TMP/asari" ]; then
+    "$CC" -std=c11 -O2 -o "$TMP/asari" asari/asari.c libdashi/libdashi.c || fail "v46: asari のホストビルドに失敗"
+fi
 "$IWAC" --kosaba "$TMP/v46pre.c" "$TMP/v46obj.c" "$TMP/v46rt.c" > "$TMP/v46direct.elf" || fail "v46: 一括ビルドに失敗"
 "$IWAC" --kosaba --elf "$TMP/v46pre.c" "$TMP/v46obj.c" > "$TMP/v46obj.eo" || fail "v46: オブジェクト出力に失敗"
 "$IWAC" --kosaba --elf "$TMP/v46pre.c" "$TMP/v46rt.c" > "$TMP/v46rt.eo" || fail "v46: rt のオブジェクト出力に失敗"
@@ -1728,6 +1734,258 @@ echo "ok: v46: double を含むリンクが一括と一致"
 "$IWAC" --kosaba --elf "$TMP/v46pre.c" "$TMP/v46obj.c" "$TMP/v46rt.c" > "$TMP/v46iwac.eo" || fail "v46: オブジェクト出力 (一括) に失敗"
 cmp -s "$TMP/v46iwac.eo" "$TMP/v46asari.eo" || fail "v46: Asari のオブジェクトが iwac と違う"
 echo "ok: v46: Asari のオブジェクトが iwac と一致 (浮動小数点)"
+
+# --- float 段2: 単精度浮動小数点 (案B・完全単精度) と浮動小数点配列初期化子 ---
+if [ ! -x "$TMP/nori" ]; then
+    "$CC" -std=c11 -O2 -o "$TMP/nori" nori/nori.c libdashi/libdashi.c || fail "float段2: nori のホストビルドに失敗"
+fi
+if [ ! -x "$TMP/asari" ]; then
+    "$CC" -std=c11 -O2 -o "$TMP/asari" asari/asari.c libdashi/libdashi.c || fail "float段2: asari のホストビルドに失敗"
+fi
+cat > "$TMP/f2a.c" <<'F2A'
+void puthex8(unsigned int v) {
+    char *h = "0123456789abcdef";
+    for (int i = 7; i >= 0; i--)
+        putc(h[(v >> (i * 4)) & 15]);
+    putc(10);
+}
+unsigned int fbits(float x) {
+    union { float f; unsigned int u; } u;
+    u.f = x;
+    return u.u;
+}
+int main() {
+    puthex8(fbits(0.0f));
+    puthex8(fbits(-0.0f));
+    puthex8(fbits(1.5f));
+    puthex8(fbits(-2.25F));
+    puthex8(fbits(0.1f));
+    puthex8(fbits(16777216.0f));
+    puthex8(fbits(16777217.0f));
+    puthex8(fbits(16777217.000000001f));
+    puthex8(fbits(1.000000059604644775390625f));
+    puthex8(fbits(1.000000059604644775390626f));
+    puthex8(fbits(1.401298464324817e-45f));
+    puthex8(fbits(7.006492321624085e-46f));
+    puthex8(fbits(1.1754943508222875e-38f));
+    puthex8(fbits(3.4028234663852886e38f));
+    puthex8(fbits(1e39f));
+    putc('E');
+    return 0;
+}
+F2A
+"$IWAC" --bare "$TMP/f2a.c" > "$TMP/f2a.bin"
+check_tail "$TMP/f2a.bin" '00000000
+80000000
+3fc00000
+c0100000
+3dcccccd
+4b800000
+4b800000
+4b800001
+3f800000
+3f800001
+00000001
+00000000
+00800000
+7f7fffff
+7f800000
+E' "float段2: リテラルの直接 binary32 変換 (境界・subnormal・二重丸め回避)"
+
+cat > "$TMP/f2b.c" <<'F2B'
+unsigned int fbits(float x) {
+    union { float f; unsigned int u; } u;
+    u.f = x;
+    return u.u;
+}
+int main() {
+    int ok = 1;
+    /* FLT_EVAL_METHOD=0: 単精度丸め (16777216.0f + 1.0f == 16777216.0f) */
+    float big = 16777216.0f;
+    float one = 1.0f;
+    if (fbits(big + one) != 0x4b800000u) ok = 0;
+    float a = 3.5f;
+    float b = 1.25f;
+    if (a + b != 4.75f) ok = 0;
+    if (a - b != 2.25f) ok = 0;
+    if (a * b != 4.375f) ok = 0;
+    if (7.0f / 2.0f != 3.5f) ok = 0;
+    if (-a != -3.5f) ok = 0;
+    /* ++/-- と複合代入 */
+    float c = 2.5f;
+    if (c++ != 2.5f || c != 3.5f) ok = 0;
+    if (++c != 4.5f || c != 4.5f) ok = 0;
+    if (c-- != 4.5f || c != 3.5f) ok = 0;
+    if (--c != 2.5f || c != 2.5f) ok = 0;
+    c += 1.5f; if (c != 4.0f) ok = 0;
+    c -= 0.5f; if (c != 3.5f) ok = 0;
+    c *= 2.0f; if (c != 7.0f) ok = 0;
+    c /= 2.0f; if (c != 3.5f) ok = 0;
+    /* 混合演算: float + double → double, float + int → float */
+    double d = 1.0;
+    if (sizeof(big + one) != 4) ok = 0;
+    if (sizeof(big + d) != 8) ok = 0;
+    if (sizeof(big + 1) != 4) ok = 0;
+    if (big + d != 16777217.0) ok = 0;
+    /* 比較・論理・三項・ループ */
+    if (!(1.0f < 2.0f && 2.0f > 1.0f && 1.0f <= 1.0f && 2.0f >= 2.0f)) ok = 0;
+    if (1.0f == 2.0f || !(1.0f != 2.0f)) ok = 0;
+    if (!(-0.0f == 0.0f)) ok = 0;
+    float z = 0.0f;
+    float nanv = z / z;
+    if (nanv == nanv || nanv < 0.0f || nanv > 0.0f || nanv <= 0.0f || nanv >= 0.0f) ok = 0;
+    if (!(nanv != nanv)) ok = 0;
+    if (!nanv) ok = 0;
+    if (z) ok = 0;
+    float tern = (a > b) ? 1.5f : 2.5f;
+    if (tern != 1.5f) ok = 0;
+    /* キャスト (float <-> double <-> int/unsigned/long) */
+    if ((int)3.75f != 3 || (int)(-3.75f) != -3) ok = 0;
+    unsigned int u32 = 0xb2d05e00u;
+    float fu = (float)u32;
+    if ((unsigned int)fu != 0xb2d05e00u) ok = 0;
+    long lv = -123456L;
+    if ((long)(float)lv != -123456L) ok = 0;
+    double d2 = (double)1.25f;
+    if (d2 != 1.25 || (float)d2 != 1.25f) ok = 0;
+    putc(ok ? 'Y' : 'N');
+    return 0;
+}
+F2B
+"$IWAC" --bare "$TMP/f2b.c" > "$TMP/f2b.bin"
+check_tail "$TMP/f2b.bin" 'Y' "float段2: 完全単精度演算・混合演算・比較・キャスト・NaN"
+
+cat > "$TMP/f2c.c" <<'F2C'
+#include <stdarg.h>
+typedef float f32;
+struct S { char tag; float val; char end; };
+f32 gf = 2.5f;
+f32 gfd = 1.25;
+f32 gfi = -7;
+double gdf = 3.5f;
+float addf(float x, float y) { return x + y; }
+double sum_va(int n, ...) {
+    va_list ap;
+    va_start(ap, n);
+    double s = 0.0;
+    for (int i = 0; i < n; i++)
+        s = s + va_arg(ap, double);
+    va_end(ap);
+    return s;
+}
+int main() {
+    int ok = 1;
+    if (sizeof(float) != 4 || sizeof(1.0f) != 4 || sizeof(1.0) != 8) ok = 0;
+    if (sizeof(struct S) != 12) ok = 0;
+    struct S st;
+    st.tag = 1; st.val = 4.25f; st.end = 2;
+    if ((char *)&st.val - (char *)&st != 4) ok = 0;
+    if (st.val != 4.25f) ok = 0;
+    st.val += 1.75f;
+    if (st.val != 6.0f) ok = 0;
+    if (gf != 2.5f || gfd != 1.25f || gfi != -7.0f || gdf != 3.5) ok = 0;
+    float (*fp)(float, float) = addf;
+    if (fp(1.25f, 2.5f) != 3.75f) ok = 0;
+    /* 可変長引数での float → double 昇格 (printf("%f", f) の土台) */
+    float v1 = 1.5f;
+    float v2 = 2.25f;
+    if (sum_va(2, v1, v2) != 3.75) ok = 0;
+    /* ポインタ加算と非葉間接参照 *(p + i) */
+    float arr[3];
+    arr[0] = 10.0f; arr[1] = 20.0f; arr[2] = 30.0f;
+    float *p = arr;
+    if (*(p + 2) != 30.0f) ok = 0;
+    *(p + 1) = 25.5f;
+    if (arr[1] != 25.5f) ok = 0;
+    arr[0]++;
+    if (arr[0] != 11.0f) ok = 0;
+    putc(ok ? 'Y' : 'N');
+    return 0;
+}
+F2C
+"$IWAC" --bare -I libc "$TMP/f2c.c" > "$TMP/f2c.bin"
+check_tail "$TMP/f2c.bin" 'Y' "float段2: 構造体配置・ポインタ・関数・varargs昇格・初期化子"
+
+cat > "$TMP/f2d.c" <<'F2D'
+unsigned int fbits(float x) {
+    union { float f; unsigned int u; } u;
+    u.f = x;
+    return u.u;
+}
+float g1[] = { 1.5f, -2.25f, 0, 3.5, -0.0f };
+float g2[2][2] = { { 1.0f, 2.0f }, { -3.0f, 4.5f } };
+double gd[] = { 1.5, -2.25, 0, 3.5f };
+int main() {
+    static float s1[] = { 0.5f, -1.25f };
+    float loc[] = { -1.0f, 2.5f, 7 };
+    double ld[] = { 0.25, -4.0 };
+    int ok = 1;
+    if (sizeof(g1) != 20) ok = 0;
+    if (g1[0] != 1.5f || g1[1] != -2.25f || g1[2] != 0.0f || g1[3] != 3.5f) ok = 0;
+    if (fbits(g1[4]) != 0x80000000u) ok = 0;
+    if (g2[0][0] != 1.0f || g2[0][1] != 2.0f || g2[1][0] != -3.0f || g2[1][1] != 4.5f) ok = 0;
+    if (gd[0] != 1.5 || gd[1] != -2.25 || gd[2] != 0.0 || gd[3] != 3.5) ok = 0;
+    if (s1[0] != 0.5f || s1[1] != -1.25f) ok = 0;
+    if (loc[0] != -1.0f || loc[1] != 2.5f || loc[2] != 7.0f) ok = 0;
+    if (ld[0] != 0.25 || ld[1] != -4.0) ok = 0;
+    putc(ok ? 'Y' : 'N');
+    return 0;
+}
+F2D
+"$IWAC" --bare "$TMP/f2d.c" > "$TMP/f2d.bin"
+check_tail "$TMP/f2d.bin" 'Y' "float段2: float/double 配列初期化子 (大域・2次元・static・ローカル)"
+
+check_error 'int main() { float f = 1.5f; return (int)(f % 2.0f); }' "float段2: float の %"
+check_error 'int main() { float f = 1.5f; return (int)(f & 2.0f); }' "float段2: float のビット演算"
+check_error 'int main() { float f = 1.5f; return (int)(f << 1); }' "float段2: float のシフト"
+check_error 'int main() { float f = 1.5f; return (int)(~f); }' "float段2: float の ~"
+check_error 'int main() { float f = 1.5f; switch (f) { case 1: return 1; } return 0; }' "float段2: switch に float"
+check_error 'int main() { int x = 1; switch (x) { case 1.5f: return 1; } return 0; }' "float段2: case に float"
+check_error 'int a[2] = { 1.5f, 2.5f }; int main() { return 0; }' "float段2: 整数配列への float 初期化子"
+check_error 'int x = 1.5f; int main() { return 0; }' "float段2: 整数変数への float 初期化子"
+
+# 単精度 19 命令全部を網羅する RISC-V / Arm64 両対応の nori + asari バイト一致検証
+cat > "$TMP/f2ops.c" <<'F2OPS'
+float tbl[4] = { 1.5f, -2.5f, 3.0f, 0.25f };
+float calc(float a, float b, double d, long l, unsigned long ul) {
+    float x = a + b;
+    x = x - b;
+    x = x * a;
+    x = x / b;
+    x = -x;
+    float y = (float)l + (float)ul + (float)d;
+    double z = (double)x + d;
+    long il = (long)x;
+    unsigned long iul = (unsigned long)y;
+    int cmp = (x == y) + (x < y) + (x <= y);
+    tbl[0] += x;
+    return (float)z + (float)il + (float)iul + (float)cmp + tbl[0];
+}
+int main() {
+    return (int)calc(1.5f, 2.5f, 3.5, -4L, 5UL);
+}
+F2OPS
+printf 'void kosaba_flush();\n' > "$TMP/f2pre.c"
+printf 'void kosaba_flush() {}\n' > "$TMP/f2rt.c"
+"$IWAC" --kosaba "$TMP/f2pre.c" "$TMP/f2ops.c" "$TMP/f2rt.c" > "$TMP/f2rv_dir.elf" || fail "float段2: RV 一括に失敗"
+"$IWAC" --kosaba --elf "$TMP/f2pre.c" "$TMP/f2ops.c" > "$TMP/f2rv_o.eo" || fail "float段2: RV .eo に失敗"
+"$IWAC" --kosaba --elf "$TMP/f2pre.c" "$TMP/f2rt.c" > "$TMP/f2rv_rt.eo" || fail "float段2: RV rt .eo に失敗"
+"$TMP/nori" "$TMP/f2rv_o.eo" "$TMP/f2rv_rt.eo" > "$TMP/f2rv_lnk.elf" || fail "float段2: RV nori に失敗"
+cmp -s "$TMP/f2rv_dir.elf" "$TMP/f2rv_lnk.elf" || fail "float段2: RV リンクが一括と不一致"
+"$IWAC" --kosaba --asari "$TMP/f2pre.c" "$TMP/f2ops.c" "$TMP/f2rt.c" > "$TMP/f2rv.ias" || fail "float段2: RV .ias に失敗"
+"$TMP/asari" "$TMP/f2rv.ias" > "$TMP/f2rv_asari.eo" || fail "float段2: RV asari に失敗"
+"$IWAC" --kosaba --elf "$TMP/f2pre.c" "$TMP/f2ops.c" "$TMP/f2rt.c" > "$TMP/f2rv_iwac.eo" || fail "float段2: RV .eo(一括)に失敗"
+cmp -s "$TMP/f2rv_iwac.eo" "$TMP/f2rv_asari.eo" || fail "float段2: RV Asari が iwac と不一致"
+"$IWAC" --arch arm64 "$TMP/f2pre.c" "$TMP/f2ops.c" "$TMP/f2rt.c" > "$TMP/f2a64_dir.elf" || fail "float段2: Arm64 一括に失敗"
+"$IWAC" --arch arm64 --elf "$TMP/f2pre.c" "$TMP/f2ops.c" > "$TMP/f2a64_o.eo" || fail "float段2: Arm64 .eo に失敗"
+"$IWAC" --arch arm64 --elf "$TMP/f2pre.c" "$TMP/f2rt.c" > "$TMP/f2a64_rt.eo" || fail "float段2: Arm64 rt .eo に失敗"
+"$TMP/nori" "$TMP/f2a64_o.eo" "$TMP/f2a64_rt.eo" > "$TMP/f2a64_lnk.elf" || fail "float段2: Arm64 nori に失敗"
+cmp -s "$TMP/f2a64_dir.elf" "$TMP/f2a64_lnk.elf" || fail "float段2: Arm64 リンクが一括と不一致"
+"$IWAC" --arch arm64 --asari "$TMP/f2pre.c" "$TMP/f2ops.c" "$TMP/f2rt.c" > "$TMP/f2a64.ias" || fail "float段2: Arm64 .ias に失敗"
+"$TMP/asari" "$TMP/f2a64.ias" > "$TMP/f2a64_asari.eo" || fail "float段2: Arm64 asari に失敗"
+"$IWAC" --arch arm64 --elf "$TMP/f2pre.c" "$TMP/f2ops.c" "$TMP/f2rt.c" > "$TMP/f2a64_iwac.eo" || fail "float段2: Arm64 .eo(一括)に失敗"
+cmp -s "$TMP/f2a64_iwac.eo" "$TMP/f2a64_asari.eo" || fail "float段2: Arm64 Asari が iwac と不一致"
+echo "ok: float段2: 単精度19命令の RISC-V / Arm64 双方で nori・Asari がバイト一致"
 
 # --- v47: enum と union (doc/enum-union.md) ---
 cat > "$TMP/v47a.c" <<'V47A'
@@ -6263,6 +6521,9 @@ int main(void) {
     printf("%.3a|%#.0a|%.0a|%F|%G\n",
            1.5, 1.0, 1.5, -2.5, 1e300);
     printf("%e|%.60f\n", 1e-300, 0.1);
+    float ff = 1.5f;
+    float f01 = 0.1f;
+    printf("%.2f|%.9f\n", ff, f01);
     return 0;
 }
 EOF
@@ -6274,6 +6535,7 @@ grep -qxF '0.12|0|2|0.2|nan|inf' "$TMP/libc_float.log" || fail "libc: 丸め (�
 grep -qxF '1e-05|100000|0.000000E+00|-0X0P+0|1.00000|-0001.50|+2.500000|3.142     |' "$TMP/libc_float.log" || fail "libc: %g の形分けかフラグが違う"
 grep -qxF '0x1.800p+0|0x1.p+0|0x2p+0|-2.500000|1E+300' "$TMP/libc_float.log" || fail "libc: %a の精度・#・丸めが違う"
 grep -qxF '1.000000e-300|0.100000000000000005551115123125782702118158340454101562500000' "$TMP/libc_float.log" || fail "libc: 大きい精度の正確展開が違う"
+grep -qxF '1.50|0.100000001' "$TMP/libc_float.log" || fail "libc: float の可変長引数昇格 printf が違う"
 echo "ok: libc: printf 浮動小数点変換 (%f %e %g %a)"
 
 # Misoni のマニフェストに -I 行を書くと、探索経路が

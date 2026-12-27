@@ -1,4 +1,4 @@
-# 浮動小数点の設計検討 (2026-11-19、段1 は v46 で実装済み)
+# 浮動小数点の設計検討 (2026-11-19、段1 は v46・段2 は 2026-12-27 で実装済み)
 
 doc/missing-features.md で「別枠」に置いてきた
 浮動小数点について、「やるならこうなるだろう」
@@ -7,7 +7,31 @@ doc/missing-features.md で「別枠」に置いてきた
 決定事項と切り捨てと一番重い部分を明らかに
 しておく。
 
-**実装の記録 (2026-11-19、v46、branch `v46`)**:
+**段2 実装の記録 (2026-12-27、branch `float-stage2`)**:
+単精度 `float` (案 B: 完全単精度 `FLT_EVAL_METHOD = 0`) と
+`float` / `double` 配列初期化子 (大域・2次元・`static` ローカル・
+非 `static` ローカル) を実装した。
+- 型表現: `float = 4 + 64` (`sizeof(float) == 4`、4バイト整列)、
+  `double = 8 + 64`。
+- 直接 binary32 変換 (`src/02c-fpconv.c`): `f` / `F` 接尾辞付き
+  リテラルを 10 進文字列から直接 IEEE 754 binary32 へ丸める
+  (double 経由の二重丸めなし、整数演算のみでセルフホスト維持)。
+  ホスト `strtof` と 50,087 件照合し失敗 0 件。
+- 単精度 19 命令 (`flw` / `fsw` / `fadd.s` / `fsub.s` / `fmul.s` /
+  `fdiv.s` / `feq.s` / `flt.s` / `fle.s` / `fmv.w.x` / `fmv.x.w` /
+  `fcvt.s.l` / `fcvt.s.lu` / `fcvt.l.s` / `fcvt.lu.s` / `fneg.s` /
+  `fmv.s` / `fcvt.s.d` / `fcvt.d.s`) を RISC-V (`04-encode.c`)・
+  Arm64 (`04b-arm64.c`)・Asari (`asari/asari.c`) の 3 箇所へ追加。
+- 可変長引数 (`...`) へ渡す `float` は C 規格どおり `fcvt.d.s` で
+  `double` へ昇格して渡す (`libc` の `printf("%.2f", f)` が動作)。
+- 検証: `float 段2`・`v46`・`v40`・`v47`・`libc`・`BDB段12`・`Arm64`
+  (分割セルフホスト `iwac2.elf` 701,984B)、全14断片の `std == --caps frag`
+  と Asari バイト一致・RISC-V 分割セルフホスト (`iwac2.elf` 640,544B)、
+  および KosabaOS Arm64 (QEMU `qemu-system-aarch64`) 上での Arm64
+  `float` 実バイナリ実行 (`ok=1 1.50 0.100000001 -2.50`) を確認。
+  断片プロファイル (`--caps frag`) の上限引き上げは不要だった。
+
+**段1 実装の記録 (2026-11-19、v46、branch `v46`)**:
 段1 (double のみ) を本書の設計どおりに実装した。
 設計からの差分は3つだけ:
 - リテラルのビットは node_val でなく、専用の表
