@@ -1828,18 +1828,18 @@ static void elf_part2(void) {
  * ヘッダを書く */
 static void elf_part3(void) {
     epad8();
-    for (int s2 = 0; s2 < el_nsym; s2++) {
+    {
         long name_off = 1;
-        for (int t = 0; t < s2; t++)
-            name_off += ds_strlen(esym_name(t, el_nlocals,
-                              has_entry, el_start)) + 1;
-        esym_name(s2, el_nlocals, has_entry, el_start);
-        eu32(name_off);
-        ebyte(ed_info);
-        ebyte(0);
-        eu16(ed_shndx);
-        eu64(ed_value);
-        eu64(ed_size);
+        for (int s2 = 0; s2 < el_nsym; s2++) {
+            char *nm = esym_name(s2, el_nlocals, has_entry, el_start);
+            eu32(name_off);
+            ebyte(ed_info);
+            ebyte(0);
+            eu16(ed_shndx);
+            eu64(ed_value);
+            eu64(ed_size);
+            name_off += ds_strlen(nm) + 1;
+        }
     }
     ebyte(0);
     for (int s2 = 0; s2 < el_nsym; s2++) {
