@@ -1699,22 +1699,22 @@ static void write_elf_object(void) {
     }
     /* .symtab */
     epad(8);
-    for (int s2 = 0; s2 < nsym; s2++) {
+    {
         long name_off = 1;
-        for (int t = 0; t < s2; t++)
-            name_off += ename_len(elf_sym_name(t, nlocals,
-                                has_entry, start, flush_extra)) + 1;
-        if (s2 < nlocals)
-            elf_describe_local(s2, start);
-        else
-            elf_describe_global(s2 - nlocals, has_entry, start,
-                                flush_extra);
-        eu32(name_off);
-        ebyte(elf_d_info);
-        ebyte(0);
-        eu16(elf_d_shndx);
-        eu64(elf_d_value);
-        eu64(elf_d_size);
+        for (int s2 = 0; s2 < nsym; s2++) {
+            if (s2 < nlocals)
+                elf_describe_local(s2, start);
+            else
+                elf_describe_global(s2 - nlocals, has_entry, start,
+                                    flush_extra);
+            eu32(name_off);
+            ebyte(elf_d_info);
+            ebyte(0);
+            eu16(elf_d_shndx);
+            eu64(elf_d_value);
+            eu64(elf_d_size);
+            name_off += ename_len(elf_d_name) + 1;
+        }
     }
     /* .strtab */
     ebyte(0);
