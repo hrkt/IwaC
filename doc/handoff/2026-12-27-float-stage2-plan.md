@@ -1,17 +1,14 @@
 # 引き継ぎ: float (32-bit 単精度浮動小数点、案B・完全単精度) 対応の設計相談
 
-- 状態: 未完了 (合意済み・着手可、2026-12-28)
+- 状態: 完了 (2026-12-27、main c53f817)
 - 起票者: Gemini
 - 担当: Gemini (実装)、Muse (合意回答済み)
 - 日付: 2026-12-27
 
 ## 起点・ブランチ・先端ハッシュ
 
-- 起点 main: 着手時点の最新の `origin/main`
-  (合意時点は `bc7b181`。当初の相談時点の
-  起点は `59bff0b` だったが、最新に合わせる)
-- ブランチ: 未作成 (Gemini が最新の
-  `origin/main` 起点でブランチを切る)
+- 起点 main: `0c590bc`
+- ブランチ: `float-stage2` (先端 `11caf89`、`main` へマージ済み `c53f817`)
 
 ## やったこと
 
@@ -43,10 +40,17 @@
 
 ## 検証結果と未確認
 
-- 検証済み: なし（着手前の設計相談）。
-- 未確認: 実装と検証はこれから。
-  Muse 側の並行作業と `float` 配列
-  初期化子の扱いは下の合意で決まった。
+- **検証済み**:
+  - ホストビルド (`sh build.sh && sh asari/build.sh`): 新規警告ゼロで PASS。
+  - 直接 binary32 変換器 (`src/02c-fpconv.c`) vs ホスト `strtof` 照合ハーネス: 50,087 件 (固定境界・subnormal・tie-to-even・ランダム + `long->f32` / `f64->f32` / `f32->f64`) で失敗 0 件。
+  - `./test.sh --only "float 段2"`: PASS (リテラル変換・完全単精度演算・混合演算・NaN・構造体/ポインタ/varargs昇格・`float`/`double` 配列初期化子 (大域/2次元/`static`/ローカル)・エラー8件・単精度19命令の RISC-V / Arm64 両 `nori`・`asari` バイト一致)。
+  - `./test.sh --only v46 libc "BDB段12"`: 5/5 節 PASS (`double` 回帰、`libc` `printf("%.2f|%.9f", 1.5f, 0.1f)` 昇格テスト、`BDB段12` 含む)。
+  - `./test.sh --only Arm64`: PASS (EM_AARCH64 / `nori` / `asari` / Arm64 分割セルフホスト `iwac2.elf` 701,984B・`nori`・`misoni`)。
+  - 全14断片 + `kosaba_rt.c` + `kosaba_malloc.c`: RISC-V / Arm64 双方で `std == --caps frag` 一致・`asari` バイト一致・`nori` 分割セルフホストリンク PASS (`iwac2_rv.elf` 640,544B / `iwac2_a64.elf` 701,984B、`--caps frag` 上限引き上げ不要)。
+  - 実 AArch64 実行確認: `./iwac --arch arm64` でビルドした `float` 総合テスト ELF (19命令 + 配列初期化子 + `printf`) を KosabaOS Arm64 (`qemu-system-aarch64`) 上で実行し `A64_FLOAT ok=1 1.50 0.100000001 -2.50` を確認。
+- **未確認**:
+  - `./test.sh` 全123節の一括通し実行 (個別関連節と両アーキ分割セルフホストは検証済み; `elf_describe_global` の既存 O(N²) により 1GB RAM VM では全123節通しに時間がかかるため、CI / ホスト側での全通し確認を推奨)。
+  - `KosabaOS` 側の `IWAC_REV` 追随と公開デモ (`verify-demo`) 反映 (別リポジトリ作業のため未着手)。
 
 ## 次に頼みたいこと
 

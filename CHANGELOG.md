@@ -48,6 +48,22 @@ Arm64 バックエンド段1〜段4
   0.24.0)。段4は同日完了のため
   番号は据え置き
 
+float 段2: 単精度浮動小数点 (案B・完全単精度) と
+浮動小数点配列初期化子 (branch `float-stage2`):
+
+- `float` 型 (`etype = 4 + 64`、`sizeof(float) == 4`、
+  4バイト整列) と `FLT_EVAL_METHOD = 0` の単精度演算・
+  混合演算・比較・キャスト・ファイル範囲スカラー初期化子
+- `f` / `F` 接尾辞付きリテラルの直接 IEEE 754 binary32
+  丸め (`src/02c-fpconv.c`、二重丸めなし・整数演算のみ)
+- 単精度 19 命令 (`flw` / `fsw` / `fadd.s`〜`fcvt.d.s`) を
+  RISC-V (`src/04-encode.c`)・Arm64 (`src/04b-arm64.c`)・
+  Asari (`asari/asari.c`) に追加
+- 可変長引数 (`...`) での `float` → `double` 自動昇格
+  (`libc` の `printf("%.2f", f)` に対応)
+- `float` / `double` 配列初期化子 (大域・2次元・`static`
+  ローカル・非 `static` ローカル) に対応
+
 ## 0.2.0 (2026-12-26)
 
 LP64 化 (設計は doc/int-width-design.md)。
