@@ -709,6 +709,83 @@ static int a_emit_inst(int i, int emit) {
                (unsigned int)(rd & 31), emit);
         return 1;
     }
+    /* 単精度浮動小数点 (float: s0 / s1) */
+    if (op == OP_FLW) {
+        a_mem_op(0xBC400000u, 0xBD400000u, 2, rd & 31, rs1, imm, emit);
+        return 1;
+    }
+    if (op == OP_FSW) {
+        a_mem_op(0xBC000000u, 0xBD000000u, 2, rs2 & 31, rs1, imm, emit);
+        return 1;
+    }
+    if (op == OP_FADD_S || op == OP_FSUB_S ||
+        op == OP_FMUL_S || op == OP_FDIV_S) {
+        unsigned int base = op == OP_FADD_S ? 0x1E202800u :
+                            op == OP_FSUB_S ? 0x1E203800u :
+                            op == OP_FMUL_S ? 0x1E200800u : 0x1E201800u;
+        a_emit(base | ((unsigned int)(rs2 & 31) << 16) |
+               ((unsigned int)(rs1 & 31) << 5) | (unsigned int)(rd & 31),
+               emit);
+        return 1;
+    }
+    if (op == OP_FEQ_S || op == OP_FLT_S || op == OP_FLE_S) {
+        unsigned int inv = op == OP_FEQ_S ? 0x1u :
+                           op == OP_FLT_S ? 0x5u : 0x8u;
+        a_emit(0x1E202000u | ((unsigned int)(rs2 & 31) << 16) |
+               ((unsigned int)(rs1 & 31) << 5), emit);
+        a_emit(0x9A9F07E0u | (inv << 12) | (unsigned int)ard, emit);
+        return 1;
+    }
+    if (op == OP_FMV_W_X) {
+        a_emit(0x1E270000u | ((unsigned int)an << 5) |
+               (unsigned int)(rd & 31), emit);
+        return 1;
+    }
+    if (op == OP_FMV_X_W) {
+        a_emit(0x1E260000u | ((unsigned int)(rs1 & 31) << 5) |
+               (unsigned int)ard, emit);
+        return 1;
+    }
+    if (op == OP_FCVT_S_L) {
+        a_emit(0x9E220000u | ((unsigned int)an << 5) |
+               (unsigned int)(rd & 31), emit);
+        return 1;
+    }
+    if (op == OP_FCVT_S_LU) {
+        a_emit(0x9E230000u | ((unsigned int)an << 5) |
+               (unsigned int)(rd & 31), emit);
+        return 1;
+    }
+    if (op == OP_FCVT_L_S) {
+        a_emit(0x9E380000u | ((unsigned int)(rs1 & 31) << 5) |
+               (unsigned int)ard, emit);
+        return 1;
+    }
+    if (op == OP_FCVT_LU_S) {
+        a_emit(0x9E390000u | ((unsigned int)(rs1 & 31) << 5) |
+               (unsigned int)ard, emit);
+        return 1;
+    }
+    if (op == OP_FNEG_S) {
+        a_emit(0x1E214000u | ((unsigned int)(rs1 & 31) << 5) |
+               (unsigned int)(rd & 31), emit);
+        return 1;
+    }
+    if (op == OP_FMV_S) {
+        a_emit(0x1E204000u | ((unsigned int)(rs1 & 31) << 5) |
+               (unsigned int)(rd & 31), emit);
+        return 1;
+    }
+    if (op == OP_FCVT_S_D) {
+        a_emit(0x1E624000u | ((unsigned int)(rs1 & 31) << 5) |
+               (unsigned int)(rd & 31), emit);
+        return 1;
+    }
+    if (op == OP_FCVT_D_S) {
+        a_emit(0x1E22C000u | ((unsigned int)(rs1 & 31) << 5) |
+               (unsigned int)(rd & 31), emit);
+        return 1;
+    }
     if (op == OP_CSRS) {
         a_emit(0xD503201Fu, emit);  /* NOP (EL1 起動時に FPEN 有効済み) */
         return 1;

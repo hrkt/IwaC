@@ -513,27 +513,41 @@ int eval_const(int node, long *out) {
          * ならない) */
         if ((node_rhs[node] & 15) >= 1 || node_val[node] < 0)
             return 0;
+        int dst = node_val[node];
         int ck = eval_const(node_lhs[node], out);
-        if (ck == 4) {
-            /* double → 整数は切り捨て。ビット
-             * パターンからの変換はここでは扱わない */
+        if (dst & 64) {
+            int is_f32 = (dst & 15) == 4;
+            if (ck == 1) {
+                *out = is_f32 ? fp_f32_bits_from_long(*out)
+                              : fp_bits_from_long(*out);
+                return is_f32 ? 5 : 4;
+            }
+            if (ck == 4) {
+                if (is_f32)
+                    *out = fp_f32_bits_from_f64_bits(*out);
+                return is_f32 ? 5 : 4;
+            }
+            if (ck == 5) {
+                if (!is_f32)
+                    *out = fp_f64_bits_from_f32_bits(*out);
+                return is_f32 ? 5 : 4;
+            }
+            return 0;
+        }
+        if (ck == 4 || ck == 5) {
+            /* 浮動小数点 → 整数は定数式では扱わない */
             return 0;
         }
         if (ck != 1)
             return 0;
-        *out = canon_const(*out, node_val[node]);
+        *out = canon_const(*out, dst);
         return 1;
     }
     if (k == NODE_NUMFP) {
-        /* 浮動小数点のリテラル (v46): 種別 4 で、
-         * *out にはビットパターンをそのまま入れる。
-         * 受けるのはファイル範囲の double の初期化
-         * 子だけ (parse_decl_stmt が種別を見て振り
-         * 分ける)。case ラベルなど他の使い手は
-         * 種別 1 だけを受けるので、従来どおり整数
-         * 専用のまま */
+        /* 浮動小数点のリテラル: double は種別 4、float は種別 5。
+         * *out にはビットパターンをそのまま入れる */
         *out = fp_bits[node_val[node]];
-        return 4;
+        return (node_etype[node] & 15) == 4 ? 5 : 4;
     }
     if (k == NODE_STR) {
         *out = node_val[node];
@@ -542,10 +556,12 @@ int eval_const(int node, long *out) {
     if (k == NODE_NEG) {
         int ck = eval_const(node_lhs[node], out);
         if (ck == 4) {
-            /* 浮動小数点の符号反転は最上位ビットの
-             * 反転 (v46) */
             *out = *out ^ (long)(1UL << 63);
             return 4;
+        }
+        if (ck == 5) {
+            *out = *out ^ (1L << 31);
+            return 5;
         }
         if (ck != 1)
             return 0;
@@ -1493,7 +1509,7 @@ int parse_enum_def(void) {
  * 要素にもなるので、式の木を作っていたらノード表
  * が溢れる)。読めるのは符号つきの10進数・16進数・
  * 文字リテラルだけ。成功したら 1、失敗は 0 */
-static int parse_init_const(long *out) {
+static int parse_init_const(long *out, int eet) {
     skip_spaces();
     int neg = 0;
     if (*cur == '-') {
@@ -1505,6 +1521,53 @@ static int parse_init_const(long *out) {
         skip_spaces();
     }
     long v;
+    if (is_digit(*cur) &&
+        !(cur[0] == '0' && (cur[1] == 'x' || cur[1] == 'X'))) {
+        char *p = cur;
+        while (is_digit(*p))
+            p++;
+        int is_fp = 0;
+        if (*p == '.') {
+            is_fp = 1;
+            p++;
+            while (is_digit(*p))
+                p++;
+        }
+        if (*p == 'e' || *p == 'E') {
+            char *q = p + 1;
+            if (*q == '+' || *q == '-')
+                q++;
+            if (is_digit(*q)) {
+                is_fp = 1;
+                p = q;
+                while (is_digit(*p))
+                    p++;
+            }
+        }
+        if (is_fp) {
+            if (!(eet & 64)) {
+                errmsg = "整数配列の初期化子に浮動小数点は書けません";
+                return 0;
+            }
+            if ((eet & 15) == 4) {
+                if (!fp_parse_bits_f32(cur, (int)(p - cur), &v))
+                    return 0;
+                if (neg)
+                    v = v ^ (1L << 31);
+            } else {
+                if (!fp_parse_bits(cur, (int)(p - cur), &v))
+                    return 0;
+                if (neg)
+                    v = v ^ (long)(1UL << 63);
+            }
+            cur = p;
+            while (*cur == 'f' || *cur == 'F' || *cur == 'l' ||
+                   *cur == 'L')
+                cur++;
+            *out = v;
+            return 1;
+        }
+    }
     if (*cur == '\'') {
         /* 文字リテラル (parse_char_node と同じ読み方) */
         cur++;
@@ -1600,7 +1663,14 @@ static int parse_init_const(long *out) {
         errmsg = "配列の初期化子は数値の定数だけです";
         return 0;
     }
-    *out = neg ? -v : v;
+    v = neg ? -v : v;
+    if (eet & 64) {
+        if ((eet & 15) == 4)
+            v = fp_f32_bits_from_long(v);
+        else
+            v = fp_bits_from_long(v);
+    }
+    *out = v;
     return 1;
 }
 
@@ -1609,7 +1679,7 @@ static int parse_init_const(long *out) {
  * 値は値プールへ来た順に足し、読んだ要素数を返す
  * (失敗は -1)。行ごとの { } は入れ子で呼んで
  * 平らに読む (2次元の書き方の吸収) */
-static int parse_init_values(void) {
+static int parse_init_values(int eet) {
     int count = 0;
     skip_spaces();
     if (*cur == '}') {
@@ -1620,13 +1690,13 @@ static int parse_init_values(void) {
         skip_spaces();
         if (*cur == '{') {
             cur++;
-            int sub = parse_init_values();
+            int sub = parse_init_values(eet);
             if (sub < 0)
                 return -1;
             count = count + sub;
         } else {
             long v;
-            if (!parse_init_const(&v))
+            if (!parse_init_const(&v, eet))
                 return -1;
             if (arr_init_used >= cap_arrpool) {
                 errmsg = arrpool_big_msg;
@@ -1700,7 +1770,7 @@ static int parse_array_init(char *name, int len, int rows, int cols,
         }
     } else if (*cur == '{') {
         cur++;
-        count = parse_init_values();
+        count = parse_init_values(etype);
         if (count < 0)
             return -1;
     } else {
@@ -1811,7 +1881,7 @@ static int parse_funcptr_array_init(char *name, int len,
             arr_init_used++;
         } else if (is_digit(*cur)) {
             long v;
-            if (!parse_init_const(&v))
+            if (!parse_init_const(&v, 8))
                 return -1;
             if (v != 0) {
                 errmsg = "初期化子に置けるのは定義済みの関数名か 0 だけです";
@@ -2796,16 +2866,24 @@ static int parse_decl_comma(void) {
                     return -1;
                 }
                 if ((etype & 64) && plevel == 0) {
-                    if (kind == 4)
+                    int is_f32 = (etype & 15) == 4;
+                    if (kind == 4) {
+                        if (is_f32)
+                            v = fp_f32_bits_from_f64_bits(v);
                         kind = 1;
-                    else if (kind == 1)
-                        v = fp_bits_from_long(v);
-                    else {
-                        errmsg = "double の初期化子は数だけです";
+                    } else if (kind == 5) {
+                        if (!is_f32)
+                            v = fp_f64_bits_from_f32_bits(v);
+                        kind = 1;
+                    } else if (kind == 1) {
+                        v = is_f32 ? fp_f32_bits_from_long(v)
+                                   : fp_bits_from_long(v);
+                    } else {
+                        errmsg = "浮動小数点の初期化子は数だけです";
                         return -1;
                     }
-                } else if (kind == 4) {
-                    errmsg = "浮動小数点の初期化子は double の変数だけです";
+                } else if (kind == 4 || kind == 5) {
+                    errmsg = "浮動小数点の初期化子は float / double の変数だけです";
                     return -1;
                 }
                 if (var_init_kind[var] != 0) {
@@ -3467,20 +3545,26 @@ int parse_decl_stmt(void) {
                 return -1;
             }
             if ((etype & 64) && plevel == 0) {
-                /* double の初期化子 (v46): 浮動小数点の
-                 * リテラル (種別 4) はビットをそのまま
-                 * 置くので種別を通常の数 (1) に直し、
-                 * 整数 (種別 1) は値の変換が要る */
-                if (kind == 4)
+                /* float / double の初期化子: リテラル (4/5) は
+                 * 型の幅に合わせて変換し、整数 (1) はビットへ変換 */
+                int is_f32 = (etype & 15) == 4;
+                if (kind == 4) {
+                    if (is_f32)
+                        v = fp_f32_bits_from_f64_bits(v);
                     kind = 1;
-                else if (kind == 1)
-                    v = fp_bits_from_long(v);
-                else {
-                    errmsg = "double の初期化子は数だけです";
+                } else if (kind == 5) {
+                    if (!is_f32)
+                        v = fp_f64_bits_from_f32_bits(v);
+                    kind = 1;
+                } else if (kind == 1) {
+                    v = is_f32 ? fp_f32_bits_from_long(v)
+                               : fp_bits_from_long(v);
+                } else {
+                    errmsg = "浮動小数点の初期化子は数だけです";
                     return -1;
                 }
-            } else if (kind == 4) {
-                errmsg = "浮動小数点の初期化子は double の変数だけです";
+            } else if (kind == 4 || kind == 5) {
+                errmsg = "浮動小数点の初期化子は float / double の変数だけです";
                 return -1;
             }
             if (var_init_kind[var] != 0) {
@@ -3561,8 +3645,12 @@ int promote_etype(int et) {
  * 印の無い 8 (ポインタ等の見積もり) が混ざれば
  * 8 のまま (ポインタ演算は生成側で別扱い) */
 int common_etype(int l, int r) {
-    if ((l & 64) || (r & 64))
-        return 8 + 64;
+    if ((l & 64) || (r & 64)) {
+        if (((l & 64) && (l & 15) == 8) ||
+            ((r & 64) && (r & 15) == 8))
+            return 8 + 64;
+        return 4 + 64;
+    }
     l = promote_etype(l);
     r = promote_etype(r);
     if (!(l & 32) || !(r & 32))
@@ -3605,7 +3693,8 @@ int size_type_of(int node) {
         return 1;
     }
     if (k == NODE_NUMFP) {
-        sot_etype = 8 + 64; sot_plevel = 0; sot_struct = -1;
+        sot_etype = node_etype[node] ? node_etype[node] : 8 + 64;
+        sot_plevel = 0; sot_struct = -1;
         return 1;
     }
     if (k == NODE_STR) {

@@ -1575,7 +1575,11 @@ int bn_cmp(long *a, long *b);
 void bn_sub(long *a, long *b);
 int fp_feed(int d);
 int fp_parse_bits(char *s, int len, long *out);
+int fp_parse_bits_f32(char *s, int len, long *out);
 long fp_bits_from_long(long v);
+long fp_f32_bits_from_long(long v);
+long fp_f32_bits_from_f64_bits(long d);
+long fp_f64_bits_from_f32_bits(long f);
 
 /* 数字を1桁ずつ M (fp_bn_a) へ取り込むための控え。
  * 末尾の 0 は、後ろに有意な数字が来たときだけ取り込む
@@ -1623,19 +1627,30 @@ static int parse_number_node(void) {
         }
         if (is_fp) {
             long bits;
-            if (!fp_parse_bits(cur, (int)(p - cur), &bits))
-                return -1;
-            cur = p;
-            /* 接尾辞 (f / F / l / L) は読み捨てる */
-            while (*cur == 'f' || *cur == 'F' || *cur == 'l' ||
-                   *cur == 'L')
-                cur++;
+            int is_f32 = 0;
+            char *q = p;
+            while (*q == 'f' || *q == 'F' || *q == 'l' || *q == 'L') {
+                if (*q == 'f' || *q == 'F')
+                    is_f32 = 1;
+                q++;
+            }
+            if (is_f32) {
+                if (!fp_parse_bits_f32(cur, (int)(p - cur), &bits))
+                    return -1;
+            } else {
+                if (!fp_parse_bits(cur, (int)(p - cur), &bits))
+                    return -1;
+            }
+            cur = q;
             if (fp_nbits >= cap_fpbits) {
                 errmsg = "浮動小数点リテラルが多すぎます";
                 return -1;
             }
             fp_bits[fp_nbits] = bits;
-            return new_node(NODE_NUMFP, fp_nbits++, 0, 0);
+            int nd = new_node(NODE_NUMFP, fp_nbits++, 0, 0);
+            if (nd >= 0)
+                node_etype[nd] = is_f32 ? 4 + 64 : 8 + 64;
+            return nd;
         }
     }
     if (cur[0] == '0' && (cur[1] == 'x' || cur[1] == 'X')) {
@@ -3353,7 +3368,7 @@ int is_type_word(void) {
            ident_is("int16") || ident_is("uint16") ||
            ident_is("int32") || ident_is("uint32") ||
            ident_is("int64") || ident_is("uint64") ||
-           ident_is("double");
+           ident_is("float") || ident_is("double");
 }
 
 /* 幅つきの型の言葉なら、その型タグを返す (v35)。
@@ -3401,6 +3416,7 @@ int parse_type_tid;     /* 型の同一性コード (名簿の
                                 * typedef 再定義の判定用) */
 enum {
     TID_NONE = 0,       /* struct / union / 関数ポインタ */
+    TID_FLOAT = 68,
     TID_DOUBLE = 72,
     TID_VOID = 90,
     TID_ENUM_BASE = 100
@@ -3624,9 +3640,9 @@ int parse_type(void) {
     int sized = sized_type_etype();  /* 幅つきの型 (v35) */
     int nw = nominal_width_word(0);  /* 名目幅 */
     int is_void = ident_is("void");
-    int dbl = ident_is("double") ? 8 + 64 : 0;  /* double
-                             * (v46)。型タグは大きさ 8 +
-                             * 浮動小数点の印 64 */
+    int dbl = ident_is("double") ? 8 + 64 :
+              ident_is("float") ? 4 + 64 : 0;  /* float / double:
+                             * 型タグは大きさ (4/8) + 浮動小数点の印 64 */
     /* 型の言葉が続く間は読み進める (unsigned long や
      * long long のような組み合わせを受けるため) */
     for (;;) {
@@ -3657,6 +3673,8 @@ int parse_type(void) {
             sized = sk;
         if (ident_is("double"))
             dbl = 8 + 64;
+        if (ident_is("float"))
+            dbl = 4 + 64;
     }
     skip_spaces();
     int stars = 0;
@@ -3666,11 +3684,11 @@ int parse_type(void) {
         skip_spaces();
     }
     if (dbl) {
-        /* double があれば、それが型そのもの (long
+        /* float / double があれば、それが型そのもの (long
          * double のような並びも double として受ける) */
         parse_type_etype = dbl;
-        parse_type_bsize = 8;
-        parse_type_tid = TID_DOUBLE;
+        parse_type_bsize = dbl & 15;
+        parse_type_tid = (dbl & 15) == 4 ? TID_FLOAT : TID_DOUBLE;
     } else if (sized) {
         /* 幅つきの型があれば、それが型そのもの。
          * int64 / uint64 の同一性コードは専用の
