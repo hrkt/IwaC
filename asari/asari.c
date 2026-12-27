@@ -120,10 +120,29 @@ static int OP_SRAW = 71;
 static int OP_SLLIW = 72;
 static int OP_SRAIW = 73;
 static int OP_LB = 74;
+static int OP_FLW = 75;
+static int OP_FSW = 76;
+static int OP_FADD_S = 77;
+static int OP_FSUB_S = 78;
+static int OP_FMUL_S = 79;
+static int OP_FDIV_S = 80;
+static int OP_FEQ_S = 81;
+static int OP_FLT_S = 82;
+static int OP_FLE_S = 83;
+static int OP_FMV_W_X = 84;
+static int OP_FMV_X_W = 85;
+static int OP_FCVT_S_L = 86;
+static int OP_FCVT_S_LU = 87;
+static int OP_FCVT_L_S = 88;
+static int OP_FCVT_LU_S = 89;
+static int OP_FNEG_S = 90;
+static int OP_FMV_S = 91;
+static int OP_FCVT_S_D = 92;
+static int OP_FCVT_D_S = 93;
 
 /* op の名前 → 番号。名前の表は iwac 本体の
  * op_name (src/04-encode.c) と対になる */
-static char *op_names[80];  /* OP の最大 (74 = OP_LB) + 余り */
+static char *op_names[100];  /* OP の最大 (93 = OP_FCVT_D_S) + 余り */
 static int op_inited;
 static void op_init(void) {
     op_names[OP_LUI] = "lui";
@@ -201,11 +220,30 @@ static void op_init(void) {
     op_names[OP_SLLIW] = "slliw";
     op_names[OP_SRAIW] = "sraiw";
     op_names[OP_LB] = "lb";
+    op_names[OP_FLW] = "flw";
+    op_names[OP_FSW] = "fsw";
+    op_names[OP_FADD_S] = "fadd.s";
+    op_names[OP_FSUB_S] = "fsub.s";
+    op_names[OP_FMUL_S] = "fmul.s";
+    op_names[OP_FDIV_S] = "fdiv.s";
+    op_names[OP_FEQ_S] = "feq.s";
+    op_names[OP_FLT_S] = "flt.s";
+    op_names[OP_FLE_S] = "fle.s";
+    op_names[OP_FMV_W_X] = "fmv.w.x";
+    op_names[OP_FMV_X_W] = "fmv.x.w";
+    op_names[OP_FCVT_S_L] = "fcvt.s.l";
+    op_names[OP_FCVT_S_LU] = "fcvt.s.lu";
+    op_names[OP_FCVT_L_S] = "fcvt.l.s";
+    op_names[OP_FCVT_LU_S] = "fcvt.lu.s";
+    op_names[OP_FNEG_S] = "fneg.s";
+    op_names[OP_FMV_S] = "fmv.s";
+    op_names[OP_FCVT_S_D] = "fcvt.s.d";
+    op_names[OP_FCVT_D_S] = "fcvt.d.s";
     op_inited = 1;
 }
 
 static int op_lookup(char *name) {
-    for (int i = 0; i < 80; i++)
+    for (int i = 0; i < 100; i++)
         if (ds_streq(op_names[i], name))
             return i;
     return -1;
@@ -839,6 +877,44 @@ static long encode_inst(int i) {
         long f3 = op == OP_FNEG_D ? 1 : 0;
         w = (0x11 << 25) | (rs2 << 20) | (rs1 << 15) |
             (f3 << 12) | (rd << 7) | 0x53;
+    } else if (op == OP_FLW) {
+        w = (imm << 20) | (rs1 << 15) | (2 << 12) |
+            (rd << 7) | 0x07;
+    } else if (op == OP_FSW) {
+        w = ((imm >> 5) << 25) | (rs2 << 20) | (rs1 << 15) |
+            (2 << 12) | ((imm & 31) << 7) | 0x27;
+    } else if (op == OP_FADD_S || op == OP_FSUB_S ||
+               op == OP_FMUL_S || op == OP_FDIV_S) {
+        long f7 = op == OP_FADD_S ? 0 : op == OP_FSUB_S ? 4 :
+                  op == OP_FMUL_S ? 8 : 0x0C;
+        w = (f7 << 25) | (rs2 << 20) | (rs1 << 15) |
+            (rd << 7) | 0x53;
+    } else if (op == OP_FEQ_S || op == OP_FLT_S ||
+               op == OP_FLE_S) {
+        long f3 = op == OP_FLE_S ? 0 : op == OP_FLT_S ? 1 : 2;
+        w = (0x50 << 25) | (rs2 << 20) | (rs1 << 15) |
+            (f3 << 12) | (rd << 7) | 0x53;
+    } else if (op == OP_FMV_W_X) {
+        w = (0x78 << 25) | (rs1 << 15) | (rd << 7) | 0x53;
+    } else if (op == OP_FMV_X_W) {
+        w = (0x70 << 25) | (rs1 << 15) | (rd << 7) | 0x53;
+    } else if (op == OP_FCVT_S_L || op == OP_FCVT_S_LU) {
+        long src = op == OP_FCVT_S_L ? 2 : 3;
+        w = (0x68 << 25) | (src << 20) | (rs1 << 15) |
+            (rd << 7) | 0x53;
+    } else if (op == OP_FCVT_L_S || op == OP_FCVT_LU_S) {
+        long dst = op == OP_FCVT_L_S ? 2 : 3;
+        w = (0x60 << 25) | (dst << 20) | (rs1 << 15) |
+            (1 << 12) | (rd << 7) | 0x53;
+    } else if (op == OP_FNEG_S || op == OP_FMV_S) {
+        long f3 = op == OP_FNEG_S ? 1 : 0;
+        w = (0x10 << 25) | (rs2 << 20) | (rs1 << 15) |
+            (f3 << 12) | (rd << 7) | 0x53;
+    } else if (op == OP_FCVT_S_D) {
+        w = (0x20 << 25) | (1 << 20) | (rs1 << 15) |
+            (rd << 7) | 0x53;
+    } else if (op == OP_FCVT_D_S) {
+        w = (0x21 << 25) | (rs1 << 15) | (rd << 7) | 0x53;
     } else if (op == OP_CSRS) {
         w = (imm << 20) | (rs1 << 15) | (2 << 12) | 0x73;
     } else {
@@ -957,7 +1033,7 @@ static int a_emit_inst(int i) {
     int rs2 = irs2[i];
     int imm = (int)iimm[i];
     char *rm = "BABBB,-.@6#$%&'()*789:;<=>?5/012";
-    char *ks = "0011504080540001110301111008004444551010679999000:;::;;<<088883302222022004";
+    char *ks = "0011504080540001110301111008004444551010679999000:;::;;<<088883302222022004679999000:;::;;<<<<";
     int ard = (rm[rd & 31] & 0xff) - 35;
     int an = (rm[rs1 & 31] & 0xff) - 35;
     int am = (rm[rs2 & 31] & 0xff) - 35;
@@ -973,7 +1049,9 @@ static int a_emit_inst(int i) {
             "fc400000fc0000001e6028001e6038001e6008001e6018000000000000000000000000009e670000"
             "9e6600009e6200009e6300009e7800009e7900001e6140001e604000000000000000000b0000000a"
             "00000003000000028a000000aa000000000000000b0000004b0000001b007c001ac00c0000000000"
-            "1ac020001ac02800000000000000000038800000";
+            "1ac020001ac02800000000000000000038800000bc400000bc0000001e2028001e2038001e200800"
+            "1e2018000000000000000000000000001e2700001e2600009e2200009e2300009e3800009e390000"
+            "1e2140001e2040001e6240001e22c000";
         for (int j = 0; j < 8; j++)
             b = (b << 4) | (unsigned int)ds_hexval(bs[op * 8 + j]);
         if (k == 1) a_enc(1, b, ard, an, am);
@@ -1066,14 +1144,17 @@ static int a_emit_inst(int i) {
         return 1;
     }
     if (op == OP_SLT || op == OP_SLTU || op == OP_SLTI || op == OP_SLTIU ||
-        op == OP_FEQ_D || op == OP_FLT_D || op == OP_FLE_D) {
+        op == OP_FEQ_D || op == OP_FLT_D || op == OP_FLE_D ||
+        op == OP_FEQ_S || op == OP_FLT_S || op == OP_FLE_S) {
         unsigned int inv = 2u;
         if (op == OP_SLT || op == OP_SLTI) inv = 10u;
-        else if (op == OP_FEQ_D) inv = 1u;
-        else if (op == OP_FLT_D) inv = 5u;
-        else if (op == OP_FLE_D) inv = 8u;
+        else if (op == OP_FEQ_D || op == OP_FEQ_S) inv = 1u;
+        else if (op == OP_FLT_D || op == OP_FLT_S) inv = 5u;
+        else if (op == OP_FLE_D || op == OP_FLE_S) inv = 8u;
         if (op == OP_FEQ_D || op == OP_FLT_D || op == OP_FLE_D)
             a_enc(1, 0x1E602000u, 0, rs1 & 31, rs2 & 31);
+        else if (op == OP_FEQ_S || op == OP_FLT_S || op == OP_FLE_S)
+            a_enc(1, 0x1E202000u, 0, rs1 & 31, rs2 & 31);
         else {
             int rhs = am;
             if (op == OP_SLTI || op == OP_SLTIU) { a_enc(5, 0u, 16, 0, imm); rhs = 16; }

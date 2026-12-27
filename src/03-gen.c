@@ -166,6 +166,25 @@ int OP_SRAIW = 73;     /* sraiw (v60): funct3 は 5、
 int OP_LB = 74;        /* lb (LP64 化): 1バイト読み
                                * (符号拡張。signed char 用。
                                * funct3 は 0) */
+int OP_FLW = 75;       /* flw (float 段2): 単精度 4 バイト読み */
+int OP_FSW = 76;       /* fsw: 単精度 4 バイト書き */
+int OP_FADD_S = 77;    /* fadd.s: 単精度加算 */
+int OP_FSUB_S = 78;    /* fsub.s: 単精度減算 */
+int OP_FMUL_S = 79;    /* fmul.s: 単精度乗算 */
+int OP_FDIV_S = 80;    /* fdiv.s: 単精度除算 */
+int OP_FEQ_S = 81;     /* feq.s: 単精度 == */
+int OP_FLT_S = 82;     /* flt.s: 単精度 < */
+int OP_FLE_S = 83;     /* fle.s: 単精度 <= */
+int OP_FMV_W_X = 84;   /* fmv.w.x: 整数下位32bit → 単精度 (NaN-box) */
+int OP_FMV_X_W = 85;   /* fmv.x.w: 単精度 → 整数 */
+int OP_FCVT_S_L = 86;  /* fcvt.s.l: 符号つき整数 → float */
+int OP_FCVT_S_LU = 87; /* fcvt.s.lu: 符号なし整数 → float */
+int OP_FCVT_L_S = 88;  /* fcvt.l.s: float → 符号つき整数 (切り捨て) */
+int OP_FCVT_LU_S = 89; /* fcvt.lu.s: float → 符号なし整数 (切り捨て) */
+int OP_FNEG_S = 90;    /* fneg.s: 単精度符号反転 */
+int OP_FMV_S = 91;     /* fmv.s: 単精度レジスタ間コピー */
+int OP_FCVT_S_D = 92;  /* fcvt.s.d: double → float */
+int OP_FCVT_D_S = 93;  /* fcvt.d.s: float → double */
 
 /* 命令表の上限は 24576 (v39 で 40960 → 49152、
  * v44 で → 57344、v45 で → 59392 と増量し、
@@ -912,6 +931,8 @@ int deref_etype(int addr) {
 /* メモリ読みの命令: 幅つきは幅の命令、要素の
  * 1バイトは lbu、それ以外は ld */
 int mem_load_op(int et) {
+    if (et & 64)
+        return (et & 15) == 4 ? OP_LWU : OP_LD;
     if (et & 32) {
         if ((et & 15) == 1)
             return (et & 16) ? OP_LBU : OP_LB;
@@ -927,6 +948,8 @@ int mem_load_op(int et) {
 
 /* メモリ書きの命令 (mem_load_op と対) */
 int mem_store_op(int et) {
+    if (et & 64)
+        return (et & 15) == 4 ? OP_SW : OP_SD;
     if (et & 32) {
         if ((et & 15) == 2)
             return OP_SH;
@@ -1087,9 +1110,16 @@ int et_is_s32(int et) {
 /* 整数と double の変換 (fcvt) と、double の真偽化の
  * 本体は src/03b-genfp.c にある (前方宣言だけを元の
  * 位置に残す) */
+void emit_fmv_from_x(int freg, int greg, int et);
+void emit_fmv_to_x(int greg, int freg, int et);
+void emit_fload(int freg, int base, int off, int et);
+void emit_fstore(int base, int freg, int off, int et);
+void emit_cvt_fp(int freg, int greg, int src_et, int dst_et);
+void emit_cvt_fp_to_fp(int dst_et, int src_et);
 void emit_cvt_d(int freg, int greg, int src_et);
 void emit_cvt_l(int dst_et);
-void emit_fp_bool(void);
+void emit_cvt_int(int dst_et, int src_et);
+void emit_fp_bool(int et);
 
 /* 配列の先頭アドレスをレジスタに作る (v26)。
  * グローバル配列は静的領域の住所 (gen_load_addr)。
@@ -1137,7 +1167,7 @@ void gen_load_var(int reg, int var) {
      * 幅の命令で読み、正規形でレジスタに入る。
      * それ以外は従来どおり 8バイト読み) */
     int et = var_value_etype(var);
-    int op = (et & 32) ? mem_load_op(et) : OP_LD;
+    int op = (et & (32 | 64)) ? mem_load_op(et) : OP_LD;
     if (var_owner[var] < 0) {
         gen_load_addr_sym(reg, RLOC_VAR, var);
         asm_push(op, reg, reg, 0, 0);
@@ -1173,7 +1203,7 @@ void gen_store_var(int var, int reg, int value_et) {
      * と対。幅つきの型は幅の命令で書き、上の桁は
      * 切り捨てられる) */
     int et = var_value_etype(var);
-    int op = (et & 32) ? mem_store_op(et) : OP_SD;
+    int op = (et & (32 | 64)) ? mem_store_op(et) : OP_SD;
     if (var_owner[var] < 0) {
         gen_load_addr_sym(REG_T2, RLOC_VAR, var);
         asm_push(op, 0, REG_T2, reg, 0);
@@ -1441,7 +1471,7 @@ void type_node(int node) {
     else if (k == NODE_NUM)
         et = 4 + 32;
     else if (k == NODE_NUMFP)
-        et = 8 + 64;  /* 浮動小数点リテラルは double (v46) */
+        et = node_etype[node] ? node_etype[node] : 8 + 64;
     else if (k == NODE_VAR)
         et = var_value_etype(node_val[node]);
     else if (k == NODE_INDEX || k == NODE_INDEX2 ||
@@ -1989,10 +2019,10 @@ int gen_expr(int node) {
          * ポインタ読みなら指された先の1バイト) が入る */
         gen_load_leaf(REG_T1, node);
         if (node_etype[node] & 64) {
-            /* double の葉 (v46): ビットとして t1 に
+            /* float / double の葉: ビットとして t1 に
              * 入っているので、浮動小数点の置き場 (ft0)
              * へ移す */
-            asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);
+            emit_fmv_from_x(REG_FT0, REG_T1, node_etype[node]);
         }
         return 1;
     }
@@ -2000,16 +2030,12 @@ int gen_expr(int node) {
         if (deref_is_funcptr(node))
             /* 関数ポインタの * は住所そのもの (v44) */
             return gen_expr(node_lhs[node]);
-        /* 相手が計算式のポインタ読み: 住所を t1 で計算し、
-         * その住所から読む。幅は相手の型から指す先が
-         * 分かればその幅 (v49: 以前は計算式だと常に
-         * 1バイトだった)、分からなければ従来どおり
-         * 1バイト (変数が先の読みは gen_load_leaf が
-         * 大きさで読む) */
         if (!gen_expr(node_lhs[node]))
             return 0;
         asm_push(mem_load_op(deref_etype(node_lhs[node])),
                  REG_T1, REG_T1, 0, 0);
+        if (node_etype[node] & 64)
+            emit_fmv_from_x(REG_FT0, REG_T1, node_etype[node]);
         return 1;
     }
     if (node_kind[node] == NODE_INDEX ||
@@ -2024,8 +2050,7 @@ int gen_expr(int node) {
         asm_push(mem_load_op(elem_etype(node)),
                  REG_T1, REG_T2, 0, 0);
         if (node_etype[node] & 64)
-            /* double の要素 (v46): ビットを ft0 へ */
-            asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);
+            emit_fmv_from_x(REG_FT0, REG_T1, node_etype[node]);
         return 1;
     }
     if (node_kind[node] == NODE_MEMBER ||
@@ -2050,8 +2075,7 @@ int gen_expr(int node) {
              * ユニットから切り出す */
             emit_bf_extract(mi);
         if (node_etype[node] & 64)
-            /* double のメンバ (v46): ビットを ft0 へ */
-            asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);
+            emit_fmv_from_x(REG_FT0, REG_T1, node_etype[node]);
         return 1;
     }
     if (node_kind[node] == NODE_ROWADDR) {
@@ -2143,7 +2167,7 @@ int gen_expr(int node) {
         gen_store_var(var, REG_T3, 8);
         if (node_rhs[node] == 0) {
             if (node_lhs[node] & 64)
-                asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);
+                emit_fmv_from_x(REG_FT0, REG_T1, node_lhs[node]);
             else if ((node_lhs[node] & 15) == 4)
                 emit_canon(node_lhs[node]);
         }
@@ -2216,8 +2240,7 @@ int gen_expr(int node) {
          * 揃える約束 (LP64 化の決定事項3) なので、
          * 受ける側では直さない */
         if (func_ret_etype[node_val[node]] & 64)
-            /* double の戻り値 (v46): ビットを ft0 へ */
-            asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);
+            emit_fmv_from_x(REG_FT0, REG_T1, func_ret_etype[node_val[node]]);
         return 1;
     }
     if (node_kind[node] == NODE_ICALL) {
@@ -2265,8 +2288,7 @@ int gen_expr(int node) {
         /* 戻り値の正規化は渡す側の約束
          * (直接呼び出しの版と同じ) */
         if (sig_ret_etype[sig] & 64)
-            /* double の戻り値 (v46): ビットを ft0 へ */
-            asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);
+            emit_fmv_from_x(REG_FT0, REG_T1, sig_ret_etype[sig]);
         return 1;
     }
     if (node_kind[node] == NODE_LAND) {
@@ -2282,12 +2304,12 @@ int gen_expr(int node) {
         if (!gen_expr(node_lhs[node]))
             return 0;
         if (node_etype[node_lhs[node]] & 64)
-            emit_fp_bool();  /* double の条件 (v46) */
+            emit_fp_bool(node_etype[node_lhs[node]]);
         int f_jump = emit_beq_t1z();
         if (!gen_expr(node_rhs[node]))
             return 0;
         if (node_etype[node_rhs[node]] & 64)
-            emit_fp_bool();
+            emit_fp_bool(node_etype[node_rhs[node]]);
         asm_push(OP_SLTU, REG_T1, REG_ZERO, REG_T1, 0);
         int e_jump = nasm;
         asm_push(OP_JAL, 0, 0, 0, 0);
@@ -2313,7 +2335,7 @@ int gen_expr(int node) {
         if (!gen_expr(node_lhs[node]))
             return 0;
         if (node_etype[node_lhs[node]] & 64)
-            emit_fp_bool();  /* double の条件 (v46) */
+            emit_fp_bool(node_etype[node_lhs[node]]);
         int r_jump = emit_beq_t1z();
         asm_push(OP_ADDI, REG_T1, REG_ZERO, 0, 1);
         int e_jump = nasm;
@@ -2323,7 +2345,7 @@ int gen_expr(int node) {
         if (!gen_expr(node_rhs[node]))
             return 0;
         if (node_etype[node_rhs[node]] & 64)
-            emit_fp_bool();
+            emit_fp_bool(node_etype[node_rhs[node]]);
         asm_push(OP_SLTU, REG_T1, REG_ZERO, REG_T1, 0);
         if (e_jump < cap_insts)
             asm_imm[e_jump] = nasm;
@@ -2335,16 +2357,11 @@ int gen_expr(int node) {
         if (!gen_expr(node_lhs[node]))
             return 0;
         if (node_etype[node_lhs[node]] & 64)
-            emit_fp_bool();  /* double の相手 (v46):
-                              * 0/1 に直してから反転する */
+            emit_fp_bool(node_etype[node_lhs[node]]);
         asm_push(OP_SLTIU, REG_T1, REG_T1, 0, 1);
         return 1;
     }
     if (node_kind[node] == NODE_CAST) {
-        /* 型変換: 幅つきの型へは正規形に直す (v35)。
-         * 浮動小数点が絡む変換 (v46) は、値の置き場
-         * (t1 と ft0) を跨ぐので fcvt で値を変換する。
-         * 変換先は node_val、相手の型は型付けの結果 */
         int dst = node_val[node];
         int src = node_etype[node_lhs[node]];
         if (!gen_expr(node_lhs[node]))
@@ -2352,14 +2369,14 @@ int gen_expr(int node) {
         if ((node_rhs[node] & 15) >= 1)
             return 1;  /* ポインタへの変換は値そのまま (v74) */
         if (dst & 64) {
-            if (!(src & 64))
-                /* 整数 → double */
-                emit_cvt_d(REG_FT0, REG_T1, src);
+            if (src & 64)
+                emit_cvt_fp_to_fp(dst, src);
+            else
+                emit_cvt_fp(REG_FT0, REG_T1, src, dst);
             return 1;
         }
         if (src & 64) {
-            /* double → 整数 (切り捨て + 正規形) */
-            emit_cvt_l(dst);
+            emit_cvt_int(dst, src);
             emit_canon(dst);
             return 1;
         }
@@ -2397,16 +2414,13 @@ int gen_expr(int node) {
             return 0;
         if (!gen_expr(node_val[node]))
             return 0;
-        if ((node_etype[node] & 64) &&
-            !(node_etype[node_val[node]] & 64))
-            /* 枝の型が int で全体が double (v46):
-             * 枝の値を double に揃える */
-            emit_cvt_d(REG_FT0, REG_T1, node_etype[node_val[node]]);
-        else if (!(node_etype[node] & 64))
-            /* 枝の値を共通型の正規形に揃える
-             * (LP64 化: int の枝と unsigned int の
-             * 枝の混在等。ポインタは型タグ 8 で
-             * 正規化なし) */
+        if (node_etype[node] & 64) {
+            int bet = node_etype[node_val[node]];
+            if (bet & 64)
+                emit_cvt_fp_to_fp(node_etype[node], bet);
+            else
+                emit_cvt_fp(REG_FT0, REG_T1, bet, node_etype[node]);
+        } else
             emit_convert_r(node_etype[node],
                 ptr_elem_size(node_val[node]) > 0 ? 8 :
                 node_etype[node_val[node]], REG_T1);
@@ -2415,10 +2429,13 @@ int gen_expr(int node) {
         apply_patches(f_head, nasm);
         if (!gen_expr(node_rhs[node]))
             return 0;
-        if ((node_etype[node] & 64) &&
-            !(node_etype[node_rhs[node]] & 64))
-            emit_cvt_d(REG_FT0, REG_T1, node_etype[node_rhs[node]]);
-        else if (!(node_etype[node] & 64))
+        if (node_etype[node] & 64) {
+            int bet = node_etype[node_rhs[node]];
+            if (bet & 64)
+                emit_cvt_fp_to_fp(node_etype[node], bet);
+            else
+                emit_cvt_fp(REG_FT0, REG_T1, bet, node_etype[node]);
+        } else
             emit_convert_r(node_etype[node],
                 ptr_elem_size(node_rhs[node]) > 0 ? 8 :
                 node_etype[node_rhs[node]], REG_T1);
@@ -2427,12 +2444,12 @@ int gen_expr(int node) {
         return 1;
     }
     if (node_kind[node] == NODE_NEG) {
-        /* -x: 0 から引く (sub t1, zero, t1)。
-         * double なら fneg.d (符号の反転、v46) */
         if (!gen_expr(node_lhs[node]))
             return 0;
         if (node_etype[node] & 64) {
-            asm_push(OP_FNEG_D, REG_FT0, REG_FT0, REG_FT0, 0);
+            int op = (node_etype[node] & 15) == 4
+                ? OP_FNEG_S : OP_FNEG_D;
+            asm_push(op, REG_FT0, REG_FT0, REG_FT0, 0);
             return 1;
         }
         /* 符号つき int32 は subw 1 命令 (v60) */
@@ -2511,21 +2528,18 @@ int gen_expr(int node) {
         }
         gen_var_addr(REG_T2, node_val[node]);
         if (vet & 64) {
-            /* double の変数の増減 (v46): 1.0 を ft1 に
-             * 作り、fadd.d / fsub.d で増減する。結果の
-             * 置き場は ft0 (前置は新しい値、後置は古い
-             * 値)。1.0 のビットは定数として作る */
-            asm_push(OP_FLD, REG_FT0, REG_T2, 0, 0);
-            emit_load_i64(REG_A0, 0x3FF00000L << 32);
-            asm_push(OP_FMV_D_X, REG_FT1, REG_A0, 0, 0);
+            int f32 = (vet & 15) == 4;
+            int aop = delta > 0 ? (f32 ? OP_FADD_S : OP_FADD_D)
+                                : (f32 ? OP_FSUB_S : OP_FSUB_D);
+            emit_fload(REG_FT0, REG_T2, 0, vet);
+            emit_load_i64(REG_A0, f32 ? 0x3F800000L : (0x3FF00000L << 32));
+            emit_fmv_from_x(REG_FT1, REG_A0, vet);
             if (pre) {
-                asm_push(delta > 0 ? OP_FADD_D : OP_FSUB_D,
-                         REG_FT0, REG_FT0, REG_FT1, 0);
-                asm_push(OP_FSD, 0, REG_T2, REG_FT0, 0);
+                asm_push(aop, REG_FT0, REG_FT0, REG_FT1, 0);
+                emit_fstore(REG_T2, REG_FT0, 0, vet);
             } else {
-                asm_push(delta > 0 ? OP_FADD_D : OP_FSUB_D,
-                         REG_FT1, REG_FT0, REG_FT1, 0);
-                asm_push(OP_FSD, 0, REG_T2, REG_FT1, 0);
+                asm_push(aop, REG_FT1, REG_FT0, REG_FT1, 0);
+                emit_fstore(REG_T2, REG_FT1, 0, vet);
             }
             return 1;
         }
@@ -2594,20 +2608,18 @@ int gen_expr(int node) {
             return 1;
         }
         if (eet & 64) {
-            /* double の要素の増減 (v46): 変数の版と
-             * 同じ形で、住所は gen_elem_addr が t2 に
-             * 置いたものを使う */
-            asm_push(OP_FLD, REG_FT0, REG_T2, 0, 0);
-            emit_load_i64(REG_A0, 0x3FF00000L << 32);
-            asm_push(OP_FMV_D_X, REG_FT1, REG_A0, 0, 0);
+            int f32 = (eet & 15) == 4;
+            int aop = node_val[node] > 0 ? (f32 ? OP_FADD_S : OP_FADD_D)
+                                         : (f32 ? OP_FSUB_S : OP_FSUB_D);
+            emit_fload(REG_FT0, REG_T2, 0, eet);
+            emit_load_i64(REG_A0, f32 ? 0x3F800000L : (0x3FF00000L << 32));
+            emit_fmv_from_x(REG_FT1, REG_A0, eet);
             if (node_kind[node] == NODE_EPRE) {
-                asm_push(node_val[node] > 0 ? OP_FADD_D : OP_FSUB_D,
-                         REG_FT0, REG_FT0, REG_FT1, 0);
-                asm_push(OP_FSD, 0, REG_T2, REG_FT0, 0);
+                asm_push(aop, REG_FT0, REG_FT0, REG_FT1, 0);
+                emit_fstore(REG_T2, REG_FT0, 0, eet);
             } else {
-                asm_push(node_val[node] > 0 ? OP_FADD_D : OP_FSUB_D,
-                         REG_FT1, REG_FT0, REG_FT1, 0);
-                asm_push(OP_FSD, 0, REG_T2, REG_FT1, 0);
+                asm_push(aop, REG_FT1, REG_FT0, REG_FT1, 0);
+                emit_fstore(REG_T2, REG_FT1, 0, eet);
             }
             return 1;
         }
@@ -3126,6 +3138,10 @@ static int gen_call_args(int arg, int f, int sig) {
     if (f >= 0 && func_has_body[f] && idx < func_nparams[f]) {
         pet = var_etype[func_param_var[f * 8 + idx]];
         ppl = var_plevel[func_param_var[f * 8 + idx]];
+    } else if (f >= 0 && func_sig[f] >= 0 &&
+               idx < sig_nparams[func_sig[f]]) {
+        pet = sig_petype[func_sig[f] * 8 + idx];
+        ppl = sig_pplevel[func_sig[f] * 8 + idx];
     } else if (sig >= 0 && idx < sig_nparams[sig]) {
         pet = sig_petype[sig * 8 + idx];
         ppl = sig_pplevel[sig * 8 + idx];
@@ -3134,19 +3150,12 @@ static int gen_call_args(int arg, int f, int sig) {
     if (!gen_value_as(arg, pet))
         return 0;
     if (ppl == 0 && !(pet & 64))
-        /* 渡す側で引数の型の正規形に揃える
-         * (LP64 化の決定事項3。RISC-V ABI の
-         * 符号拡張の約束。ポインタは住所なので
-         * 触らない) */
         emit_convert_r(pet,
             ptr_elem_size(arg) > 0 ? 8 :
             node_etype[arg], REG_T1);
-    /* 入れ子の呼び出しが call_args_idx を上書きした
-     * 分を戻す (次の外側の引数の番号は idx - 1) */
     call_args_idx = idx - 1;
     if (pet & 64)
-        /* double の引数はビットとして t1 へ戻して積む */
-        asm_push(OP_FMV_X_D, REG_T1, REG_FT0, 0, 0);
+        emit_fmv_to_x(REG_T1, REG_FT0, pet);
     asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
     asm_push(OP_SD, 0, REG_SP, REG_T1, 0);
     return 1;
@@ -3932,7 +3941,7 @@ static int gen_push_args_b(int arg, int sig, int ai) {
             ptr_elem_size(arg) > 0 ? 8 :
             node_etype[arg], REG_T1);
     if (sig_petype[sig * 8 + ai] & 64)
-        asm_push(OP_FMV_X_D, REG_T1, REG_FT0, 0, 0);
+        emit_fmv_to_x(REG_T1, REG_FT0, sig_petype[sig * 8 + ai]);
     asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
     asm_push(OP_SD, 0, REG_SP, REG_T1, 0);
     return 1;
@@ -4011,8 +4020,7 @@ int gen_b_call(int node, int mode) {
          * 渡す側の約束。A 方式と同じ) */
         asm_push(OP_ADDI, REG_T1, REG_A0, 0, 0);
         if (sig_ret_etype[sig] & 64)
-            /* double の戻り値 (v46): ビットを ft0 へ */
-            asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);
+            emit_fmv_from_x(REG_FT0, REG_T1, sig_ret_etype[sig]);
     }
     return 1;
 }

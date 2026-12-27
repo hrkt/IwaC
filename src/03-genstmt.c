@@ -90,7 +90,7 @@ static int gen_cond_expr(int node) {
     if (!gen_expr(node))
         return 0;
     if (node_etype[node] & 64)
-        emit_fp_bool();
+        emit_fp_bool(node_etype[node]);
     return 1;
 }
 
@@ -526,9 +526,9 @@ int gen_cassign(int node) {
     } else if (!gen_elem_addr(lhs)) {
         return 0;
     }
-    /* 古い値を t1 (double なら ft0) に読む */
+    /* 古い値を t1 (float / double なら ft0) に読む */
     if (dst_et & 64) {
-        asm_push(OP_FLD, REG_FT0, REG_T2, 0, 0);
+        emit_fload(REG_FT0, REG_T2, 0, dst_et);
     } else {
         asm_push(mem_load_op(dst_et), REG_T1, REG_T2, 0, 0);
         if (is_bf)
@@ -538,40 +538,44 @@ int gen_cassign(int node) {
     asm_push(OP_ADDI, REG_SP, REG_SP, 0, -32);
     asm_push(OP_SD, 0, REG_SP, REG_T2, 0);
     if (dst_et & 64)
-        asm_push(OP_FSD, 0, REG_SP, REG_FT0, 16);
+        emit_fstore(REG_SP, REG_FT0, 16, dst_et);
     else
         asm_push(OP_SD, 0, REG_SP, REG_T1, 16);
     if ((dst_et & 64) || (node_etype[rhs] & 64)) {
-        /* double が絡む複合代入: + - * / だけ */
         if (op != NODE_ADD && op != NODE_SUB &&
             op != NODE_MUL && op != NODE_DIV) {
             errmsg = "浮動小数点に % やビット演算・シフトは使えません";
             return 0;
         }
-        if (!gen_value_as(rhs, 8 + 64))
+        int cet = common_etype(dst_et, node_etype[rhs]);
+        int f32 = (cet & 15) == 4;
+        if (!gen_value_as(rhs, cet))
             return 0;
-        asm_push(OP_FMV_D, REG_FT1, REG_FT0, REG_FT0, 0);
+        asm_push(f32 ? OP_FMV_S : OP_FMV_D,
+                 REG_FT1, REG_FT0, REG_FT0, 0);
         if (dst_et & 64) {
-            asm_push(OP_FLD, REG_FT0, REG_SP, 0, 16);
+            emit_fload(REG_FT0, REG_SP, 16, dst_et);
+            emit_cvt_fp_to_fp(cet, dst_et);
         } else {
             asm_push(OP_LD, REG_T1, REG_SP, 0, 16);
-            emit_cvt_d(REG_FT0, REG_T1, dst_et);
+            emit_cvt_fp(REG_FT0, REG_T1, dst_et, cet);
         }
         asm_push(OP_LD, REG_T2, REG_SP, 0, 0);
         asm_push(OP_ADDI, REG_SP, REG_SP, 0, 32);
         if (op == NODE_ADD)
-            asm_push(OP_FADD_D, REG_FT0, REG_FT0, REG_FT1, 0);
+            asm_push(f32 ? OP_FADD_S : OP_FADD_D, REG_FT0, REG_FT0, REG_FT1, 0);
         else if (op == NODE_SUB)
-            asm_push(OP_FSUB_D, REG_FT0, REG_FT0, REG_FT1, 0);
+            asm_push(f32 ? OP_FSUB_S : OP_FSUB_D, REG_FT0, REG_FT0, REG_FT1, 0);
         else if (op == NODE_MUL)
-            asm_push(OP_FMUL_D, REG_FT0, REG_FT0, REG_FT1, 0);
+            asm_push(f32 ? OP_FMUL_S : OP_FMUL_D, REG_FT0, REG_FT0, REG_FT1, 0);
         else
-            asm_push(OP_FDIV_D, REG_FT0, REG_FT0, REG_FT1, 0);
+            asm_push(f32 ? OP_FDIV_S : OP_FDIV_D, REG_FT0, REG_FT0, REG_FT1, 0);
         if (dst_et & 64) {
-            asm_push(OP_FSD, 0, REG_T2, REG_FT0, 0);
+            emit_cvt_fp_to_fp(dst_et, cet);
+            emit_fstore(REG_T2, REG_FT0, 0, dst_et);
             return 1;
         }
-        emit_cvt_l(dst_et);
+        emit_cvt_int(dst_et, cet);
         emit_canon(dst_et);
         if (is_bf)
             emit_bf_rmw(node_val[lhs], dst_et);
@@ -755,25 +759,24 @@ int gen_stmt(int node) {
             asm_push(OP_LD, REG_T2, REG_SP, 0, 0);
             asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
         } else if (dst_et & 64) {
-            /* double の要素への書き込み (v46): 葉の
-             * 値をビットか整数として t1 に作り、
-             * ft0 へ移すか変換する */
+            int vet = node_etype[val_node];
             gen_load_leaf(REG_T1, val_node);
-            if (node_etype[val_node] & 64)
-                asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);
-            else
-                emit_cvt_d(REG_FT0, REG_T1, node_etype[val_node]);
+            if (vet & 64) {
+                emit_fmv_from_x(REG_FT0, REG_T1, vet);
+                emit_cvt_fp_to_fp(dst_et, vet);
+            } else
+                emit_cvt_fp(REG_FT0, REG_T1, vet, dst_et);
         } else if (node_etype[val_node] & 64) {
-            /* 整数の要素へ double の値を書く (v46) */
+            int vet = node_etype[val_node];
             gen_load_leaf(REG_T1, val_node);
-            asm_push(OP_FMV_D_X, REG_FT0, REG_T1, 0, 0);
-            emit_cvt_l(dst_et);
+            emit_fmv_from_x(REG_FT0, REG_T1, vet);
+            emit_cvt_int(dst_et, vet);
             emit_canon(dst_et);
         } else {
             gen_load_leaf(REG_T1, val_node);
         }
         if (dst_et & 64)
-            asm_push(OP_FSD, 0, REG_T2, REG_FT0, 0);
+            emit_fstore(REG_T2, REG_FT0, 0, dst_et);
         else
             asm_push(mem_store_op(dst_et),
                      0, REG_T2, REG_T1, 0);
@@ -844,7 +847,7 @@ int gen_stmt(int node) {
             return 0;
         if (vet & 64) {
             gen_var_addr(REG_T2, node_val[node]);
-            asm_push(OP_FSD, 0, REG_T2, REG_FT0, 0);
+            emit_fstore(REG_T2, REG_FT0, 0, vet);
             return 1;
         }
         /* 結果 (t1) を変数の置き場所へ書く (代入、v21)。
@@ -925,7 +928,7 @@ int gen_stmt(int node) {
             asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
         }
         if (dst_et & 64)
-            asm_push(OP_FSD, 0, REG_T2, REG_FT0, 0);
+            emit_fstore(REG_T2, REG_FT0, 0, dst_et);
         else
             asm_push(mem_store_op(dst_et),
                      0, REG_T2, REG_T1, 0);
@@ -1323,8 +1326,7 @@ int gen_stmt(int node) {
                 if (!gen_value_as(node_lhs[node], ret_et))
                     return 0;
                 if (ret_et & 64)
-                    asm_push(OP_FMV_X_D, REG_T1, REG_FT0,
-                             0, 0);
+                    emit_fmv_to_x(REG_T1, REG_FT0, ret_et);
                 asm_push(OP_ADDI, REG_A0, REG_T1, 0, 0);
             }
         }
@@ -1940,7 +1942,7 @@ static void peep_settgt(int j) {
 static int peep_writes(int i, int r) {
     int op = asm_op[i];
     if (op == OP_SD || op == OP_SW || op == OP_SB ||
-        op == OP_SH || op == OP_FSD || op == OP_BEQ ||
+        op == OP_SH || op == OP_FSD || op == OP_FSW || op == OP_BEQ ||
         op == OP_BNE || op == OP_BLT || op == OP_BGE ||
         op == OP_BLTU || op == OP_BGEU ||
         op == OP_ECALL || op == OP_WFI)
@@ -1950,7 +1952,7 @@ static int peep_writes(int i, int r) {
 
 static int peep_is_store(int op) {
     return op == OP_SD || op == OP_SW || op == OP_SB ||
-           op == OP_SH || op == OP_FSD;
+           op == OP_SH || op == OP_FSD || op == OP_FSW;
 }
 
 /* 呼び出しと ecall はメモリをどう触るか分からないので

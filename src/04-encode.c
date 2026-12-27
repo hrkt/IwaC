@@ -455,6 +455,67 @@ static unsigned int encode_inst(int i) {
                ((unsigned int)rs1 << 15) | (f3 << 12) |
                ((unsigned int)rd << 7) | 0x53u;
     }
+    /* 単精度浮動小数点 (float、RV64F) */
+    if (op == OP_FLW) {
+        return ((unsigned int)imm << 20) | ((unsigned int)rs1 << 15) |
+               (2u << 12) | ((unsigned int)rd << 7) | 0x07u;
+    }
+    if (op == OP_FSW) {
+        return ((unsigned int)(imm >> 5) << 25) |
+               ((unsigned int)rs2 << 20) | ((unsigned int)rs1 << 15) |
+               (2u << 12) | ((unsigned int)(imm & 31) << 7) | 0x27u;
+    }
+    if (op == OP_FADD_S || op == OP_FSUB_S || op == OP_FMUL_S ||
+        op == OP_FDIV_S) {
+        unsigned int f7 = op == OP_FADD_S ? 0x00u :
+                          op == OP_FSUB_S ? 0x04u :
+                          op == OP_FMUL_S ? 0x08u : 0x0Cu;
+        return (f7 << 25) | ((unsigned int)rs2 << 20) |
+               ((unsigned int)rs1 << 15) |
+               ((unsigned int)rd << 7) | 0x53u;
+    }
+    if (op == OP_FEQ_S || op == OP_FLT_S || op == OP_FLE_S) {
+        unsigned int f3 = op == OP_FLE_S ? 0u :
+                          op == OP_FLT_S ? 1u : 2u;
+        return (0x50u << 25) | ((unsigned int)rs2 << 20) |
+               ((unsigned int)rs1 << 15) | (f3 << 12) |
+               ((unsigned int)rd << 7) | 0x53u;
+    }
+    if (op == OP_FMV_W_X) {
+        return (0x78u << 25) | ((unsigned int)rs1 << 15) |
+               ((unsigned int)rd << 7) | 0x53u;
+    }
+    if (op == OP_FMV_X_W) {
+        return (0x70u << 25) | ((unsigned int)rs1 << 15) |
+               ((unsigned int)rd << 7) | 0x53u;
+    }
+    if (op == OP_FCVT_S_L || op == OP_FCVT_S_LU) {
+        unsigned int src = op == OP_FCVT_S_L ? 2u : 3u;
+        return (0x68u << 25) | (src << 20) |
+               ((unsigned int)rs1 << 15) |
+               ((unsigned int)rd << 7) | 0x53u;
+    }
+    if (op == OP_FCVT_L_S || op == OP_FCVT_LU_S) {
+        unsigned int dst = op == OP_FCVT_L_S ? 2u : 3u;
+        return (0x60u << 25) | (dst << 20) |
+               ((unsigned int)rs1 << 15) | (1u << 12) |
+               ((unsigned int)rd << 7) | 0x53u;
+    }
+    if (op == OP_FNEG_S || op == OP_FMV_S) {
+        unsigned int f3 = op == OP_FNEG_S ? 1u : 0u;
+        return (0x10u << 25) | ((unsigned int)rs2 << 20) |
+               ((unsigned int)rs1 << 15) | (f3 << 12) |
+               ((unsigned int)rd << 7) | 0x53u;
+    }
+    if (op == OP_FCVT_S_D) {
+        return (0x20u << 25) | (1u << 20) |
+               ((unsigned int)rs1 << 15) |
+               ((unsigned int)rd << 7) | 0x53u;
+    }
+    if (op == OP_FCVT_D_S) {
+        return (0x21u << 25) | ((unsigned int)rs1 << 15) |
+               ((unsigned int)rd << 7) | 0x53u;
+    }
     /* OP_WFI: 引数を取らない固定パターン */
     return 0x10500073u;
 }
@@ -808,6 +869,25 @@ static char *op_name(int op) {
     if (op == OP_FCVT_LU_D) return "fcvt.lu.d";
     if (op == OP_FNEG_D) return "fneg.d";
     if (op == OP_FMV_D) return "fmv.d";
+    if (op == OP_FLW) return "flw";
+    if (op == OP_FSW) return "fsw";
+    if (op == OP_FADD_S) return "fadd.s";
+    if (op == OP_FSUB_S) return "fsub.s";
+    if (op == OP_FMUL_S) return "fmul.s";
+    if (op == OP_FDIV_S) return "fdiv.s";
+    if (op == OP_FEQ_S) return "feq.s";
+    if (op == OP_FLT_S) return "flt.s";
+    if (op == OP_FLE_S) return "fle.s";
+    if (op == OP_FMV_W_X) return "fmv.w.x";
+    if (op == OP_FMV_X_W) return "fmv.x.w";
+    if (op == OP_FCVT_S_L) return "fcvt.s.l";
+    if (op == OP_FCVT_S_LU) return "fcvt.s.lu";
+    if (op == OP_FCVT_L_S) return "fcvt.l.s";
+    if (op == OP_FCVT_LU_S) return "fcvt.lu.s";
+    if (op == OP_FNEG_S) return "fneg.s";
+    if (op == OP_FMV_S) return "fmv.s";
+    if (op == OP_FCVT_S_D) return "fcvt.s.d";
+    if (op == OP_FCVT_D_S) return "fcvt.d.s";
     if (op == OP_CSRS) return "csrs";
     if (op == OP_BLT) return "blt";
     if (op == OP_BGE) return "bge";
