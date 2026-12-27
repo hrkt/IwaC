@@ -1,7 +1,9 @@
 #!/bin/sh
 # misoni.sh -- 分割ビルドのドライバ (階段の段5、Misoni)
 #
-# 使い方: misoni/misoni.sh [マニフェスト]
+# 使い方:
+#   misoni/misoni.sh [マニフェスト]
+#   ARCH=arm64 misoni/misoni.sh [マニフェスト]
 #   既定のマニフェストは ./misoni.txt
 #
 # マニフェスト (テキスト、パスはマニフェストのある
@@ -29,6 +31,12 @@ MANIFEST=$(basename "$MANIFEST")
 [ -f "$MANIFEST" ] || { echo "misoni: マニフェスト $MANIFEST がありません" >&2; exit 1; }
 IWAC=${IWAC:-./iwac}
 NORI=${NORI:-./nori/nori}
+ARCH=${ARCH:-riscv64}
+case "$ARCH" in
+    riscv64) IWAC_ARCH_FLAG="" ;;
+    arm64)   IWAC_ARCH_FLAG="--arch arm64" ;;
+    *) echo "misoni: 未対応の ARCH=$ARCH (riscv64 / arm64)" >&2; exit 1 ;;
+esac
 [ -x "$IWAC" ] || { echo "misoni: iwac がありません (./build.sh で作る)" >&2; exit 1; }
 [ -x "$NORI" ] || { echo "misoni: nori がありません (nori/build.sh で作る)" >&2; exit 1; }
 
@@ -66,7 +74,7 @@ while read -r kind a b; do
             files=$b
             echo "misoni: $a を訳します"
             # shellcheck disable=SC2086
-            "$IWAC" --kosaba --elf $INCS $files > "misoni-tmp/$a"
+            "$IWAC" --kosaba $IWAC_ARCH_FLAG --elf $INCS $files > "misoni-tmp/$a"
             OBJS="$OBJS misoni-tmp/$a"
             ;;
     esac

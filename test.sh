@@ -10681,4 +10681,29 @@ if "$IWAC" --bare --arch arm64 examples/hello-kosaba.c > "$TMP/a64_err.out" 2>/d
 fi
 echo "ok: Arm64 バックエンド: EM_AARCH64 / nori / asari / 2TU 分割リンクが一致"
 
+# 段4: Arm64 分割セルフホスト (全16断片 → nori → iwac2.elf + nori/misoni)
+mkdir -p "$TMP/a64_sh"
+a64_objs=""
+for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 04b-arm64 05-input 06-preproc 07-main; do
+    "$IWAC" --arch arm64 --elf "src/$f.c" > "$TMP/a64_sh/$f.eo" || fail "Arm64 段4: $f.c の .eo 出力に失敗"
+    a64_objs="$a64_objs $TMP/a64_sh/$f.eo"
+done
+"$IWAC" --arch arm64 --elf kosaba/kosaba_rt.c > "$TMP/a64_sh/rt.eo" || fail "Arm64 段4: kosaba_rt.c の .eo 出力に失敗"
+"$IWAC" --arch arm64 --elf kosaba/kosaba_malloc.c > "$TMP/a64_sh/malloc.eo" || fail "Arm64 段4: kosaba_malloc.c の .eo 出力に失敗"
+a64_objs="$a64_objs $TMP/a64_sh/rt.eo $TMP/a64_sh/malloc.eo"
+"$TMP/nori" $a64_objs > "$TMP/a64_sh/iwac2.elf" || fail "Arm64 段4: iwac2.elf のリンクに失敗"
+"$IWAC" --arch arm64 nori/nori.c libdashi/libdashi.c kosaba/kosaba_rt.c > "$TMP/a64_sh/nori.elf" || fail "Arm64 段4: nori.elf の出力に失敗"
+"$IWAC" --arch arm64 misoni/misoni.c libdashi/libdashi.c kosaba/kosaba_rt.c > "$TMP/a64_sh/misoni.elf" || fail "Arm64 段4: misoni.elf の出力に失敗"
+python3 - "$TMP/a64_sh/iwac2.elf" "$TMP/a64_sh/nori.elf" "$TMP/a64_sh/misoni.elf" <<'PY' || fail "Arm64 段4: セルフホスト ELF ヘッダ検証に失敗"
+import struct, sys
+for p in sys.argv[1:]:
+    with open(p, "rb") as f:
+        b = f.read(64)
+    e_type, e_machine = struct.unpack_from("<HH", b, 16)
+    (e_entry,) = struct.unpack_from("<Q", b, 24)
+    assert b[:6] == b"\x7fELF\x02\x01" and e_type == 2 and e_machine == 183 and e_entry == 0x40000000
+PY
+a64_sz=$(wc -c < "$TMP/a64_sh/iwac2.elf" | tr -d ' ')
+echo "ok: Arm64 段4: 分割セルフホスト (iwac2.elf ${a64_sz} バイト・nori・misoni)"
+
 echo "PASS"
