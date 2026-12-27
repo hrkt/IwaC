@@ -63,6 +63,10 @@ float 段2: 単精度浮動小数点 (案B・完全単精度) と
   (`libc` の `printf("%.2f", f)` に対応)
 - `float` / `double` 配列初期化子 (大域・2次元・`static`
   ローカル・非 `static` ローカル) に対応
+- `04-encode.c` / `asari/asari.c` の `.symtab` 出力の
+  計算量を解消 (出力バイト不変) し、`03-geninl.c` の
+  ノード予算を `9216 → 10240` へ調整 (branch
+  `perf/riscv-symtab`)
 
 ## 0.2.0 (2026-12-26)
 
