@@ -79,8 +79,8 @@
 # 表とガード側の数字を一緒に替え、件数を数える。
 #
 # 使い方:
-#   ./nori/build-frag.sh
-#     → nori/nori-frag.elf ができる
+#   ./nori/build-frag.sh               → nori/nori-frag.elf (riscv64)
+#   ARCH=arm64 ./nori/build-frag.sh    → nori/nori-frag.elf (arm64)
 #   作る前に、断片プロファイルの nori (ホスト版) と
 #   標準の nori で iwac のオブジェクト一式をリンクし、
 #   出力が一致することを確かめる。
@@ -94,8 +94,14 @@ cd "$(dirname "$0")"
 LC_ALL=C
 export LC_ALL
 
+ARCH=${ARCH:-riscv64}
+case "$ARCH" in
+    riscv64) IWAC_ARCH_FLAG="" ;;
+    arm64)   IWAC_ARCH_FLAG="--arch arm64" ;;
+    *) echo "build-frag (nori): 未対応の ARCH=$ARCH (riscv64 / arm64)" >&2; exit 1 ;;
+esac
 HOSTCC=${HOSTCC:-gcc}
-echo "build-frag (nori): HOSTCC=$HOSTCC"
+echo "build-frag (nori): ARCH=$ARCH HOSTCC=$HOSTCC"
 
 WORK=frag-build
 rm -rf "$WORK"
@@ -161,12 +167,12 @@ cat ../src/0*.c > "$WORK/iwac_all.c"
 mkdir -p "$WORK/objs"
 OBJS=""
 for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 04b-arm64 05-input 06-preproc 07-main; do
-    "$WORK/iwac-std" --kosaba --elf ../src/$f.c > "$WORK/objs/$f.eo"
+    "$WORK/iwac-std" --kosaba $IWAC_ARCH_FLAG --elf ../src/$f.c > "$WORK/objs/$f.eo"
     OBJS="$OBJS objs/$f.eo"
 done
-"$WORK/iwac-std" --kosaba --elf ../kosaba/kosaba_rt.c > "$WORK/objs/rt.eo"
+"$WORK/iwac-std" --kosaba $IWAC_ARCH_FLAG --elf ../kosaba/kosaba_rt.c > "$WORK/objs/rt.eo"
 OBJS="$OBJS objs/rt.eo"
-"$WORK/iwac-std" --kosaba --elf ../kosaba/kosaba_malloc.c > "$WORK/objs/malloc.eo"
+"$WORK/iwac-std" --kosaba $IWAC_ARCH_FLAG --elf ../kosaba/kosaba_malloc.c > "$WORK/objs/malloc.eo"
 OBJS="$OBJS objs/malloc.eo"
 
 # 標準 nori と断片 nori (どちらもホスト版) でリンクして比べる
@@ -181,7 +187,7 @@ fi
 echo "build-frag (nori): 標準と断片でリンク結果が一致"
 
 # KosabaOS 用の ELF を組む (iwac + rt、標準の iwac で)
-"$WORK/iwac-std" --kosaba "$WORK/nori.c" ../libdashi/libdashi.c ../kosaba/kosaba_rt.c > nori-frag.elf
+"$WORK/iwac-std" --kosaba $IWAC_ARCH_FLAG "$WORK/nori.c" ../libdashi/libdashi.c ../kosaba/kosaba_rt.c > nori-frag.elf
 echo "build-frag (nori): nori-frag.elf を作りました"
 
 # 判定: データセグメントが 1MB 未満か

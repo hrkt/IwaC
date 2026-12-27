@@ -43,10 +43,12 @@ int have_out;
 
 /* obj 行の控え: 名前1つ + ソースの並び。
  * ソースの並びは srcs_pool に空白区切りでつないで置く */
-char srcs_pool[4096];
-char *obj_name[16];
-char *obj_srcs[16];
+char srcs_pool[8192];
+char *obj_name[32];
+char *obj_srcs[32];
 int nobj;
+char *opt_arch;
+char *opt_caps;
 
 /* -I 行の控え: #include の探索経路。先頭が -I の
  * 行を拾う (gcc と同じ書き方。-I dir でも -Idir
@@ -145,7 +147,7 @@ int load_manifest(char *path) {
                         ninc = ninc + 1;
                     }
                 } else if (ds_streq(words[0], "obj") && nw >= 3) {
-                    if (nobj < 16) {
+                    if (nobj < 32) {
                         obj_name[nobj] = words[1];
                         /* ソースの並びを1つの文字列に
                          * つないで控える */
@@ -181,8 +183,17 @@ int run_iwac(int i) {
     int p;
     long st;
     p = 0;
-    p = ds_append(args, p, "iwac.elf --kosaba --elf --out ");
+    p = ds_append(args, p, "iwac.elf --kosaba");
+    if (opt_arch) {
+        p = ds_append(args, p, " --arch ");
+        p = ds_append(args, p, opt_arch);
+    }
+    p = ds_append(args, p, " --elf --out ");
     p = ds_append(args, p, obj_name[i]);
+    if (opt_caps) {
+        p = ds_append(args, p, " --caps ");
+        p = ds_append(args, p, opt_caps);
+    }
     for (int k = 0; k < ninc; k++) {
         p = ds_append(args, p, " -I ");
         p = ds_append(args, p, inc_dir[k]);
@@ -204,21 +215,33 @@ int run_iwac(int i) {
     return 1;
 }
 
-/* リンク: nori.elf を exec する */
+/* リンク: nori.elf を exec_argv (syscall 26、最大 32 要素) で呼ぶ。
+ * 16 断片 + --out + 出力名で 19 要素になり syscall 8 の 16 要素上限を超えるため */
+char *nargv[36];
 int run_nori(void) {
     int p;
+    int na;
     long st;
     p = 0;
+    na = 0;
+    nargv[na] = "nori.elf"; na = na + 1;
+    nargv[na] = "--out"; na = na + 1;
+    nargv[na] = out_name; na = na + 1;
     p = ds_append(args, p, "nori.elf --out ");
     p = ds_append(args, p, out_name);
     for (int i = 0; i < nobj; i++) {
+        if (na < 35) {
+            nargv[na] = obj_name[i];
+            na = na + 1;
+        }
         p = ds_append(args, p, " ");
         p = ds_append(args, p, obj_name[i]);
     }
+    nargv[na] = 0;
     ds_puts(2, "misoni: nori ");
     ds_puts(2, args);
     ds_puts(2, "\n");
-    st = syscall3(8, "nori.elf", args, 0);
+    st = syscall3(26, "nori.elf", nargv, 0);
     if (st != 0) {
         ds_puts(2, "misoni: リンクに失敗しました (status ");
         ds_putdec(2, st);
@@ -230,9 +253,23 @@ int run_nori(void) {
 
 int main(int argc, char **argv) {
     char *mpath;
+    int ai;
     mpath = "misoni.txt";
-    if (argc >= 2)
-        mpath = argv[1];
+    opt_arch = 0;
+    opt_caps = 0;
+    ai = 1;
+    while (ai < argc) {
+        if (ds_streq(argv[ai], "--arch") && ai + 1 < argc) {
+            opt_arch = argv[ai + 1];
+            ai = ai + 2;
+        } else if (ds_streq(argv[ai], "--caps") && ai + 1 < argc) {
+            opt_caps = argv[ai + 1];
+            ai = ai + 2;
+        } else {
+            mpath = argv[ai];
+            ai = ai + 1;
+        }
+    }
     if (!load_manifest(mpath))
         return 1;
     if (!have_out || nobj == 0) {

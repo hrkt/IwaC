@@ -47,20 +47,46 @@
 #   静かに落ちることがあった)。
 #
 # 使い方:
-#   ./kosaba/build-frag.sh
-#     → kosaba/iwac-frag.elf ができる
+#   ./kosaba/build-frag.sh               → kosaba/iwac-frag.elf (riscv64)
+#   ARCH=arm64 ./kosaba/build-frag.sh    → kosaba/iwac-frag.elf (arm64)
 #   作る前に、ホスト版 iwac で全断片を std と
 #   --caps frag でオブジェクト化し、出力が一致
 #   することを確かめる (容量だけが違うことの確認)。
 set -e
 cd "$(dirname "$0")"
 
-if [ -z "$CC" ] && [ -x "../../../kosaba-os/tools/riscv-gcc/bin/riscv-none-elf-gcc" ]; then
-    CC="../../../kosaba-os/tools/riscv-gcc/bin/riscv-none-elf-gcc"
+LC_ALL=C
+export LC_ALL
+
+ARCH=${ARCH:-riscv64}
+if [ "$ARCH" = "arm64" ]; then
+    if [ -z "$CC" ]; then
+        if [ -x "../../tools/aarch64-gcc/bin/aarch64-none-elf-gcc" ]; then
+            CC="../../tools/aarch64-gcc/bin/aarch64-none-elf-gcc"
+        elif [ -x "../../../kosaba-os/tools/aarch64-gcc/bin/aarch64-none-elf-gcc" ]; then
+            CC="../../../kosaba-os/tools/aarch64-gcc/bin/aarch64-none-elf-gcc"
+        fi
+    fi
+    CC=${CC:-aarch64-linux-gnu-gcc}
+    ARCH_FLAGS="-march=armv8-a -Wl,--no-warn-rwx-segments -Wl,-z,max-page-size=4096"
+    IWAC_ARCH_FLAG="--arch arm64"
+elif [ "$ARCH" = "riscv64" ]; then
+    if [ -z "$CC" ]; then
+        if [ -x "../../tools/riscv-gcc/bin/riscv-none-elf-gcc" ]; then
+            CC="../../tools/riscv-gcc/bin/riscv-none-elf-gcc"
+        elif [ -x "../../../kosaba-os/tools/riscv-gcc/bin/riscv-none-elf-gcc" ]; then
+            CC="../../../kosaba-os/tools/riscv-gcc/bin/riscv-none-elf-gcc"
+        fi
+    fi
+    CC=${CC:-riscv64-linux-gnu-gcc}
+    ARCH_FLAGS="-march=rv64gc -mabi=lp64 -mcmodel=medany"
+    IWAC_ARCH_FLAG=""
+else
+    echo "build-frag: 未対応の ARCH=$ARCH (riscv64 / arm64)" >&2
+    exit 1
 fi
-CC=${CC:-riscv64-linux-gnu-gcc}
 HOSTCC=${HOSTCC:-gcc}
-echo "build-frag: CC=$CC HOSTCC=$HOSTCC"
+echo "build-frag: ARCH=$ARCH CC=$CC HOSTCC=$HOSTCC"
 
 WORK=frag-build
 rm -rf "$WORK"
@@ -74,15 +100,15 @@ cat ../src/0*.c > "$WORK/iwac_all.c"
 # std と frag で一致すること (断片プロファイルの本分)
 mkdir -p "$WORK/objs"
 for f in 01-head 02-parse 02b-decl 02c-fpconv 03-gen 03-geninl 03-genstmt 03b-genfp 03c-regplan 04-encode 04b-arm64 05-input 06-preproc 07-main; do
-    "$WORK/iwac" --kosaba --elf ../src/$f.c > "$WORK/objs/$f-std.eo"
-    "$WORK/iwac" --kosaba --elf --caps frag ../src/$f.c > "$WORK/objs/$f-frag.eo"
+    "$WORK/iwac" --kosaba $IWAC_ARCH_FLAG --elf ../src/$f.c > "$WORK/objs/$f-std.eo"
+    "$WORK/iwac" --kosaba $IWAC_ARCH_FLAG --elf --caps frag ../src/$f.c > "$WORK/objs/$f-frag.eo"
     if ! cmp -s "$WORK/objs/$f-std.eo" "$WORK/objs/$f-frag.eo"; then
         echo "build-frag: $f のオブジェクトが std と frag で違います。止まります" >&2
         exit 1
     fi
 done
-"$WORK/iwac" --kosaba --elf ../kosaba/kosaba_rt.c > "$WORK/objs/rt-std.eo"
-"$WORK/iwac" --kosaba --elf --caps frag ../kosaba/kosaba_rt.c > "$WORK/objs/rt-frag.eo"
+"$WORK/iwac" --kosaba $IWAC_ARCH_FLAG --elf ../kosaba/kosaba_rt.c > "$WORK/objs/rt-std.eo"
+"$WORK/iwac" --kosaba $IWAC_ARCH_FLAG --elf --caps frag ../kosaba/kosaba_rt.c > "$WORK/objs/rt-frag.eo"
 if ! cmp -s "$WORK/objs/rt-std.eo" "$WORK/objs/rt-frag.eo"; then
     echo "build-frag: rt のオブジェクトが std と frag で違います。止まります" >&2
     exit 1
@@ -90,7 +116,7 @@ fi
 echo "build-frag: 全断片のオブジェクトが std と frag で一致"
 
 # KosabaOS 用の ELF を組む (アリーナは frag のピークに合わせる)
-"$CC" -march=rv64gc -mabi=lp64 -mcmodel=medany -ffreestanding \
+"$CC" $ARCH_FLAGS -ffreestanding \
     -nostdlib -no-pie -Wl,--build-id=none -O2 \
     -DARENA_BYTES=1310720 \
     -I ../src -T kosaba.ld -o iwac-frag.elf "$WORK/iwac_all.c" kosaba_lib.c kosaba_crt.S
