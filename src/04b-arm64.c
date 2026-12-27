@@ -18,6 +18,8 @@ int target_arch = 0;  /* 0 = riscv64, 1 = arm64 */
 
 /* 仮想命令番号 → AArch64 コード先頭からのバイトオフセット */
 static int *arm_inst_off;
+static int *a_gvar_ord;
+static int *a_garr_ord;
 static int arm_cur_off;
 static long arm_elf_off;
 
@@ -894,19 +896,7 @@ static void a_describe_global(int g, int has_entry, int start) {
     }
     if (g < off0 + nfunc + a_nglob_var()) {
         int want = g - off0 - nfunc;
-        int v = -1;
-        for (int u = 0; u < nvar; u++) {
-            if (var_owner[u] >= 0)
-                continue;
-            int rank = 0;
-            for (int w = 0; w < nvar; w++)
-                if (var_owner[w] < 0 && var_slot[w] < var_slot[u])
-                    rank++;
-            if (rank == want) {
-                v = u;
-                break;
-            }
-        }
+        int v = a_gvar_ord[want];
         a_d_name = var_names + v * 32;
         a_d_info = (var_qual[v] & 1) ? 0x01 : 0x11;
         if (var_qual[v] & 64) {
@@ -924,17 +914,7 @@ static void a_describe_global(int g, int has_entry, int start) {
     }
     if (g < off0 + nfunc + a_nglob_var() + a_nglob_arr()) {
         int want = g - off0 - nfunc - a_nglob_var();
-        int seen = -1;
-        int a = -1;
-        for (int u = 0; u < narr; u++) {
-            if (arr_owner[u] >= 0)
-                continue;
-            seen++;
-            if (seen == want) {
-                a = u;
-                break;
-            }
-        }
+        int a = a_garr_ord[want];
         a_d_name = arr_names + a * 32;
         a_d_info = (arr_qual[a] & 1) ? 0x01 : 0x11;
         a_d_shndx = 5;
@@ -1022,8 +1002,30 @@ static void write_elf_object_arm64(void) {
         if (asm_op[i] == OP_JAL && asm_imm[i] < 0)
             ncalls++;
     int flush_extra = (obj_flush_site >= 0 && !a_flush_in_table()) ? 1 : 0;
+    int ngvar = a_nglob_var();
+    int ngarr = a_nglob_arr();
+    a_gvar_ord = (int *)xalloc((long)(ngvar + 1) * 4L);
+    a_garr_ord = (int *)xalloc((long)(ngarr + 1) * 4L);
+    for (int u = 0; u < nvar; u++) {
+        if (var_owner[u] >= 0)
+            continue;
+        int rank = 0;
+        for (int w = 0; w < nvar; w++)
+            if (var_owner[w] < 0 && var_slot[w] < var_slot[u])
+                rank++;
+        a_gvar_ord[rank] = u;
+    }
+    {
+        int seen = 0;
+        for (int u = 0; u < narr; u++) {
+            if (arr_owner[u] >= 0)
+                continue;
+            a_garr_ord[seen] = u;
+            seen++;
+        }
+    }
     int nlocals = 6 + obj_nabs;
-    int nglob = off0 + nfunc + a_nglob_var() + a_nglob_arr() + flush_extra;
+    int nglob = off0 + nfunc + ngvar + ngarr + flush_extra;
     int nsym = nlocals + nglob;
     int nrela_text = ncalls + 2 * obj_nreloc + 2 * obj_nabs;
     int nrela_data = 0;
@@ -1186,21 +1188,21 @@ static void write_elf_object_arm64(void) {
     }
     /* .symtab */
     a_pad(8);
-    for (int s2 = 0; s2 < nsym; s2++) {
+    {
         long name_off = 1;
-        for (int t = 0; t < s2; t++)
-            name_off += a_name_len(a_sym_name(t, nlocals,
-                                              has_entry, start)) + 1;
-        if (s2 < nlocals)
-            a_describe_local(s2);
-        else
-            a_describe_global(s2 - nlocals, has_entry, start);
-        a_u32((unsigned int)name_off);
-        a_byte(a_d_info);
-        a_byte(0);
-        a_u16(a_d_shndx);
-        a_u64(a_d_value);
-        a_u64(a_d_size);
+        for (int s2 = 0; s2 < nsym; s2++) {
+            if (s2 < nlocals)
+                a_describe_local(s2);
+            else
+                a_describe_global(s2 - nlocals, has_entry, start);
+            a_u32((unsigned int)name_off);
+            a_byte(a_d_info);
+            a_byte(0);
+            a_u16(a_d_shndx);
+            a_u64(a_d_value);
+            a_u64(a_d_size);
+            name_off += a_name_len(a_d_name) + 1;
+        }
     }
     /* .strtab */
     a_byte(0);
