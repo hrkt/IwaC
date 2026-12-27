@@ -11,9 +11,10 @@ iwac 本体のリリースノート。libc は別に
 
 ## 0.3.0 (2026-12-27)
 
-Arm64 バックエンド段1〜段3
+Arm64 バックエンド段1〜段4
 (branch `arch/arm64` /
-`arch/arm64-stage3`):
+`arch/arm64-stage3` /
+`arch/arm64-stage4`):
 
 - `--arch arm64` (既定 `riscv64`) で
   KosabaOS Arm64 用 ELF を出す。
@@ -35,9 +36,17 @@ Arm64 バックエンド段1〜段3
   RISC-V 版は既定 riscv64 のまま)。
   libc・素材の Arm64 ビルドと
   KosabaOS Arm64 上の動作を確認した
+- 段4: Arm64 KosabaOS 上の
+  セルフホスト固定点を確認した
+  (iwac2.elf == iwac3.elf、
+  685,192 バイト)。04b-arm64.c の
+  .symtab 出力の計算量を解消
+  (出力バイト不変)。misoni の
+  上限 16 → 32 と --arch / --caps、
+  build-frag 系の ARCH=arm64 対応
 - iwac 0.3.0 (libc は据え置き
-  0.24.0)。段4 (Arm64 上の
-  セルフホスト) はこれから
+  0.24.0)。段4は同日完了のため
+  番号は据え置き
 
 ## 0.2.0 (2026-12-26)
 
