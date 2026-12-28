@@ -127,3 +127,54 @@ RISC-V / Arm64 両方に効かせること
   書いて止まる。
 - 試作 `float-synth/` は物差しであり、
   マージ対象ではない。
+
+---
+
+## 設計案・確認点 (2026-12-28、Gemini 側提案)
+
+`src/03-gen.c`・`03b-genfp.c`・`03-genstmt.c`・`03c-regplan.c`・`04-encode.c`・`04b-arm64.c`・`asari/asari.c` を確認し、以下の 2 段（＋必要に応じ段 3）の設計案をまとめました。合意をいただいてからブランチを切って着手します。
+
+### 参照仕様 (`doc/clean-room.md` 準拠)
+
+- RISC-V Unprivileged ISA v20191213 §11 (F 拡張) / §12 (D 拡張、特に §12.2 NaN-boxing)
+- RISC-V ELF psABI Specification §2.1 (Calling Convention: caller-saved `ft0..ft7`、callee-saved `fs0..fs11`)
+- ARMv8-A Architecture Reference Manual (C6.2 / C7.2 Scalar FP Load/Store・演算)
+- AAPCS64 §6.1.2 (SIMD and Floating-Point registers: caller-saved `v0..v7`、callee-saved `d8..d15` 下位 64-bit)
+- ISO C17 (WG14 N2176) §6.3.1.8 (通常算術変換) / §6.5.16.2 (複合代入)
+
+### 段 1: 直接 FP ロード ＋ FP 保持レジスタ ＋ 行き先指定 (`gen_fp_expr_dst`)
+
+1. **直接 FP ロード (`lwu` + `fmv.w.x` の廃止)**:
+   - `is_leaf`・`NODE_DEREF`・`NODE_INDEX` / `NODE_INDEX2` / `NODE_PINDEX`・`NODE_MEMBER` / `NODE_MELEM` で `float`/`double` を読む際、整数 `t1` を経由せず直接 `flw` / `fld` で目標 FP レジスタへ読む (`gen_load_fp_leaf(freg, node)` を新設)。
+2. **FP 保持レジスタと行き先指定 (`gen_fp_expr_dst(node, dst_freg)`)**:
+   - スクラッチ FP レジスタ **`ft0..ft7` (`f0..f7`)**（RISC-V / Arm64 共通で 8 本すべて caller-saved）を使う。
+   - 整数側の `hold_reg` (v55)＋`gen_expr_dst` (最適化ステップ 4) と同様に、`gen_fp_binop` で `!subtree_has_call(rhs)` かつ深さ 6 未満 (`f2..f7`) ならスタック退避 (`addi sp,-16; fsw; ...; flw; addi sp,16` の 5 命令) を廃止し、レジスタだけで完結させる。呼び出しあり／深さ超過時のみスタックへフォールバック。
+   - `04-encode.c` / `04b-arm64.c` / `asari.c` はすでに `f0..f31` 全番をエンコードできるため、段 1 はエンコーダ無改造で RISC-V / Arm64 双方に効く。
+
+### 段 2: FP ローカル変数のレジスタ割り当て ＋ 直接更新 (`acc += ...`)
+
+1. **割り当て枠とデータ構造 (自前判断)**:
+   - 既存の `var_reg[v]` を整数と共用（`var_value_etype(v) & 64` で判別し、`--caps frag` のメモリ枠を圧迫しない）。関数ごとの退避本数 `func_saved_fregs[f]` (`char *`, `cap_funcs` バイト) のみ 1 本追加。
+   - 割り当て条件 (`03c-regplan.c`): `var_owner[v] == f`、非 `volatile`、非 `&` 取得、スカラー `float`/`double`、参照回数 ≥ 4（整数 `reg_eligible` と同じ基準）。整数とは別枠で最大 **8 本**。
+   - プロローグ／エピローグの退避・復帰は `func_frame_size` に `func_saved_fregs[f] * 8` を足し、**64-bit の `fsd` / `fld`** で統一する（RISC-V §12.2 の NaN-boxing 保持と倍精度兼用、AArch64 AAPCS64 §6.1.2 の `d8..d15` 64-bit 退避を同時に満たす）。
+2. **直接更新とレジスタ直接参照**:
+   - `NODE_ASSIGN` (`v = expr`、`!gen_assign_expr`) で FP 割り当て変数なら `gen_fp_expr_dst(expr, var_reg[v])` で直接 `fs*` へ生成。
+   - `NODE_CASSIGN` (`v += expr` 等) および `gen_direct_update` (`v = v op expr`) で FP 割り当て変数なら、アドレス計算・スタック退避・`flw`/`fsw` を全廃し `gen_fp_expr_dst(rhs, REG_FT0)` → `fadd.s fs*, fs*, ft0` で完結させる。
+   - `gen_fp_binop` のオペランドが同精度の FP 割り当て変数ならロードせず直接 `rs1` / `rs2` に指定する。
+   - `peep_writes()` 等の peephole 側で整数レジスタ番号と FP レジスタ番号の誤認が起きないこともあわせて点検する。
+3. **見込み効果**:
+   - `acc += v[i] * d[j]` の演算本体が現状 20 命令超 → **4 命令** (`flw ft0, 0(vp); flw ft1, 0(dp); fmul.s ft0, ft0, ft1; fadd.s fs0, fs0, ft0`)、ループ制御込みで **約 12〜15 命令/タップ**（固定版 約 19 命令/タップを下回る見込み）。
+   - 新規コードは主に `src/03b-genfp.c` へ寄せ、`03-gen.c` の `--caps frag` 余裕を守る。
+
+### 段 3 (必要時のみ)
+
+- 段 1＋段 2 の実測後、歩くポインタの定数オフセット畳み込み (`flw ft0, off(s?)`) や葉関数での追加 FP 枠がさらに効く場合に検討。
+
+### Muse 側へ確認したい 3 点
+
+1. **callee-saved FP レジスタ番号の方針**:
+   - 仮想番号を RV64FD psABI の `fs0..fs7` (**`f8..f9`, `f18..f23`**、最大 8 本) とし、Arm64 側 (`src/04b-arm64.c` と `asari/asari.c` の AArch64 部) だけに 4 行の `arm_freg(r)` (`8->8, 9->9, 18..23->10..15`) を入れて AAPCS64 の `d8..d15` へ写像する形（両 ABI 完全準拠・Asari バイト一致維持）でよいか。
+2. **段の進め方**:
+   - 1 ブランチ（例: `opt/float-regalloc`）内で「コミット 1 = 段 1」「コミット 2 = 段 2」「コミット 3 = テスト・設計メモ」と分けて検証・マージする形でよいか（段 1 で一度切るべきか）。
+3. **試作 `float-synth/` の最終測定分担**:
+   - `~/workspace/ikesu-scratch/float-synth/` は Gemini 側環境には無いため、Gemini 側では同等の `tau` ループベンチ（命令数/タップ、RISC-V / Arm64 両実機エミュレーション実行）＋ `test.sh` 全通過 ＋ RISC-V / Arm64 両分割セルフホスト固定点を検証し、`float-synth/` の ST44 icount / SNR の最終 A/B 測定は Muse 側へお願いする進め方でよいか。
