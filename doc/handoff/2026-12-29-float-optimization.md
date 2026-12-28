@@ -227,3 +227,30 @@ RISC-V / Arm64 両方に効かせること
 - **未確認 (Muse 側へバトン)**:
   - `~/workspace/ikesu-scratch/float-synth/`（ST44 `PERFSEC` icount / SNR）の最終 A/B 再測定（合意どおり Muse 側環境で実施）。
   - `./test.sh` 全 124 節の一括通し実行（1GB RAM VM のため関連 14 節＋両アーキ `build-frag.sh`＋分割セルフホストで確認。CI / Muse 側での全通しを推奨）。
+
+---
+
+## 最終 A/B 測定結果 (2026-12-29、Muse)
+
+合意どおり Muse 側で `float-synth/` の ST44 icount / SNR
+最終 A/B を再測定した。iwac は `origin/main` `a3ee6cb` を
+archive して再ビルド。固定版 ELF は前回とバイト一致、
+float 版だけ生成コードが変わった。条件は前回と同じ
+(ST44、virt QEMU icount、PERFSEC limit3/4/99、各2回、
+同一セッション)。
+
+| | limit3 | limit4 | limit99 | 段5 (99-4) |
+|---|---|---|---|---|
+| 固定 | 262.72M | 566.12M | 1,407.58M | 841.46M |
+| float | 262.05M | 565.47M | 1,269.55M | 704.08M |
+
+- 段5 は固定版比 **-16.3%**、全体 **-9.8%** で float 版が
+  速くなった。前回 float 比では段5 -38.2%、全体 -25.5%。
+- FNV は両版とも前回と一致 (固定 `f002ac917546f7dd`、
+  float `a55995b2956a9ccf`)。SNR 93.3dB、最大差 1 LSB で不変。
+- 詳細は `~/workspace/ikesu-scratch/float-synth/README.md`
+  「最終 A/B」節。
+
+未確認として残るのは実機 (K210) cycles と
+`./test.sh` 全124節の一括通し (CI 側) のみ。
+最終 A/B のバトンは完了。
