@@ -2015,15 +2015,14 @@ int gen_expr(int node) {
         return 0;
     }
     if (is_leaf(node)) {
+        if (node_etype[node] & 64) {
+            /* float / double の葉: 整数レジスタを経由せず直接 ft0 へ (段1) */
+            gen_load_fp_leaf(REG_FT0, node);
+            return 1;
+        }
         /* 葉: t1 にその値 (変数なら今の値、文字列なら住所、
          * ポインタ読みなら指された先の1バイト) が入る */
         gen_load_leaf(REG_T1, node);
-        if (node_etype[node] & 64) {
-            /* float / double の葉: ビットとして t1 に
-             * 入っているので、浮動小数点の置き場 (ft0)
-             * へ移す */
-            emit_fmv_from_x(REG_FT0, REG_T1, node_etype[node]);
-        }
         return 1;
     }
     if (node_kind[node] == NODE_DEREF) {
@@ -2032,10 +2031,12 @@ int gen_expr(int node) {
             return gen_expr(node_lhs[node]);
         if (!gen_expr(node_lhs[node]))
             return 0;
+        if (node_etype[node] & 64) {
+            emit_fload(REG_FT0, REG_T1, 0, deref_etype(node_lhs[node]));
+            return 1;
+        }
         asm_push(mem_load_op(deref_etype(node_lhs[node])),
                  REG_T1, REG_T1, 0, 0);
-        if (node_etype[node] & 64)
-            emit_fmv_from_x(REG_FT0, REG_T1, node_etype[node]);
         return 1;
     }
     if (node_kind[node] == NODE_INDEX ||
@@ -2043,14 +2044,15 @@ int gen_expr(int node) {
         node_kind[node] == NODE_PINDEX) {
         /* 要素読み (v23 で 2次元とポインタ添字も同じ道具に):
          * 要素の住所を t2 に作り (gen_elem_addr)、要素の
-         * 大きさに合わせて読む。1バイトなら lbu、8バイト
-         * なら ld */
+         * 大きさに合わせて読む。float/double は直接 ft0 へ (段1) */
         if (!gen_elem_addr(node))
             return 0;
+        if (node_etype[node] & 64) {
+            emit_fload(REG_FT0, REG_T2, 0, elem_etype(node));
+            return 1;
+        }
         asm_push(mem_load_op(elem_etype(node)),
                  REG_T1, REG_T2, 0, 0);
-        if (node_etype[node] & 64)
-            emit_fmv_from_x(REG_FT0, REG_T1, node_etype[node]);
         return 1;
     }
     if (node_kind[node] == NODE_MEMBER ||
@@ -2066,6 +2068,10 @@ int gen_expr(int node) {
                        smem_count[mi] > 0);
         if (is_addr) {
             asm_push(OP_ADDI, REG_T1, REG_T2, 0, 0);
+            return 1;
+        }
+        if ((node_etype[node] & 64) && smem_bitw[mi] == 0) {
+            emit_fload(REG_FT0, REG_T2, 0, elem_etype(node));
             return 1;
         }
         asm_push(mem_load_op(elem_etype(node)),

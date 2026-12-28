@@ -212,7 +212,7 @@ int gen_cond_branch(int node, int *head, int sense) {
 /* 部分木に副作用 (呼び出し・代入・増減・ストア・
  * システムコール) があるか (v61)。辿る欄の規則は
  * subtree_has_call と同じ */
-static int subtree_has_sidefx(int node) {
+int subtree_has_sidefx(int node) {
     if (node <= 0)
         return 0;
     int k = node_kind[node];
@@ -759,17 +759,18 @@ int gen_stmt(int node) {
             asm_push(OP_LD, REG_T2, REG_SP, 0, 0);
             asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
         } else if (dst_et & 64) {
+            /* float / double 要素への葉の書き込み (段1): 直接 ft0 へ読む */
             int vet = node_etype[val_node];
-            gen_load_leaf(REG_T1, val_node);
             if (vet & 64) {
-                emit_fmv_from_x(REG_FT0, REG_T1, vet);
+                gen_load_fp_leaf(REG_FT0, val_node);
                 emit_cvt_fp_to_fp(dst_et, vet);
-            } else
+            } else {
+                gen_load_leaf(REG_T1, val_node);
                 emit_cvt_fp(REG_FT0, REG_T1, vet, dst_et);
+            }
         } else if (node_etype[val_node] & 64) {
             int vet = node_etype[val_node];
-            gen_load_leaf(REG_T1, val_node);
-            emit_fmv_from_x(REG_FT0, REG_T1, vet);
+            gen_load_fp_leaf(REG_FT0, val_node);
             emit_cvt_int(dst_et, vet);
             emit_canon(dst_et);
         } else {
@@ -846,7 +847,15 @@ int gen_stmt(int node) {
         if (!gen_value_as(node_lhs[node], vet))
             return 0;
         if (vet & 64) {
-            gen_var_addr(REG_T2, node_val[node]);
+            int v = node_val[node];
+            if (var_owner[v] >= 0) {
+                int off = var_frame_off(v);
+                if (off >= -2048 && off <= 2047) {
+                    emit_fstore(REG_FP, REG_FT0, off, vet);
+                    return 1;
+                }
+            }
+            gen_var_addr(REG_T2, v);
             emit_fstore(REG_T2, REG_FT0, 0, vet);
             return 1;
         }
