@@ -89,7 +89,7 @@ doc/qualifiers.md)。static は関数内では
 → **段2 (float 完全単精度 + 浮動小数点の配列初期化子 +
 printf 表示変換) は実装済み** (2026-12-27、branch
 `float-stage2`、`libc/fmt_float.c`)。残るのは数学関数
-ライブラリ (`math.h`)。
+ライブラリ (`math.h` / `float.h`、計画は `doc/math.md`)。
 
 ## 欠落ではないもの (意図的な対象外)
 
