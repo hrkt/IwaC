@@ -145,6 +145,13 @@ void gen_load_fp_leaf(int freg, int leaf) {
     }
     if (k == NODE_VAR) {
         int v = node_val[leaf];
+        if (var_owner[v] >= 0 && var_freg[v] != 0) {
+            /* FP レジスタ割り付け変数 (段2): メモリへ出ず fs* から読む */
+            if (var_freg[v] != freg)
+                asm_push(et_is_f32(et) ? OP_FMV_S : OP_FMV_D,
+                         freg, var_freg[v], var_freg[v], 0);
+            return;
+        }
         if (var_owner[v] < 0) {
             gen_load_addr_sym(REG_T1, RLOC_VAR, v);
             emit_fload(freg, REG_T1, 0, et);
@@ -263,6 +270,37 @@ static int fp_reg_need(int node) {
  * AAPCS64 §6.1.2 共通で caller-saved) */
 static int freg_top;
 
+/* gen_elem_addr の直後で、歩くポインタ等が出した
+ * `addi t2, base, off` (AUIPC+ADDI ペアでない純粋な加算) を
+ * flw / fld の即値オフセットへ畳み込む (段2、自前判断) */
+static void emit_fload_from_elem(int dst, int et) {
+    if (nasm >= 2 && asm_op[nasm - 1] == OP_ADDI &&
+        asm_rd[nasm - 1] == REG_T2 &&
+        asm_rs1[nasm - 1] != REG_T2 &&
+        asm_op[nasm - 2] != OP_AUIPC &&
+        asm_imm[nasm - 1] >= -2048 && asm_imm[nasm - 1] <= 2047) {
+        int base = asm_rs1[nasm - 1];
+        int off = asm_imm[nasm - 1];
+        nasm = nasm - 1;
+        emit_fload(dst, base, off, et);
+        return;
+    }
+    emit_fload(dst, REG_T2, 0, et);
+}
+
+/* node が型 want_et と一致する FP レジスタ割り付け変数なら
+ * そのレジスタ番号 (fs0..fs7) を返す (違えば 0) */
+static int fp_var_reg(int node, int want_et) {
+    if (node_kind[node] != NODE_VAR)
+        return 0;
+    int v = node_val[node];
+    if (var_owner[v] < 0 || var_freg[v] == 0)
+        return 0;
+    if (var_value_etype(v) != want_et)
+        return 0;
+    return var_freg[v];
+}
+
 /* FP 型 (node_etype[node] & 64) の式を指定 FP レジスタ dst へ
  * 直接生成する (行き先指定、段1)。f0..f(freg_top-1) は壊さない */
 int gen_fp_expr_dst(int node, int dst) {
@@ -282,7 +320,7 @@ int gen_fp_expr_dst(int node, int dst) {
         k == NODE_MEMBER || k == NODE_MELEM) {
         if (!gen_elem_addr(node))
             return 0;
-        emit_fload(dst, REG_T2, 0, elem_etype(node));
+        emit_fload_from_elem(dst, elem_etype(node));
         return 1;
     }
     if (k == NODE_NEG) {
@@ -420,6 +458,24 @@ int gen_fp_binop_dst(int node, int dst) {
     }
     int cet = common_etype(node_etype[lhs], node_etype[rhs]);
     int f32 = et_is_f32(cet);
+    /* FP レジスタ割り付け変数の直接オペランド化 (段2):
+     * callee-saved fs* をそのまま rs1/rs2 に使い、fmv/スタック退避を省く */
+    int lfr = fp_var_reg(lhs, cet);
+    int rfr = fp_var_reg(rhs, cet);
+    if (lfr != 0 && rfr != 0)
+        return emit_fp_binop_inst(k, f32, dst, lfr, rfr);
+    if (lfr != 0 && !subtree_has_sidefx(rhs)) {
+        int rreg = freg_top;
+        if (!gen_fp_value_as_dst(rhs, cet, rreg))
+            return 0;
+        return emit_fp_binop_inst(k, f32, dst, lfr, rreg);
+    }
+    if (rfr != 0 && !subtree_has_sidefx(lhs)) {
+        int lreg = freg_top;
+        if (!gen_fp_value_as_dst(lhs, cet, lreg))
+            return 0;
+        return emit_fp_binop_inst(k, f32, dst, lreg, rfr);
+    }
     int lreg = freg_top;
     if (!gen_fp_value_as_dst(lhs, cet, lreg))
         return 0;

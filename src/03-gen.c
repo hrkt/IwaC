@@ -345,15 +345,19 @@ int var_value_etype(int var);  /* 定義は下 (v56 の
  * 断片プロファイルの上限を超えたため)。
  * 共有の表の定義はここに残す。 */
 
-char *var_reg;       /* 変数 → レジスタ番号。
+char *var_reg;       /* 変数 → 整数レジスタ番号。
                                   * 0 は割り付けなし。
                                   * 番号は 27 までなので
                                   * char に収まる (置き場の
                                   * 節約。断片プロファイルの
                                   * 1MB 枠が逼迫している) */
-char *func_saved_regs; /* 関数 → 割り付けた数
-                                  * (= 退避する s の本数。
-                                  * 最大11なので char) */
+char *var_freg;      /* 変数 → FP レジスタ番号 (float最適化段2)。
+                                  * 0 は割り付けなし。fs0..fs7 (f8..f9, f18..f23)。
+                                  * 整数 var_reg と分離して整数最適化を不変に保つ */
+char *func_saved_regs; /* 関数 → 割り付けた整数 s の本数
+                                  * (最大11なので char) */
+char *func_saved_fregs; /* 関数 → 割り付けた FP fs の本数
+                                  * (最大8なので char、float最適化段2) */
 char *reg_plan_done;  /* 計画済みの印 */
 char *var_refcount;  /* 計画専用の数え置き場。
                                   * 127 で飽和させる (順位付け
@@ -372,6 +376,15 @@ int saved_reg_no(int i) {
     if (i < 11)
         return 17 + i;
     return i + 1;
+}
+
+/* FP 割り付け順 i (0..7) に対応する仮想 FP レジスタ番号 (段2):
+ * RISC-V ELF psABI §2.1 の callee-saved fs0..fs7 (f8..f9, f18..f23)。
+ * Arm64 側 (04b-arm64.c / asari.c) では AAPCS64 §6.1.2 の d8..d15 へ写像 */
+int saved_freg_no(int i) {
+    if (i < 2)
+        return 8 + i;
+    return 16 + i;
 }
 
 
@@ -438,6 +451,7 @@ int node_equal(int a, int b);
 int func_frame_size(int f) {
     func_reg_plan(f);
     int size = 16 + func_saved_regs[f] * 8 +
+               func_saved_fregs[f] * 8 +
                func_nlocals[f] * 8 + func_arr_bytes[f];
     return (size + 15) & ~15;
 }
@@ -556,9 +570,11 @@ int alloc_gen_tables(void) {
     asm_imm = (int *)xalloc((long)cap_insts * 4);
     branch_long = xalloc(cap_insts);
     var_reg = xalloc(cap_vars);
+    var_freg = xalloc(cap_vars);
     var_refcount = xalloc(cap_vars);
     var_addrtaken = xalloc(cap_vars);
     func_saved_regs = xalloc(cap_funcs);
+    func_saved_fregs = xalloc(cap_funcs);
     reg_plan_done = xalloc(cap_funcs);
     xform_loop_node = (int *)xalloc((long)cap_xloops * 4);
     xform_loop_first = (int *)xalloc((long)cap_xloops * 4);
@@ -586,8 +602,8 @@ int alloc_gen_tables(void) {
     label_pos = (int *)xalloc((long)cap_labels * 4);
     label_chain = (int *)xalloc((long)cap_labels * 4);
     if (!asm_op || !asm_rd || !asm_rs1 || !asm_rs2 || !asm_imm ||
-        !branch_long || !var_reg || !var_refcount || !var_addrtaken ||
-        !func_saved_regs || !reg_plan_done || !xform_loop_node ||
+        !branch_long || !var_reg || !var_freg || !var_refcount || !var_addrtaken ||
+        !func_saved_regs || !func_saved_fregs || !reg_plan_done || !xform_loop_node ||
         !xform_loop_first || !xform_loop_cnt || !xform_loop_vfirst ||
         !xform_loop_vcnt || !xform_vict_var || !xform_ptr_base ||
         !xform_ptr_kind || !xform_ptr_ind || !xform_ptr_esz ||
@@ -1163,6 +1179,12 @@ void gen_load_var(int reg, int var) {
         asm_push(OP_ADDI, reg, var_reg[var], 0, 0);
         return;
     }
+    /* FP レジスタ割り付け変数のビット読み (段2): 引数渡し等で
+     * 整数レジスタへビットを要求されたときは fs* から直接移す */
+    if (var_owner[var] >= 0 && var_freg[var] != 0) {
+        emit_fmv_to_x(reg, var_freg[var], var_value_etype(var));
+        return;
+    }
     /* 読む幅は変数の型で決める (v35: 幅つきの型は
      * 幅の命令で読み、正規形でレジスタに入る。
      * それ以外は従来どおり 8バイト読み) */
@@ -1179,6 +1201,10 @@ void gen_load_var(int reg, int var) {
 /* レジスタの値を変数に書く (v21)。グローバルの場合は
  * 住所作りに t2 を使う */
 void gen_store_var(int var, int reg, int value_et) {
+    if (var_owner[var] >= 0 && var_freg[var] != 0) {
+        emit_fmv_from_x(var_freg[var], reg, var_value_etype(var));
+        return;
+    }
     /* レジスタ割り付け (v56): メモリ版の切り捨て
      * (sb / sw 等) が無くなるので、幅つき型は移す前に
      * 正規形へ直す。ただし値が既に変数と同じ型の
@@ -2530,6 +2556,26 @@ int gen_expr(int node) {
             }
             /* ループ最適化 (v57): 歩くポインタを進める */
             loop_xform_on_mod(node);
+            return 1;
+        }
+        if ((vet & 64) && var_owner[node_val[node]] >= 0 &&
+            var_freg[node_val[node]] != 0) {
+            /* FP レジスタ割り付け変数の ++ / -- (段2) */
+            int freg = var_freg[node_val[node]];
+            int f32 = (vet & 15) == 4;
+            int aop = delta > 0 ? (f32 ? OP_FADD_S : OP_FADD_D)
+                                : (f32 ? OP_FSUB_S : OP_FSUB_D);
+            emit_load_i64(REG_A0, f32 ? 0x3F800000L : (0x3FF00000L << 32));
+            emit_fmv_from_x(REG_FT1, REG_A0, vet);
+            if (pre) {
+                asm_push(aop, freg, freg, REG_FT1, 0);
+                asm_push(f32 ? OP_FMV_S : OP_FMV_D,
+                         REG_FT0, freg, freg, 0);
+            } else {
+                asm_push(f32 ? OP_FMV_S : OP_FMV_D,
+                         REG_FT0, freg, freg, 0);
+                asm_push(aop, freg, freg, REG_FT1, 0);
+            }
             return 1;
         }
         gen_var_addr(REG_T2, node_val[node]);

@@ -1026,6 +1026,14 @@ static void a_mem_op(unsigned int uop, int rt, int rn, int is_sp, int imm) {
     a_enc(3, sop, rt, 16, 0);
 }
 
+/* 仮想 FP レジスタ番号 → AArch64 V0..V31 (04b-arm64.c arm_freg と一致、AAPCS64 §6.1.2) */
+static int a_freg(int r) {
+    r = r & 31;
+    if (r >= 18 && r <= 23) return r - 8;
+    if (r >= 10 && r <= 15) return r + 8;
+    return r;
+}
+
 static int a_emit_inst(int i) {
     int op = iop[i];
     int rd = ird[i];
@@ -1062,16 +1070,16 @@ static int a_emit_inst(int i) {
             a_enc(5, 0u, 16, 0, imm);
             a_enc(1, b, ard, an, 16);
         } else if (k <= 7) {
-            int rt = k == 4 ? ard : (k == 5 ? am : (k == 6 ? (rd & 31) : (rs2 & 31)));
+            int rt = k == 4 ? ard : (k == 5 ? am : (k == 6 ? a_freg(rd) : a_freg(rs2)));
             a_mem_op(b, rt, rs1 == 2 ? 31 : an, rs1 == 2, imm);
         } else if (k == 8) {
             int off = a_do_emit ? (a_inst_off[imm] - (a_cur_off + 4)) : 0;
             a_enc(1, 0xEB00001Fu, 31, an, am);
             a_enc(0, 0x54000000u | ((((unsigned int)(off >> 2)) & 0x7FFFFu) << 5) | b, 0, 0, 0);
-        } else if (k == 9) a_enc(1, b, rd & 31, rs1 & 31, rs2 & 31);
-        else if (k == 10) a_enc(3, b, rd & 31, an, 0);
-        else if (k == 11) a_enc(3, b, ard, rs1 & 31, 0);
-        else a_enc(3, b, rd & 31, rs1 & 31, 0);
+        } else if (k == 9) a_enc(1, b, a_freg(rd), a_freg(rs1), a_freg(rs2));
+        else if (k == 10) a_enc(3, b, a_freg(rd), an, 0);
+        else if (k == 11) a_enc(3, b, ard, a_freg(rs1), 0);
+        else a_enc(3, b, a_freg(rd), a_freg(rs1), 0);
         return 1;
     }
 
@@ -1152,9 +1160,9 @@ static int a_emit_inst(int i) {
         else if (op == OP_FLT_D || op == OP_FLT_S) inv = 5u;
         else if (op == OP_FLE_D || op == OP_FLE_S) inv = 8u;
         if (op == OP_FEQ_D || op == OP_FLT_D || op == OP_FLE_D)
-            a_enc(1, 0x1E602000u, 0, rs1 & 31, rs2 & 31);
+            a_enc(1, 0x1E602000u, 0, a_freg(rs1), a_freg(rs2));
         else if (op == OP_FEQ_S || op == OP_FLT_S || op == OP_FLE_S)
-            a_enc(1, 0x1E202000u, 0, rs1 & 31, rs2 & 31);
+            a_enc(1, 0x1E202000u, 0, a_freg(rs1), a_freg(rs2));
         else {
             int rhs = am;
             if (op == OP_SLTI || op == OP_SLTIU) { a_enc(5, 0u, 16, 0, imm); rhs = 16; }

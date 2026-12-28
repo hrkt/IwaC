@@ -34,10 +34,19 @@
  * ================================================================ */
 
 /* 参照回数を1つ増やす (127 で飽和。var_refcount が
- * char のため) */
+ * char のため)。FP 変数のみループ内重み付け (自前判断:
+ * 整数変数の数え方を不変に保ちつつ、ループ内の累算
+ * 変数が優先して fs0..fs7 を取れるようにする) */
+static int reg_walk_loop;
+
 static void reg_count_up(int v) {
-    if (var_refcount[v] < 127)
-        var_refcount[v] = var_refcount[v] + 1;
+    int add = 1;
+    if (reg_walk_loop > 0 && (var_value_etype(v) & 64))
+        add = 8;
+    int nv = (int)var_refcount[v] + add;
+    if (nv > 127)
+        nv = 127;
+    var_refcount[v] = (char)nv;
 }
 
 /* 本体の AST を歩き、変数の参照回数と「住所を取られた」
@@ -103,11 +112,24 @@ static void reg_walk(int node) {
     } else if (k == NODE_IF || k == NODE_FOR ||
                k == NODE_COND) {
         /* val も子のリンク (else / 初期化 / 三項の枝) */
+        if (k == NODE_FOR) {
+            reg_walk(node_val[node]);
+            reg_walk_loop++;
+            reg_walk(node_lhs[node]);
+            reg_walk(node_rhs[node]);
+            reg_walk_loop--;
+        } else {
+            reg_walk(node_lhs[node]);
+            reg_walk(node_rhs[node]);
+            reg_walk(node_val[node]);
+        }
+    } else if (k == NODE_WHILE || k == NODE_DOWHILE) {
+        reg_walk_loop++;
         reg_walk(node_lhs[node]);
         reg_walk(node_rhs[node]);
-        reg_walk(node_val[node]);
+        reg_walk_loop--;
     } else {
-        /* 二項演算・while / do-while・メモリ書き込み・
+        /* 二項演算・メモリ書き込み・
          * 要素の読み書き・switch・間接呼び出し:
          * lhs と rhs が子 */
         reg_walk(node_lhs[node]);
@@ -131,7 +153,28 @@ static int reg_eligible(int v, int f) {
     if (var_struct[v] > 0 && var_plevel[v] == 0)
         return 0;  /* 構造体の値そのもの */
     if (var_value_etype(v) & 64)
-        return 0;  /* double */
+        return 0;  /* double / float は下の freg_eligible で別枠割り付け */
+    return 1;
+}
+
+/* スカラー float / double 変数の callee-saved FP レジスタ割り付け候補
+ * (段2、自前判断: 参照 2 回以上から対象。退避/復帰 2 命令に対し、
+ * メモリ読み書き 2 回以上で元が取れ、ループ内累算 acc も必ず拾える) */
+static int freg_eligible(int v, int f) {
+    if (var_owner[v] != f)
+        return 0;
+    if (var_qual[v] & 4)
+        return 0;
+    if (var_refcount[v] < 2)
+        return 0;
+    if (var_addrtaken[v])
+        return 0;
+    if (var_plevel[v] > 0)
+        return 0;
+    if (var_struct[v] > 0)
+        return 0;
+    if (!(var_value_etype(v) & 64))
+        return 0;
     return 1;
 }
 
@@ -1553,6 +1596,7 @@ void func_reg_plan(int f) {
     inline_plan(f);
     const_prop(f);
     func_saved_regs[f] = 0;
+    func_saved_fregs[f] = 0;
     if (func_body[f] < 0)
         return;  /* 宣言だけの関数 */
     int v;
@@ -1561,9 +1605,11 @@ void func_reg_plan(int f) {
             var_refcount[v] = 0;
             var_addrtaken[v] = 0;
             var_reg[v] = 0;
+            var_freg[v] = 0;
         }
     }
     plan_leaf = 1;
+    reg_walk_loop = 0;
     reg_walk(func_body[f]);
     plan_seats = plan_leaf ? 17 : 11;
     /* 参照の多い順に席の数まで。同数なら変数番号の
@@ -1679,4 +1725,25 @@ void func_reg_plan(int f) {
     /* ループ最適化 (v57): 歩くポインタの計画。
      * 退避本数が増えることがある */
     loop_plan(f, assigned);
+    /* FP レジスタ割り付け (float最適化段2): 整数とは別枠で
+     * callee-saved FP レジスタ fs0..fs7 (最大 8 本、RISC-V psABI §2.1 /
+     * Arm64 AAPCS64 §6.1.2 d8..d15) を参照重みの大きい順に割り当てる */
+    {
+        int fassigned = 0;
+        while (fassigned < 8) {
+            int best = -1;
+            for (v = 0; v < nvar; v++) {
+                if (!freg_eligible(v, f) || var_freg[v] != 0)
+                    continue;
+                if (best < 0 ||
+                    var_refcount[v] > var_refcount[best])
+                    best = v;
+            }
+            if (best < 0)
+                break;
+            var_freg[best] = saved_freg_no(fassigned);
+            fassigned = fassigned + 1;
+        }
+        func_saved_fregs[f] = fassigned;
+    }
 }

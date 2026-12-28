@@ -28,6 +28,20 @@ static int ARM_SYSNO = 8;   /* x8: KosabaOS arm64 syscall 番号 */
 static int ARM_IP0 = 16;    /* x16: エンコーダ用スクラッチ 0 */
 static int ARM_SP = 31;     /* sp (ADD/SUB 即値・LD/ST ベース用) */
 
+/* 仮想 FP レジスタ番号 (RISC-V psABI §2.1) → AArch64 V0..V31 (AAPCS64 §6.1.2):
+ *   f0..f7   (ft0..ft7) -> v0..v7   (caller-saved)
+ *   f8..f9   (fs0..fs1) -> d8..d9   (callee-saved)
+ *   f18..f23 (fs2..fs7) -> d10..d15 (callee-saved)
+ *   f10..f15            -> v18..v23 (衝突回避の全単射、自前判断) */
+static int arm_freg(int r) {
+    r = r & 31;
+    if (r >= 18 && r <= 23)
+        return r - 8;
+    if (r >= 10 && r <= 15)
+        return r + 8;
+    return r;
+}
+
 /* 仮想レジスタ番号 (01-head.c / saved_reg_no) → AArch64 X0..X30/XZR */
 static int arm_reg(int r) {
     if (r == 0)
@@ -641,13 +655,13 @@ static int a_emit_inst(int i, int emit) {
         return 1;
     }
 
-    /* 浮動小数点 (double: d0 / d1) */
+    /* 浮動小数点 (double: d0..d31) */
     if (op == OP_FLD) {
-        a_mem_op(0xFC400000u, 0xFD400000u, 3, rd & 31, rs1, imm, emit);
+        a_mem_op(0xFC400000u, 0xFD400000u, 3, arm_freg(rd), rs1, imm, emit);
         return 1;
     }
     if (op == OP_FSD) {
-        a_mem_op(0xFC000000u, 0xFD000000u, 3, rs2 & 31, rs1, imm, emit);
+        a_mem_op(0xFC000000u, 0xFD000000u, 3, arm_freg(rs2), rs1, imm, emit);
         return 1;
     }
     if (op == OP_FADD_D || op == OP_FSUB_D ||
@@ -655,8 +669,8 @@ static int a_emit_inst(int i, int emit) {
         unsigned int base = op == OP_FADD_D ? 0x1E602800u :
                             op == OP_FSUB_D ? 0x1E603800u :
                             op == OP_FMUL_D ? 0x1E600800u : 0x1E601800u;
-        a_emit(base | ((unsigned int)(rs2 & 31) << 16) |
-               ((unsigned int)(rs1 & 31) << 5) | (unsigned int)(rd & 31),
+        a_emit(base | ((unsigned int)arm_freg(rs2) << 16) |
+               ((unsigned int)arm_freg(rs1) << 5) | (unsigned int)arm_freg(rd),
                emit);
         return 1;
     }
@@ -664,58 +678,58 @@ static int a_emit_inst(int i, int emit) {
         /* FCMP Dn, Dm → CSET Xd, EQ(0) / MI(4) / LS(9) */
         unsigned int inv = op == OP_FEQ_D ? 0x1u :
                            op == OP_FLT_D ? 0x5u : 0x8u;
-        a_emit(0x1E602000u | ((unsigned int)(rs2 & 31) << 16) |
-               ((unsigned int)(rs1 & 31) << 5), emit);
+        a_emit(0x1E602000u | ((unsigned int)arm_freg(rs2) << 16) |
+               ((unsigned int)arm_freg(rs1) << 5), emit);
         a_emit(0x9A9F07E0u | (inv << 12) | (unsigned int)ard, emit);
         return 1;
     }
     if (op == OP_FMV_D_X) {
         a_emit(0x9E670000u | ((unsigned int)an << 5) |
-               (unsigned int)(rd & 31), emit);
+               (unsigned int)arm_freg(rd), emit);
         return 1;
     }
     if (op == OP_FMV_X_D) {
-        a_emit(0x9E660000u | ((unsigned int)(rs1 & 31) << 5) |
+        a_emit(0x9E660000u | ((unsigned int)arm_freg(rs1) << 5) |
                (unsigned int)ard, emit);
         return 1;
     }
     if (op == OP_FCVT_D_L) {
         a_emit(0x9E620000u | ((unsigned int)an << 5) |
-               (unsigned int)(rd & 31), emit);
+               (unsigned int)arm_freg(rd), emit);
         return 1;
     }
     if (op == OP_FCVT_D_LU) {
         a_emit(0x9E630000u | ((unsigned int)an << 5) |
-               (unsigned int)(rd & 31), emit);
+               (unsigned int)arm_freg(rd), emit);
         return 1;
     }
     if (op == OP_FCVT_L_D) {
-        a_emit(0x9E780000u | ((unsigned int)(rs1 & 31) << 5) |
+        a_emit(0x9E780000u | ((unsigned int)arm_freg(rs1) << 5) |
                (unsigned int)ard, emit);
         return 1;
     }
     if (op == OP_FCVT_LU_D) {
-        a_emit(0x9E790000u | ((unsigned int)(rs1 & 31) << 5) |
+        a_emit(0x9E790000u | ((unsigned int)arm_freg(rs1) << 5) |
                (unsigned int)ard, emit);
         return 1;
     }
     if (op == OP_FNEG_D) {
-        a_emit(0x1E614000u | ((unsigned int)(rs1 & 31) << 5) |
-               (unsigned int)(rd & 31), emit);
+        a_emit(0x1E614000u | ((unsigned int)arm_freg(rs1) << 5) |
+               (unsigned int)arm_freg(rd), emit);
         return 1;
     }
     if (op == OP_FMV_D) {
-        a_emit(0x1E604000u | ((unsigned int)(rs1 & 31) << 5) |
-               (unsigned int)(rd & 31), emit);
+        a_emit(0x1E604000u | ((unsigned int)arm_freg(rs1) << 5) |
+               (unsigned int)arm_freg(rd), emit);
         return 1;
     }
-    /* 単精度浮動小数点 (float: s0 / s1) */
+    /* 単精度浮動小数点 (float: s0..s31) */
     if (op == OP_FLW) {
-        a_mem_op(0xBC400000u, 0xBD400000u, 2, rd & 31, rs1, imm, emit);
+        a_mem_op(0xBC400000u, 0xBD400000u, 2, arm_freg(rd), rs1, imm, emit);
         return 1;
     }
     if (op == OP_FSW) {
-        a_mem_op(0xBC000000u, 0xBD000000u, 2, rs2 & 31, rs1, imm, emit);
+        a_mem_op(0xBC000000u, 0xBD000000u, 2, arm_freg(rs2), rs1, imm, emit);
         return 1;
     }
     if (op == OP_FADD_S || op == OP_FSUB_S ||
@@ -723,67 +737,67 @@ static int a_emit_inst(int i, int emit) {
         unsigned int base = op == OP_FADD_S ? 0x1E202800u :
                             op == OP_FSUB_S ? 0x1E203800u :
                             op == OP_FMUL_S ? 0x1E200800u : 0x1E201800u;
-        a_emit(base | ((unsigned int)(rs2 & 31) << 16) |
-               ((unsigned int)(rs1 & 31) << 5) | (unsigned int)(rd & 31),
+        a_emit(base | ((unsigned int)arm_freg(rs2) << 16) |
+               ((unsigned int)arm_freg(rs1) << 5) | (unsigned int)arm_freg(rd),
                emit);
         return 1;
     }
     if (op == OP_FEQ_S || op == OP_FLT_S || op == OP_FLE_S) {
         unsigned int inv = op == OP_FEQ_S ? 0x1u :
                            op == OP_FLT_S ? 0x5u : 0x8u;
-        a_emit(0x1E202000u | ((unsigned int)(rs2 & 31) << 16) |
-               ((unsigned int)(rs1 & 31) << 5), emit);
+        a_emit(0x1E202000u | ((unsigned int)arm_freg(rs2) << 16) |
+               ((unsigned int)arm_freg(rs1) << 5), emit);
         a_emit(0x9A9F07E0u | (inv << 12) | (unsigned int)ard, emit);
         return 1;
     }
     if (op == OP_FMV_W_X) {
         a_emit(0x1E270000u | ((unsigned int)an << 5) |
-               (unsigned int)(rd & 31), emit);
+               (unsigned int)arm_freg(rd), emit);
         return 1;
     }
     if (op == OP_FMV_X_W) {
-        a_emit(0x1E260000u | ((unsigned int)(rs1 & 31) << 5) |
+        a_emit(0x1E260000u | ((unsigned int)arm_freg(rs1) << 5) |
                (unsigned int)ard, emit);
         return 1;
     }
     if (op == OP_FCVT_S_L) {
         a_emit(0x9E220000u | ((unsigned int)an << 5) |
-               (unsigned int)(rd & 31), emit);
+               (unsigned int)arm_freg(rd), emit);
         return 1;
     }
     if (op == OP_FCVT_S_LU) {
         a_emit(0x9E230000u | ((unsigned int)an << 5) |
-               (unsigned int)(rd & 31), emit);
+               (unsigned int)arm_freg(rd), emit);
         return 1;
     }
     if (op == OP_FCVT_L_S) {
-        a_emit(0x9E380000u | ((unsigned int)(rs1 & 31) << 5) |
+        a_emit(0x9E380000u | ((unsigned int)arm_freg(rs1) << 5) |
                (unsigned int)ard, emit);
         return 1;
     }
     if (op == OP_FCVT_LU_S) {
-        a_emit(0x9E390000u | ((unsigned int)(rs1 & 31) << 5) |
+        a_emit(0x9E390000u | ((unsigned int)arm_freg(rs1) << 5) |
                (unsigned int)ard, emit);
         return 1;
     }
     if (op == OP_FNEG_S) {
-        a_emit(0x1E214000u | ((unsigned int)(rs1 & 31) << 5) |
-               (unsigned int)(rd & 31), emit);
+        a_emit(0x1E214000u | ((unsigned int)arm_freg(rs1) << 5) |
+               (unsigned int)arm_freg(rd), emit);
         return 1;
     }
     if (op == OP_FMV_S) {
-        a_emit(0x1E204000u | ((unsigned int)(rs1 & 31) << 5) |
-               (unsigned int)(rd & 31), emit);
+        a_emit(0x1E204000u | ((unsigned int)arm_freg(rs1) << 5) |
+               (unsigned int)arm_freg(rd), emit);
         return 1;
     }
     if (op == OP_FCVT_S_D) {
-        a_emit(0x1E624000u | ((unsigned int)(rs1 & 31) << 5) |
-               (unsigned int)(rd & 31), emit);
+        a_emit(0x1E624000u | ((unsigned int)arm_freg(rs1) << 5) |
+               (unsigned int)arm_freg(rd), emit);
         return 1;
     }
     if (op == OP_FCVT_D_S) {
-        a_emit(0x1E22C000u | ((unsigned int)(rs1 & 31) << 5) |
-               (unsigned int)(rd & 31), emit);
+        a_emit(0x1E22C000u | ((unsigned int)arm_freg(rs1) << 5) |
+               (unsigned int)arm_freg(rd), emit);
         return 1;
     }
     if (op == OP_CSRS) {
