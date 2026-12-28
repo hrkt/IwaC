@@ -2271,7 +2271,8 @@ int gen_expr(int node) {
         /* 戻り値は渡す側 (return 文) で正規形に
          * 揃える約束 (LP64 化の決定事項3) なので、
          * 受ける側では直さない */
-        if (func_ret_etype[node_val[node]] & 64)
+        if (sig_ret_plevel[func_sig[node_val[node]]] == 0 &&
+            (func_ret_etype[node_val[node]] & 64))
             emit_fmv_from_x(REG_FT0, REG_T1, func_ret_etype[node_val[node]]);
         return 1;
     }
@@ -2319,7 +2320,7 @@ int gen_expr(int node) {
         asm_push(OP_ADDI, REG_T1, REG_A0, 0, 0);
         /* 戻り値の正規化は渡す側の約束
          * (直接呼び出しの版と同じ) */
-        if (sig_ret_etype[sig] & 64)
+        if (sig_ret_plevel[sig] == 0 && (sig_ret_etype[sig] & 64))
             emit_fmv_from_x(REG_FT0, REG_T1, sig_ret_etype[sig]);
         return 1;
     }
@@ -3199,6 +3200,8 @@ static int gen_call_args(int arg, int f, int sig) {
         ppl = sig_pplevel[sig * 8 + idx];
     } else
         pet = node_etype[arg];  /* 型が分からなければ変換なし */
+    if (ppl > 0)
+        pet = 8;  /* float* / double* ポインタ引数は住所 (8バイト整数) */
     if (!gen_value_as(arg, pet))
         return 0;
     if (ppl == 0 && !(pet & 64))
@@ -3984,16 +3987,19 @@ static int gen_push_args_b(int arg, int sig, int ai) {
     if (!check_fsig(sig_pfsig[sig * 8 + ai], arg))
         return 0;
     /* 引数は受け側の型に合わせて変換する (v46。
-     * double の引数はビットとして積む) */
-    if (!gen_value_as(arg, sig_petype[sig * 8 + ai]))
-        return 0;
-    if (sig_pplevel[sig * 8 + ai] == 0 &&
-        !(sig_petype[sig * 8 + ai] & 64))
-        emit_convert_r(sig_petype[sig * 8 + ai],
-            ptr_elem_size(arg) > 0 ? 8 :
-            node_etype[arg], REG_T1);
-    if (sig_petype[sig * 8 + ai] & 64)
-        emit_fmv_to_x(REG_T1, REG_FT0, sig_petype[sig * 8 + ai]);
+     * ポインタ引数 (float* 等) は 8 バイト住所のまま扱う) */
+    {
+        int ppl = sig_pplevel[sig * 8 + ai];
+        int pet = ppl > 0 ? 8 : sig_petype[sig * 8 + ai];
+        if (!gen_value_as(arg, pet))
+            return 0;
+        if (ppl == 0 && !(pet & 64))
+            emit_convert_r(pet,
+                ptr_elem_size(arg) > 0 ? 8 :
+                node_etype[arg], REG_T1);
+        if (pet & 64)
+            emit_fmv_to_x(REG_T1, REG_FT0, pet);
+    }
     asm_push(OP_ADDI, REG_SP, REG_SP, 0, -16);
     asm_push(OP_SD, 0, REG_SP, REG_T1, 0);
     return 1;
@@ -4071,7 +4077,7 @@ int gen_b_call(int node, int mode) {
         /* スカラの戻り値: a0 → t1 (正規化は
          * 渡す側の約束。A 方式と同じ) */
         asm_push(OP_ADDI, REG_T1, REG_A0, 0, 0);
-        if (sig_ret_etype[sig] & 64)
+        if (sig_ret_plevel[sig] == 0 && (sig_ret_etype[sig] & 64))
             emit_fmv_from_x(REG_FT0, REG_T1, sig_ret_etype[sig]);
     }
     return 1;

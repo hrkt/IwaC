@@ -1987,6 +1987,131 @@ cmp -s "$TMP/f2a64_dir.elf" "$TMP/f2a64_lnk.elf" || fail "float段2: Arm64 リ�
 cmp -s "$TMP/f2a64_iwac.eo" "$TMP/f2a64_asari.eo" || fail "float段2: Arm64 Asari が iwac と不一致"
 echo "ok: float段2: 単精度19命令の RISC-V / Arm64 双方で nori・Asari がバイト一致"
 
+# --- float 最適化: FP レジスタ割り当て・行き先指定・直接ロード ---
+# 根拠仕様: RISC-V ISA v20191213 §11/§12 (§12.2 NaN-boxing),
+# RISC-V psABI §2.1 (ft0..ft7, fs0..fs7), AAPCS64 §6.1.2 (v0..v7, d8..d15),
+# C17 N2176 §6.3.1.8 (通常算術変換)・§6.5.16.2 (複合代入)
+if [ ! -x "$TMP/nori" ]; then
+    "$CC" -std=c11 -O2 -o "$TMP/nori" nori/nori.c libdashi/libdashi.c || fail "float最適化: nori のホストビルドに失敗"
+fi
+if [ ! -x "$TMP/asari" ]; then
+    "$CC" -std=c11 -O2 -o "$TMP/asari" asari/asari.c libdashi/libdashi.c || fail "float最適化: asari のホストビルドに失敗"
+fi
+cat > "$TMP/fopt.c" <<'FOPT'
+struct Pair { int a; int b; };
+float arr_v[64];
+float arr_d[64];
+
+/* callee-saved fs0..fs7 (全 8 本) を上書きする被呼び関数 (RISC-V §12.2 / AAPCS64 §6.1.2) */
+float clobber_fs(float x, double y) {
+    float f0 = x + 1.0f;
+    float f1 = x + 2.0f;
+    float f2 = x + 3.0f;
+    float f3 = x + 4.0f;
+    double d4 = y + 5.0;
+    double d5 = y + 6.0;
+    double d6 = y + 7.0;
+    double d7 = y + 8.0;
+    for (int i = 0; i < 4; i++) {
+        f0 += 0.25f; f1 += 0.25f; f2 += 0.25f; f3 += 0.25f;
+        d4 += 0.5;   d5 += 0.5;   d6 += 0.5;   d7 += 0.5;
+    }
+    return f0 + f1 + f2 + f3 + (float)(d4 + d5 + d6 + d7);
+}
+
+/* B 方式 (構造体引数あり) での float / double 引数受け取りと fs 割り当て */
+float bmode_fp(struct Pair p, float f, double d) {
+    float acc = f;
+    for (int i = 0; i < p.a; i++)
+        acc += (float)d + (float)p.b;
+    return acc;
+}
+
+/* tau ループ相当の積和 (直接ロード + fs0 累算 + 歩くポインタ) */
+float dot_tau(float *vp, float *dp, int n) {
+    float acc = 0.0f;
+    for (int j = 0; j < n; j++) {
+        acc += vp[j * 2] * dp[j * 2];
+    }
+    return acc;
+}
+
+int main() {
+    int ok = 1;
+    /* 1. 全 8 本の callee-saved FP (float/double 混在) が関数呼び出しを跨いで保持される */
+    float s0 = 1.5f, s1 = -2.25f, s2 = 3.75f, s3 = 4.5f;
+    double s4 = 10.125, s5 = -20.25, s6 = 30.5, s7 = 40.75;
+    for (int i = 0; i < 2; i++) {
+        s0 += 0.5f; s1 += 0.5f; s2 += 0.5f; s3 += 0.5f;
+        s4 += 0.25; s5 += 0.25; s6 += 0.25; s7 += 0.25;
+    }
+    float cr = clobber_fs(1.0f, 2.0);
+    /* clobber_fs(1,2): f0..3 = (2+1)+(3+1)+(4+1)+(5+1)=18, d4..7 = (7+2)+(8+2)+(9+2)+(10+2)=42 -> 60 */
+    if (cr != 60.0f) ok = 0;
+    if (s0 != 2.5f || s1 != -1.25f || s2 != 4.75f || s3 != 5.5f) ok = 0;
+    if (s4 != 10.625 || s5 != -19.75 || s6 != 31.0 || s7 != 41.25) ok = 0;
+
+    /* 2. 右偏りの深い式木 (深さ > 7 でスタック退避フォールバックが正しく働く) */
+    float a = 1.0f, b = 2.0f, c = 3.0f, d = 4.0f;
+    float e = 5.0f, f = 6.0f, g = 7.0f, h = 8.0f, q = 9.0f;
+    float deep = (a + 0.0f) + ((b + 0.0f) + ((c + 0.0f) + ((d + 0.0f) +
+                 ((e + 0.0f) + ((f + 0.0f) + ((g + 0.0f) + ((h + 0.0f) + (q + 0.0f))))))));
+    if (deep != 45.0f) ok = 0;
+
+    /* 3. 副作用・呼び出し・FP添字を含む式 (fs* やスクラッチ f0..f7 が壊れない) */
+    for (int i = 0; i < 32; i++) {
+        arr_v[i] = (float)i * 0.5f;
+        arr_d[i] = (float)(i + 1) * 0.25f;
+    }
+    float side = 10.0f;
+    float side_res = side + (side = 2.5f);
+    if (side != 2.5f || side_res != 12.5f) ok = 0;
+    float idx_fp = arr_v[(int)(1.5f + 2.5f)] * arr_d[(int)(0.5f + 1.5f)];
+    /* arr_v[4]=2.0, arr_d[2]=0.75 -> 1.5 */
+    if (idx_fp != 1.5f) ok = 0;
+    float incv = 3.5f;
+    if (incv++ != 3.5f || incv != 4.5f) ok = 0;
+    if (++incv != 5.5f || --incv != 4.5f || incv-- != 4.5f || incv != 3.5f) ok = 0;
+    float aexp = (incv = 7.25f);
+    if (aexp != 7.25f || incv != 7.25f) ok = 0;
+
+    /* 4. B 方式引数と tau ループ積和 */
+    struct Pair pr; pr.a = 4; pr.b = 2;
+    if (bmode_fp(pr, 1.5f, 0.5) != 11.5f) ok = 0;
+    float dot = dot_tau(arr_v, arr_d, 8);
+    /* sum_{j=0..7} (2j*0.5) * ((2j+1)*0.25) = 0.25 * sum_{j=0..7} j*(2j+1)
+       = 0.25 * (2*140 + 28) = 0.25 * 308 = 77.0 */
+    if (dot != 77.0f) ok = 0;
+
+    putc(ok ? 'Y' : 'N');
+    return 0;
+}
+FOPT
+"$IWAC" --bare "$TMP/fopt.c" > "$TMP/fopt.bin" || fail "float最適化: fopt.c のコンパイルに失敗"
+check_tail "$TMP/fopt.bin" 'Y' "float最適化: fs0..fs7退避・深い式木・副作用・B方式・tau積和"
+
+# コード生成品質チェック + RISC-V / Arm64 両方での Asari バイト一致 (fs0..fs7 -> d8..d15 写像含む)
+"$IWAC" --kosaba --asari "$TMP/fopt.c" > "$TMP/fopt_rv.ias" || fail "float最適化: RV .ias 失敗"
+"$TMP/asari" "$TMP/fopt_rv.ias" > "$TMP/fopt_rv_a.eo" || fail "float最適化: RV asari 失敗"
+"$IWAC" --kosaba --elf "$TMP/fopt.c" > "$TMP/fopt_rv_i.eo" || fail "float最適化: RV .eo 失敗"
+cmp -s "$TMP/fopt_rv_i.eo" "$TMP/fopt_rv_a.eo" || fail "float最適化: RV Asari 不一致"
+"$IWAC" --arch arm64 --asari "$TMP/fopt.c" > "$TMP/fopt_a64.ias" || fail "float最適化: Arm64 .ias 失敗"
+"$TMP/asari" "$TMP/fopt_a64.ias" > "$TMP/fopt_a64_a.eo" || fail "float最適化: Arm64 asari 失敗"
+"$IWAC" --arch arm64 --elf "$TMP/fopt.c" > "$TMP/fopt_a64_i.eo" || fail "float最適化: Arm64 .eo 失敗"
+cmp -s "$TMP/fopt_a64_i.eo" "$TMP/fopt_a64_a.eo" || fail "float最適化: Arm64 Asari 不一致"
+python3 - "$TMP/fopt_rv.ias" <<'PY' || fail "float最適化: dot_tau の生成コード条件を満たさない"
+import sys
+lines = open(sys.argv[1]).read().splitlines()
+insts = [l for l in lines if l.startswith("i ")]
+meta = [l for l in lines if l.startswith("func dot_tau ")]
+assert meta, "dot_tau not found"
+_, _, start, cnt = meta[0].split()
+body = insts[int(start):int(start)+int(cnt)]
+assert any("fadd.s 8 8 " in l for l in body), "fs0 accumulator not used"
+assert not any(" fsw " in l for l in body), "unexpected fsw inside dot_tau"
+PY
+echo "ok: float最適化: dot_tau の直接ロード・fs0累算・RV/Arm64 Asari バイト一致 (fs0..fs7 ↔ d8..d15)"
+
 # --- v47: enum と union (doc/enum-union.md) ---
 cat > "$TMP/v47a.c" <<'V47A'
 enum Color { RED, GREEN, BLUE };

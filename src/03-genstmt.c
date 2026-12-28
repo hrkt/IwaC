@@ -1337,7 +1337,8 @@ int gen_stmt(int node) {
             /* 値は関数の戻り値の型に合わせて生成する
              * (v46: double を返すなら ft0 に残るので、
              * ビットとして a0 へ戻す) */
-            int ret_et = gen_cur_func >= 0
+            int ret_et = (gen_cur_func >= 0 &&
+                          sig_ret_plevel[func_sig[gen_cur_func]] == 0)
                 ? func_ret_etype[gen_cur_func] : 8;
             if (!(ret_et & 64) &&
                 !(node_etype[node_lhs[node]] & 64)) {
