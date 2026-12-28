@@ -7,6 +7,27 @@ doc/missing-features.md で「別枠」に置いてきた
 決定事項と切り捨てと一番重い部分を明らかに
 しておく。
 
+**float 最適化の記録 (2026-12-28、branch `opt/float-regalloc`)**:
+MP3 合成フィルタ (`tau` ループ) の実測で判明した浮動小数点生成の
+冗長性に対し、直接 FP ロード・FP 保持レジスタ・行き先指定・
+callee-saved FP レジスタ割り当てを実装した
+(詳細: `doc/handoff/2026-12-29-float-optimization.md`)。
+- 参照仕様: RISC-V Unprivileged ISA v20191213 §11/§12 (§12.2 NaN-boxing)、
+  RISC-V ELF psABI §2.1 (`ft0..ft7`, `fs0..fs7`)、ARMv8-A ARM C6.2/C7.2、
+  AAPCS64 §6.1.2 (`v0..v7`, `d8..d15`)、ISO C17 (N2176) §6.3.1.8・§6.5.16.2。
+- 段 1: 整数レジスタ経由 (`lwu` + `fmv.w.x`) を廃して直接 `flw` / `fld`
+  で読む `gen_load_fp_leaf` と、スクラッチ FP `f0..f7` による保持・
+  行き先指定 `gen_fp_expr_dst` を `src/03b-genfp.c` に実装。
+- 段 2: 整数 `var_reg` と独立の `var_freg` / `func_saved_fregs` で
+  最大 8 本の callee-saved FP レジスタ (`fs0..fs7`、Arm64 は `arm_freg`
+  / `a_freg` で `d8..d15` へ写像、64-bit `fsd`/`fld` で退避・復帰) を
+  割り当て。FP 変数の直接更新 (`acc += v[i] * d[j]` 等) と要素ロードの
+  `addi` オフセット畳み込み、および既存の `float*`/`double*` ポインタ
+  引数・戻り値の変換バグ修正をあわせて実施。
+- 結果: 同等 `tau` ループベンチで積和本体が 22 命令 → **4 命令**
+  (`flw`×2 + `fmul.s` + `fadd.s fs0, fs0, ft0`)、ループ全体でも
+  34 → **14〜16 命令/タップ**（固定小数点版 19 命令/タップ未満）へ削減。
+
 **段2 実装の記録 (2026-12-27、branch `float-stage2`)**:
 単精度 `float` (案 B: 完全単精度 `FLT_EVAL_METHOD = 0`) と
 `float` / `double` 配列初期化子 (大域・2次元・`static` ローカル・

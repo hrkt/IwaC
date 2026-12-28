@@ -212,7 +212,7 @@ int gen_cond_branch(int node, int *head, int sense) {
 /* 部分木に副作用 (呼び出し・代入・増減・ストア・
  * システムコール) があるか (v61)。辿る欄の規則は
  * subtree_has_call と同じ */
-static int subtree_has_sidefx(int node) {
+int subtree_has_sidefx(int node) {
     if (node <= 0)
         return 0;
     int k = node_kind[node];
@@ -759,17 +759,26 @@ int gen_stmt(int node) {
             asm_push(OP_LD, REG_T2, REG_SP, 0, 0);
             asm_push(OP_ADDI, REG_SP, REG_SP, 0, 16);
         } else if (dst_et & 64) {
+            /* float / double 要素への葉の書き込み (段1/段2):
+             * 同型の FP レジスタ割り付け変数なら fs* から直接ストア */
             int vet = node_etype[val_node];
-            gen_load_leaf(REG_T1, val_node);
+            if (node_kind[val_node] == NODE_VAR &&
+                var_owner[node_val[val_node]] >= 0 &&
+                var_freg[node_val[val_node]] != 0 &&
+                vet == dst_et) {
+                emit_fstore(REG_T2, var_freg[node_val[val_node]], 0, dst_et);
+                return 1;
+            }
             if (vet & 64) {
-                emit_fmv_from_x(REG_FT0, REG_T1, vet);
+                gen_load_fp_leaf(REG_FT0, val_node);
                 emit_cvt_fp_to_fp(dst_et, vet);
-            } else
+            } else {
+                gen_load_leaf(REG_T1, val_node);
                 emit_cvt_fp(REG_FT0, REG_T1, vet, dst_et);
+            }
         } else if (node_etype[val_node] & 64) {
             int vet = node_etype[val_node];
-            gen_load_leaf(REG_T1, val_node);
-            emit_fmv_from_x(REG_FT0, REG_T1, vet);
+            gen_load_fp_leaf(REG_FT0, val_node);
             emit_cvt_int(dst_et, vet);
             emit_canon(dst_et);
         } else {
@@ -843,13 +852,35 @@ int gen_stmt(int node) {
             loop_xform_on_mod(node);
             return 1;
         }
-        if (!gen_value_as(node_lhs[node], vet))
-            return 0;
         if (vet & 64) {
-            gen_var_addr(REG_T2, node_val[node]);
+            int v = node_val[node];
+            if (var_owner[v] >= 0 && var_freg[v] != 0) {
+                /* FP レジスタ割り付け変数への行き先指定代入 (段2):
+                 * 右辺を直接 fs* へ評価する (acc += v*d が fadd.s fs0, fs0, ft0 になる) */
+                if (!gen_fp_value_as_dst(node_lhs[node], vet, var_freg[v]))
+                    return 0;
+                if (gen_assign_expr) {
+                    int f32 = (vet & 15) == 4;
+                    asm_push(f32 ? OP_FMV_S : OP_FMV_D,
+                             REG_FT0, var_freg[v], var_freg[v], 0);
+                }
+                return 1;
+            }
+            if (!gen_value_as(node_lhs[node], vet))
+                return 0;
+            if (var_owner[v] >= 0) {
+                int off = var_frame_off(v);
+                if (off >= -2048 && off <= 2047) {
+                    emit_fstore(REG_FP, REG_FT0, off, vet);
+                    return 1;
+                }
+            }
+            gen_var_addr(REG_T2, v);
             emit_fstore(REG_T2, REG_FT0, 0, vet);
             return 1;
         }
+        if (!gen_value_as(node_lhs[node], vet))
+            return 0;
         /* 結果 (t1) を変数の置き場所へ書く (代入、v21)。
          * 値がどの型の正規形かも渡す (v56: レジスタ
          * 割り付けの書き込みで正規化を省く判断に使う) */
@@ -1306,7 +1337,8 @@ int gen_stmt(int node) {
             /* 値は関数の戻り値の型に合わせて生成する
              * (v46: double を返すなら ft0 に残るので、
              * ビットとして a0 へ戻す) */
-            int ret_et = gen_cur_func >= 0
+            int ret_et = (gen_cur_func >= 0 &&
+                          sig_ret_plevel[func_sig[gen_cur_func]] == 0)
                 ? func_ret_etype[gen_cur_func] : 8;
             if (!(ret_et & 64) &&
                 !(node_etype[node_lhs[node]] & 64)) {
@@ -1582,6 +1614,12 @@ static int gen_func(int f) {
     for (int i = 0; i < func_saved_regs[f]; i++)
         asm_push(OP_SD, 0, REG_FP, saved_reg_no(i),
                  -(24 + i * 8));
+    /* FP レジスタ割り付け (float最適化段2): 使う fs0..fs7 を
+     * 64-bit fsd で退避する (RISC-V §12.2 NaN-boxing 保持・
+     * Arm64 AAPCS64 §6.1.2 d8..d15 64-bit 保存の両方を満たす) */
+    for (int i = 0; i < func_saved_fregs[f]; i++)
+        asm_push(OP_FSD, 0, REG_FP, saved_freg_no(i),
+                 -(24 + (func_saved_regs[f] + i) * 8));
     if (call_b_mode(func_sig[f])) {
         /* B 方式の引数の受け取り (v45): 引数は呼び側が
          * スタックに積んであり、fp の真上 (引数領域) に
@@ -1602,6 +1640,17 @@ static int gen_func(int f) {
                 for (int j = 0; j < ns; j++)
                     emit_copy_fp(var_frame_off(var) + j * 8,
                                  (slot + j) * 16);
+            } else if (var_freg[var] != 0) {
+                /* FP レジスタ割り付け引数 (B 方式、段2): 引数領域から fs* へ読む */
+                int aoff = slot * 16;
+                int pet = var_value_etype(var);
+                if (aoff <= 2047) {
+                    emit_fload(var_freg[var], REG_FP, aoff, pet);
+                } else {
+                    gen_load_const(REG_T2, aoff);
+                    asm_push(OP_ADD, REG_T2, REG_FP, REG_T2, 0);
+                    emit_fload(var_freg[var], REG_T2, 0, pet);
+                }
             } else if (var_reg[var] != 0) {
                 /* レジスタ割り付け (v56): 枠でなく
                  * レジスタへ写す */
@@ -1617,7 +1666,10 @@ static int gen_func(int f) {
          * レジスタへ移す */
         for (int k = 0; k < func_nparams[f]; k++) {
             int var = func_param_var[f * 8 + k];
-            if (var_reg[var] != 0)
+            if (var_freg[var] != 0)
+                emit_fmv_from_x(var_freg[var], REG_A0 + k,
+                                var_value_etype(var));
+            else if (var_reg[var] != 0)
                 asm_push(OP_ADDI, var_reg[var],
                          REG_A0 + k, 0, 0);
             else
@@ -1657,8 +1709,11 @@ static int gen_func(int f) {
             }
         }
     }
-    /* レジスタ割り付け (v56): 退避した s レジスタを
+    /* レジスタ割り付け (v56): 退避した s / fs レジスタを
      * 戻す。fp がまだ自分のうちに読む */
+    for (int i = 0; i < func_saved_fregs[f]; i++)
+        asm_push(OP_FLD, saved_freg_no(i), REG_FP, 0,
+                 -(24 + (func_saved_regs[f] + i) * 8));
     for (int i = 0; i < func_saved_regs[f]; i++)
         asm_push(OP_LD, saved_reg_no(i), REG_FP, 0,
                  -(24 + i * 8));
@@ -2025,8 +2080,9 @@ static void peep_run(void) {
         if (op == OP_DELETED)
             continue;
         /* (1) nop move */
-        if (op == OP_ADDI && asm_rd[i] == asm_rs1[i] &&
-            asm_imm[i] == 0 && !peep_istgt(i)) {
+        if (((op == OP_ADDI && asm_imm[i] == 0) ||
+             op == OP_FMV_S || op == OP_FMV_D) &&
+            asm_rd[i] == asm_rs1[i] && !peep_istgt(i)) {
             asm_op[i] = (char)OP_DELETED;
             continue;
         }
