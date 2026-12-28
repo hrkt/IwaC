@@ -31,16 +31,23 @@ OS上のシェルからコンパイラを実行して Hello World をコンパ�
 の手順で置く。作業開始前に未完了の引き継ぎを
 確認すること。
 
-## 現在地: v67（ビットフィールド）を main に追加
+## 現在地: iwac 0.3.0（Arm64 バックエンド・単精度 `float`・浮動小数点配列初期化子）
+
+最新の `main` は **iwac 0.3.0**（LP64 化・libc 0.24.0・Arm64 バックエンド・単精度 `float` 対応まで統合済み。詳細は [`CHANGELOG.md`](CHANGELOG.md)）。
+
+- **単精度浮動小数点 `float` と配列初期化子（段2、`doc/float.md`）**:
+  `float` 型（`sizeof(float) == 4`、4バイト整列）と `FLT_EVAL_METHOD = 0` の完全単精度演算・混合演算・比較・キャスト・ファイル範囲スカラー初期化子・可変長引数（`...`）での `float → double` 自動昇格（`libc` の `printf("%.2f", f)` 対応）を実装。`f` / `F` 接尾辞付きリテラルは整数演算のみで直接 IEEE 754 binary32 へ丸める（二重丸めなし、ホスト `strtof` と 50,087 件全数一致）。単精度 19 命令を RISC-V・Arm64・Asari の 3 箇所へ追加し、大域・2次元・`static` ローカル・非 `static` ローカルの `float` / `double` 配列初期化子にも対応した。
+- **Arm64 バックエンド（`--arch arm64`）**:
+  `--arch arm64`（既定 `riscv64`）で KosabaOS Arm64 用 ELF を出力。`nori`・`asari`・`misoni`・分割セルフホスト固定点まで対応。
+
+## v67（ビットフィールド）は main にマージ済み
 
 構造体のメンバに `: 幅` を付けられるように
 なった（設計は doc/bitfields.md）。ユニットは
 宣言型そのもので、同じ型が連続すれば分け合い、
 入り切らなければ次のユニットへ。読みは
 ユニットから切り出し、書きは読み直して
-差し替える。住所取りはエラー。残る小物は
-goto、3 次元以上の配列、ローカル配列の
-初期化子。
+差し替える。住所取りはエラー。
 
 ## v66（可変長引数）は main にマージ済み
 
@@ -167,7 +174,7 @@ double はビットのまま整数レジスタと引数領域
 リテラルの 10進 → IEEE 754 変換は整数演算
 だけの正確な変換（最近接偶数）を内蔵し、
 ホストの strtod と 42 万件照合して全数一致。
-float と浮動小数点の配列初期化子は段2送り。
+float と浮動小数点の配列初期化子は段2で実装済み。
 
 v45（構造体の値セマンティクス）は main に
 マージ済み:
@@ -515,11 +522,11 @@ iwac hello.c > hello.bin
 ./build.sh
 ```
 
-本体は `src/` の13断片（01-head.c 〜 07-main.c と 02b-decl.c、02c-fpconv.c、03-geninl.c、03-genstmt.c、03b-genfp.c、03c-regplan.c）に分かれて
+本体は `src/` の14断片（01-head.c 〜 07-main.c と 02b-decl.c、02c-fpconv.c、03-geninl.c、03-genstmt.c、03b-genfp.c、03c-regplan.c、04b-arm64.c）に分かれて
 いて、build.sh が番号順に連結した `iwac_all.c` を gcc で
 コンパイルする（`#include` を使わない約束のための形。
 手でやるなら `cat src/0*.c > iwac_all.c` してから
-`gcc -std=c11 -Wall -Wextra -O2 -o iwac iwac_all.c`）。
+`gcc -std=c11 -Wall -Wextra -O2 -I src -o iwac iwac_all.c`）。
 
 コンパイルと実行:
 
@@ -536,7 +543,8 @@ qemu-system-riscv64 -machine virt -bios default -kernel hello.bin \
 qemu-system-riscv64 -machine virt -bios default -kernel a.bin \
     -m 128M -nographic  # シリアルに B と出て止まる (終了は Ctrl-A x)
 
-./iwac examples/hello-kosaba.c > hello.elf   # KosabaOS 用 (既定)
+./iwac examples/hello-kosaba.c > hello.elf   # KosabaOS (RISC-V) 用 (既定)
+./iwac --arch arm64 examples/hello-kosaba.c > hello-arm64.elf  # KosabaOS (Arm64) 用
 
 # libc (doc/libc.md) を使うと入門 C 言語の形そのまま:
 ./iwac -I libc examples/hello-libc.c \
