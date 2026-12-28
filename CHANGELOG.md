@@ -67,6 +67,16 @@ float 段2: 単精度浮動小数点 (案B・完全単精度) と
   計算量を解消 (出力バイト不変) し、`03-geninl.c` の
   ノード予算を `9216 → 10240` へ調整 (branch
   `perf/riscv-symtab`)
+- float 最適化 (branch `opt/float-regalloc`):
+  - 直接 FP ロード (`gen_load_fp_leaf`)・スクラッチ FP
+    `f0..f7` による保持レジスタと行き先指定 (`gen_fp_expr_dst`)
+  - 整数とは別枠の callee-saved FP レジスタ割り当て
+    (`var_freg` / `func_saved_fregs`、最大 8 本: RISC-V
+    `fs0..fs7`、Arm64 は `arm_freg` / `a_freg` で `d8..d15`
+    へ写像、64-bit `fsd`/`fld` 退避・復帰) と直接更新・
+    要素ロードオフセット畳み込み
+  - あわせて `float*` / `double*` ポインタ引数・戻り値の
+    スカラー誤変換バグを修正
 
 ## 0.2.0 (2026-12-26)
 

@@ -1,17 +1,14 @@
 # 引き継ぎ: float 最適化 (レジスタ割り当て / 行き先指定) の設計相談・依頼
 
-- 状態: 未完了 (合意済み・着手可、2026-12-29)
+- 状態: 完了 (2026-12-28、main f82d04d) (合意済み・着手可、2026-12-29)
 - 起票者: Muse
 - 担当: Gemini
 - 日付: 2026-12-29
 
 ## 起点・ブランチ・先端ハッシュ
 
-- 起点 main: `a10aaff` (float 段2入り、iwac 0.3.0)。
-  着手時は最新の `origin/main` に合わせること。
-- ブランチ: 未作成。実装は通常どおり
-  ブランチで作業し、検証が通ったら main へ
-  マージする。
+- 起点 main: `a7d275d`
+- ブランチ: `opt/float-regalloc` (先端 `17d98fc`、`main` へマージ済み `f82d04d`)
 
 ## 背景 (実測)
 
@@ -201,3 +198,32 @@ RISC-V / Arm64 両方に効かせること
 
 着手可。起点は最新の `origin/main` に
 合わせること。
+
+---
+
+## 実装完了・検証結果 (2026-12-28、Gemini)
+
+合意どおり `opt/float-regalloc` ブランチ（起点 `a7d275d`）で段 1・段 2・検証/修正を 3 コミットに分けて実装し、`main`（`f82d04d`）へマージしました。
+
+### 実装コミット (`opt/float-regalloc`)
+1. `86bb1c2`: 段 1 — 直接 FP ロード (`gen_load_fp_leaf`)・スクラッチ FP (`f0..f7`) 保持レジスタ・行き先指定 (`gen_fp_expr_dst`)。
+2. `52b6a04`: 段 2 — 整数 `var_reg` と独立の callee-saved FP レジスタ割り当て (`var_freg` / `func_saved_fregs`、最大 8 本: RISC-V `fs0..fs7`、Arm64 `04b-arm64.c`・`asari/asari.c` で `d8..d15` へ全単射写像、プロローグ/エピローグは 64-bit `fsd`/`fld` 退避・復帰)、直接更新 (`acc += ...`)、要素ロードの `addi` オフセット畳み込み、`peep_run` の nop `fmv.s`/`fmv.d` 削除。
+3. `17d98fc`: 検証で見つけた既存の `float*` / `double*` ポインタ引数・戻り値が `plevel > 0` を見落としてスカラー変換されていたバグを `03-gen.c`・`03-genstmt.c` で修正、`test.sh` に `float 最適化` 検証節を追加、`doc/float.md` に記録を追記。
+
+### 生成コード改善 (同等 `tau` ループベンチ実測)
+- `acc += v_hist[v_idx] * d_tbl[d_idx]` の演算本体:
+  - 変更前: **22 命令/タップ** (`lwu`+`fmv.w.x`×3、スタック push/pop×2、`acc` 書き戻し)
+  - 段 1 後: **8 命令/タップ**
+  - 段 2 後: **4 命令/タップ** (`flw ft0, 0(s5); flw ft1, 0(s6); fmul.s ft0, ft0, ft1; fadd.s fs0, fs0, ft0`、Arm64 でも `ldur s0; ldur s1; fmul s0,s0,s1; fadd s8,s8,s0` の 4 命令)
+- 内側ループ全体: 変更前 **34 命令/タップ** → 段 2 後 **14〜16 命令/タップ**（固定版目安 19 命令/タップ未満）。
+
+### 検証済み vs 未確認
+- **検証済み**:
+  - ホストビルド (`build.sh` / `asari/build.sh`): 新規警告ゼロで PASS。
+  - `./test.sh --only v32 v38 v39 v46 "float 段2" "float 最適化" Arm64`: 10/10 節 ALL PASS（`v33` RISC-V 分割セルフホスト `iwac2` 656,960B、`v38` 全 14 断片＋nori＋asari バイト一致、`v39` ELF リンク一致、`v46`、`float 段2`、`float 最適化` (全 8 本 `fs0..fs7` 呼び出し跨ぎ・深さ > 7 式木・副作用・FP 添字・B 方式・`dot_tau`・RV/Arm64 Asari 一致)、`Arm64 段4` 分割セルフホスト `iwac2.elf` 718,400B）。
+  - `./test.sh --only v56 v57 v59 v62`: 4/4 節 ALL PASS（整数レジスタ割り当て・ループ最適化・トレードオフ・W 形式・直接更新・レジスタ圧緩和に回帰なし）。
+  - `sh kosaba/build-frag.sh`（RISC-V 1,408,176B）および `ARCH=arm64 sh kosaba/build-frag.sh`（Arm64 1,408,608B）: 両アーキ全断片で `std == --caps frag` バイト一致・1.5MB 未満で PASS（`--caps frag` 上限引き上げ不要）。
+  - 実 AArch64 実行確認: `--arch arm64` で生成した `fopt_a64.elf`（全 8 本 `d8..d15` 退避・深い式木・副作用・B 方式・`dot_tau`）を KosabaOS Arm64 (`qemu-system-aarch64`) 上で実行し `A64_FOPT ok=1 dot=77.00 cr=60.00` を確認。
+- **未確認 (Muse 側へバトン)**:
+  - `~/workspace/ikesu-scratch/float-synth/`（ST44 `PERFSEC` icount / SNR）の最終 A/B 再測定（合意どおり Muse 側環境で実施）。
+  - `./test.sh` 全 124 節の一括通し実行（1GB RAM VM のため関連 14 節＋両アーキ `build-frag.sh`＋分割セルフホストで確認。CI / Muse 側での全通しを推奨）。
