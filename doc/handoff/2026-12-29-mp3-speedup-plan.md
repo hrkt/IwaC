@@ -1,6 +1,9 @@
 # 引き継ぎ: MP3 デコーダ高速化の次段階案（事前相談）
 
-- 状態: 未完了（Gemini 実装完了・Muse 側 ST44/FREE128 最終 A/B 計測完了・マージ判断待ち、2026-12-29）
+- 状態: 完了（2026-12-29、KosabaOS main fb3c172 へマージ済み。
+  IWAC_REV d7c90f2 追随、シナリオ AC 期待 FNV 更新、
+  全89シナリオ 83 PASS / 既知 FAIL H・AO・AP。
+  K210 実機サイクルは未確認）
 - 起票者: Gemini
 - 担当: Gemini（A-1〜A-4・B-0〜B-3 実装完了）→ Muse（ST44/FREE128 `PERFSEC` A/B 計測・`KosabaOS` マージ/`IWAC_REV`・シナリオ AC 期待 FNV 更新）
 - 日付: 2026-12-29
