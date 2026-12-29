@@ -84,6 +84,13 @@ float 段2: 単精度浮動小数点 (案B・完全単精度) と
     を `04-encode.c`・`04b-arm64.c`・`asari/asari.c` に追加
   - `03b-genfp.c` で `c + a*b` / `a*b - c` / `c - a*b` / `-(a*b) - c` 等を
     FMA へ融合 (`acc += vp[i] * dp[i]` を `flw; flw; fmadd.s` の 3 命令化)
+- 帰納変数除去の拡張 (branch `opt/indelim-ext`、`doc/induction-elim.md`):
+  - `for` ループ・`i++`/`++i` (`NODE_PREINC`/`NODE_POSTINC`)・歩くポインタで
+    完全被覆された終了判定変数・2 べき定数歩幅 (`1/2/4/8`) に対応
+  - ループ外で死んでいる帰納変数の出口復元を省き (`dot_for` を 8 命令/周、
+    出口復元 0 命令へ圧縮)、`loop_cd_exit` で `gen_store_var` が `REG_T1`
+    (回数) を上書きしていた既存バグを `REG_T3` 退避で修正
+  - `03-gen.c` の命令上限余裕のため `loop_cd_*` 生成側を `03-genstmt.c` へ移動
 
 ## 0.2.0 (2026-12-26)
 

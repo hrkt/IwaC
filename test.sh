@@ -4566,6 +4566,98 @@ EOF
 "$IWAC" --bare "$TMP/indelim2.c" > "$TMP/indelim2.bin" || fail "indelim: 回帰の検証が訳せない"
 check_tail "$TMP/indelim2.bin" '5459' "indelim: 更新の後の読みがあるループは変換しない"
 
+# 帰納変数除去の拡張 (for / i++ / 歩くポインタで覆われた終了判定変数 / 2べき歩幅 / 出口復元):
+cat > "$TMP/indelim3.c" <<'EOF'
+float dot_for(float *v, float *d, int n) {
+    float acc = 0.0f;
+    for (int i = 0; i < n; i++)
+        acc += v[i] * d[i];
+    return acc;
+}
+int sum_step2(int *a, int start, int bound, int le, int *out_i, int *out_j) {
+    int s = 0;
+    int i = start;
+    int j = 10;
+    if (le) {
+        while (i <= bound) {
+            s += a[i] + a[j];
+            i = i + 2;
+            j = j + 3;
+        }
+    } else {
+        for (; i < bound; i = i + 2) {
+            s += a[i] + a[j];
+            j = j + 3;
+        }
+    }
+    *out_i = i;
+    *out_j = j;
+    return s;
+}
+int sum_step4(int *a, int n, int *out_i) {
+    int s = 0;
+    int i = 1;
+    while (i < n) {
+        s += a[i];
+        i = i + 4;
+    }
+    *out_i = i;
+    return s;
+}
+void add_inplace(int *x, int *y, int n) {
+    for (int i = 0; i < n; i++)
+        x[i] = x[i] + y[i];
+}
+int uncovered_read(int *a, int n) {
+    int s = 0;
+    for (int i = 0; i < n; i++)
+        s += a[i] + i;
+    return s;
+}
+int main(void) {
+    int ok = 1;
+    float vf[6]; float df[6];
+    for (int i = 0; i < 6; i++) { vf[i] = (float)(i + 1); df[i] = (float)((i + 1) * 2); }
+    if (dot_for(vf, df, 6) != 182.0f || dot_for(vf, df, 0) != 0.0f || dot_for(vf, df, -3) != 0.0f) ok = 0;
+    int a[40];
+    for (int i = 0; i < 40; i++) a[i] = i + 1;
+    int oi = 0, oj = 0;
+    int s1 = sum_step2(a, 0, 6, 0, &oi, &oj);
+    if (s1 != 51 || oi != 6 || oj != 19) ok = 0;
+    if (sum_step2(a, 0, 5, 0, &oi, &oj) != 51 || oi != 6 || oj != 19) ok = 0;
+    if (sum_step2(a, 4, 4, 0, &oi, &oj) != 0 || oi != 4 || oj != 10) ok = 0;
+    if (sum_step2(a, 5, 4, 0, &oi, &oj) != 0 || oi != 5 || oj != 10) ok = 0;
+    if (sum_step2(a, 5, 3, 0, &oi, &oj) != 0 || oi != 5 || oj != 10) ok = 0;
+    if (sum_step2(a, 0, 4, 1, &oi, &oj) != 51 || oi != 6 || oj != 19) ok = 0;
+    if (sum_step2(a, 0, 3, 1, &oi, &oj) != 29 || oi != 4 || oj != 16) ok = 0;
+    if (sum_step2(a, 5, 4, 1, &oi, &oj) != 0 || oi != 5 || oj != 10) ok = 0;
+    if (sum_step4(a, 10, &oi) != 18 || oi != 13) ok = 0;
+    if (sum_step4(a, 1, &oi) != 0 || oi != 1) ok = 0;
+    if (sum_step4(a, -2, &oi) != 0 || oi != 1) ok = 0;
+    int x[5]; int y[5];
+    for (int i = 0; i < 5; i++) { x[i] = i; y[i] = 10; }
+    add_inplace(x, y, 5);
+    for (int i = 0; i < 5; i++) if (x[i] != i + 10) ok = 0;
+    if (uncovered_read(a, 5) != 25) ok = 0;
+    putc(ok ? 'Y' : 'N');
+    return 0;
+}
+EOF
+"$IWAC" --bare "$TMP/indelim3.c" > "$TMP/indelim3.bin" || fail "indelim: 拡張の検証が訳せない"
+check_tail "$TMP/indelim3.bin" 'Y' "indelim: for・i++・被覆終了変数・2べき歩幅・出口復元"
+"$IWAC" --kosaba --asari "$TMP/indelim3.c" > "$TMP/indelim3.ias" || fail "indelim: .ias 生成に失敗"
+python3 - "$TMP/indelim3.ias" <<'PY' || fail "indelim: dot_for がカウントダウン 8 命令ループになっていない"
+import sys
+lines = open(sys.argv[1]).read().splitlines()
+insts = [l for l in lines if l.startswith("i ")]
+meta = [l for l in lines if l.startswith("func dot_for ")]
+_, _, start, cnt = meta[0].split()
+body = insts[int(start):int(start)+int(cnt)]
+assert any(l.startswith("i bge 0 0 ") for l in body), "countdown bge zero not emitted"
+assert any("fmadd.s 8 " in l for l in body), "fmadd.s not emitted in dot_for"
+PY
+echo "ok: indelim: dot_for がカウントダウン + 歩くポインタ + fmadd.s で生成された"
+
 # --- 容量レポート: --stats で使用量を集め、上限との余りを出す ---
 # 合否ではなく点検のための表示。一括の代表 (nori 本体) と
 # 断片 TU (各断片、iwac.h 込み) の両方を測り、項目ごとに
