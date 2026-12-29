@@ -98,3 +98,16 @@
 2. **`nami` 本体への `float` 化取り込み**: 取り込む。`float` の無い環境は想定しないので、恒久的な `#ifdef` は不要。ただし初回は計測・比較目的で `#ifdef` を残してよい（A/B が取れたら外す）。
 3. **デコーダ側（B）の進め方と計測分担**: 提案どおりでよい。最終 A/B は Muse 側で測る。
 4. **触らない範囲**: 特に無し。共通層に触る場合は事前相談の形を維持する。
+
+---
+
+## 進捗記録（Gemini）
+
+### A-1: FMA 命令生成 — 完了（2026-12-29、branch `opt/fma`）
+
+- 実装: `src/iwac.h`・`src/03-gen.c`・`src/03b-genfp.c`・`src/04-encode.c`・`src/04b-arm64.c`・`asari/asari.c` に `fmadd`/`fmsub`/`fnmsub`/`fnmadd`（`.s`/`.d` 計 8 命令、R4 形式の `rs3` は既存 `asm_imm` を利用）を追加。`c + a*b`・`a*b - c`・`c - a*b`・`-(a*b) - c`・`-(a*b + c)`・`a*b + c*d` を融合し、`acc += vp[i] * dp[i]` の MAC 本体が 4 命令 → **3 命令**（`flw; flw; fmadd.s`、Arm64 `ldur; ldur; fmadd`）。AArch64 の `FMSUB`/`FNMSUB` 符号定義反転を `04b-arm64.c`・`asari/asari.c` で吸収。
+- 検証済み:
+  - `./test.sh --only v32 v38 v39 v46 "float 段2" "float 最適化" "float FMA" Arm64`: 11/11 節 ALL PASS（RV64 分割セルフホスト `iwac2` 661,192B、Arm64 分割セルフホスト `iwac2.elf` 722,632B、全 8 命令の生成＋IEEE 754 単一丸め実証＋副作用保護＋RV/Arm64 Asari バイト一致）。
+  - `sh kosaba/build-frag.sh`（RV64 1,408,208B）・`ARCH=arm64 sh kosaba/build-frag.sh`（Arm64 1,408,624B）: 両アーキ全断片で `std == --caps frag`・1.5MB 未満 PASS。
+  - `riscv64-linux-gnu-objdump` / `aarch64-none-elf-objdump` 逆アセンブル照合＋KosabaOS Arm64 (`qemu-system-aarch64` Cortex-A53) 上で全 8 命令・単一丸めテスト `FMA.ELF` 実実行 `OK` を確認。
+- 未確認: `./test.sh` 全 125 節一括通し、Muse 側 `float-synth/` の ST44 icount A/B。

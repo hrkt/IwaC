@@ -285,3 +285,15 @@ nori の断片プロファイルも実測 (再配置
   %f / %e / %g / %a) は 2026-12-19 に
   libc へ実装済み (doc/printf-float.md)。
   float と配列初期化子と数学関数は残り。
+- 段2 (2026-12-27 完了、案B): `float` 完全単精度
+  (`FLT_EVAL_METHOD = 0`)、直接 binary32 変換、配列初期化子、
+  可変長引数昇格 (`printf`) まで実装済み。
+- 最適化段1〜2 (2026-12-28 完了): 直接 FP ロード、
+  スクラッチ `f0..f7` 行き先指定、callee-saved FP 割り当て
+  (RISC-V `fs0..fs7` / AArch64 `d8..d15` 8 本)、直接更新。
+- 積和融合 FMA (2026-12-29): `fmadd`/`fmsub`/`fnmsub`/`fnmadd`
+  (`.s`/`.d` 計 8 命令、RISC-V ISA v20191213 §11.6/§12.5、
+  ARMv8-A ARM C7.2、C17 §6.5 ¶8 `FP_CONTRACT` 有効化は自前判断)。
+  R4 形式の `rs3` は既存 `asm_imm` に格納し、`acc += a * b` を
+  `flw; flw; fmadd.s` の 3 命令へ圧縮。AArch64 では `FMSUB`/`FNMSUB`
+  の符号定義差を `04b-arm64.c`・`asari/asari.c` で吸収。

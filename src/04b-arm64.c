@@ -800,6 +800,27 @@ static int a_emit_inst(int i, int emit) {
                (unsigned int)arm_freg(rd), emit);
         return 1;
     }
+    /* 積和融合 (ARMv8-A ARM C7.2 Floating-point data-processing 3 source):
+     * 注意: RISC-V と AArch64 で fmsub / fnmsub の符号定義が逆のため対応させる:
+     *   OP_FMADD  (+(a*b)+c) -> AArch64 FMADD  (Ra + Rn*Rm, o1=0 o0=0)
+     *   OP_FMSUB  (+(a*b)-c) -> AArch64 FNMSUB (-Ra + Rn*Rm, o1=1 o0=1)
+     *   OP_FNMSUB (-(a*b)+c) -> AArch64 FMSUB  (Ra - Rn*Rm, o1=0 o0=1)
+     *   OP_FNMADD (-(a*b)-c) -> AArch64 FNMADD (-Ra - Rn*Rm, o1=1 o0=0) */
+    if (op >= OP_FMADD_S && op <= OP_FNMADD_D) {
+        unsigned int base =
+            op == OP_FMADD_S  ? 0x1F000000u :
+            op == OP_FMSUB_S  ? 0x1F208000u :
+            op == OP_FNMSUB_S ? 0x1F008000u :
+            op == OP_FNMADD_S ? 0x1F200000u :
+            op == OP_FMADD_D  ? 0x1F400000u :
+            op == OP_FMSUB_D  ? 0x1F608000u :
+            op == OP_FNMSUB_D ? 0x1F408000u : 0x1F600000u;
+        a_emit(base | ((unsigned int)arm_freg(rs2) << 16) |
+               ((unsigned int)arm_freg(imm) << 10) |
+               ((unsigned int)arm_freg(rs1) << 5) |
+               (unsigned int)arm_freg(rd), emit);
+        return 1;
+    }
     if (op == OP_CSRS) {
         a_emit(0xD503201Fu, emit);  /* NOP (EL1 起動時に FPEN 有効済み) */
         return 1;

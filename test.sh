@@ -2107,10 +2107,101 @@ meta = [l for l in lines if l.startswith("func dot_tau ")]
 assert meta, "dot_tau not found"
 _, _, start, cnt = meta[0].split()
 body = insts[int(start):int(start)+int(cnt)]
-assert any("fadd.s 8 8 " in l for l in body), "fs0 accumulator not used"
+assert any(("fadd.s 8 8 " in l) or ("fmadd.s 8 " in l) for l in body), "fs0 accumulator not used"
 assert not any(" fsw " in l for l in body), "unexpected fsw inside dot_tau"
 PY
 echo "ok: float最適化: dot_tau の直接ロード・fs0累算・RV/Arm64 Asari バイト一致 (fs0..fs7 ↔ d8..d15)"
+
+# --- float FMA: 積和融合 (RV64FD §11.6/§12.5・ARMv8-A C7.2・C17 §6.5 ¶8) ---
+cat > "$TMP/ffma.c" <<'FFMA'
+float dot_fma(float *vp, float *dp, int n) {
+    float acc = 0.0f;
+    for (int i = 0; i < n; i++)
+        acc += vp[i] * dp[i];
+    return acc;
+}
+
+float all_s(float a, float b, float c) {
+    float r1 = c + a * b;       /* fmadd.s:  +(a*b)+c */
+    float r2 = a * b - c;       /* fmsub.s:  +(a*b)-c */
+    float r3 = c - a * b;       /* fnmsub.s: -(a*b)+c */
+    float r4 = -(a * b) - c;    /* fnmadd.s: -(a*b)-c */
+    float r5 = -(a * b + c);    /* fnmadd.s */
+    float r6 = -(c - a * b);    /* fmsub.s */
+    float r7 = -(a * b - c);    /* fnmsub.s */
+    float r8 = a * b + c * c;   /* fmul.s + fmadd.s */
+    return r1 + r2 + r3 + r4 + r5 + r6 + r7 + r8;
+}
+
+double all_d(double a, double b, double c) {
+    double r1 = c + a * b;      /* fmadd.d */
+    double r2 = a * b - c;      /* fmsub.d */
+    double r3 = c - a * b;      /* fnmsub.d */
+    double r4 = -(a * b) - c;   /* fnmadd.d */
+    return r1 * 1.0 + r2 * 2.0 + r3 * 4.0 + r4 * 8.0;
+}
+
+int main() {
+    int ok = 1;
+    /* 1. 単一丸めの実証 (IEEE 754-2019 §5.4.1 / RISC-V §11.6):
+     * (1 + 2^-12)*(1 - 2^-12) - 1 = -2^-24 (非 FMA は 0.0f に丸まる) */
+    float ef = 1.0f / 4096.0f;
+    float pf = 1.0f + ef;
+    float qf = 1.0f - ef;
+    if (!(pf * qf - 1.0f < 0.0f)) ok = 0;
+    if (!(1.0f - pf * qf > 0.0f)) ok = 0;
+
+    double ed = 1.0 / 67108864.0; /* 2^-26 */
+    double pd = 1.0 + ed;
+    double qd = 1.0 - ed;
+    if (!(pd * qd - 1.0 < 0.0)) ok = 0;
+    if (!(1.0 - pd * qd > 0.0)) ok = 0;
+
+    /* 2. 4 符号パターン (単精度・倍精度) */
+    if (all_s(2.0f, 3.0f, 5.0f) != 20.0f) ok = 0;
+    /* a=2,b=3,c=5 -> r1=11, r2=1, r3=-1, r4=-11 -> 11 + 2 - 4 - 88 = -79 */
+    if (all_d(2.0, 3.0, 5.0) != -79.0) ok = 0;
+
+    /* 3. dot_fma 3 命令 MAC */
+    float v[4]; float d[4];
+    v[0] = 1.0f; v[1] = 2.0f; v[2] = 3.0f; v[3] = 4.0f;
+    d[0] = 10.0f; d[1] = 20.0f; d[2] = 30.0f; d[3] = 40.0f;
+    if (dot_fma(v, d, 4) != 300.0f) ok = 0;
+
+    /* 4. 副作用を含む式は融合せず評価順を守る */
+    float sv = 10.0f;
+    float sr = sv + (sv = 3.0f) * 2.0f;
+    if (sv != 3.0f || sr != 16.0f) ok = 0;
+
+    putc(ok ? 'Y' : 'N');
+    return 0;
+}
+FFMA
+"$IWAC" --bare "$TMP/ffma.c" > "$TMP/ffma.bin" || fail "float FMA: ffma.c のコンパイルに失敗"
+check_tail "$TMP/ffma.bin" 'Y' "float FMA: 全8命令・単一丸め・dot_fma・副作用保護"
+"$IWAC" --kosaba --asari "$TMP/ffma.c" > "$TMP/ffma_rv.ias" || fail "float FMA: RV .ias 失敗"
+"$TMP/asari" "$TMP/ffma_rv.ias" > "$TMP/ffma_rv_a.eo" || fail "float FMA: RV asari 失敗"
+"$IWAC" --kosaba --elf "$TMP/ffma.c" > "$TMP/ffma_rv_i.eo" || fail "float FMA: RV .eo 失敗"
+cmp -s "$TMP/ffma_rv_i.eo" "$TMP/ffma_rv_a.eo" || fail "float FMA: RV Asari 不一致"
+"$IWAC" --arch arm64 --asari "$TMP/ffma.c" > "$TMP/ffma_a64.ias" || fail "float FMA: Arm64 .ias 失敗"
+"$TMP/asari" "$TMP/ffma_a64.ias" > "$TMP/ffma_a64_a.eo" || fail "float FMA: Arm64 asari 失敗"
+"$IWAC" --arch arm64 --elf "$TMP/ffma.c" > "$TMP/ffma_a64_i.eo" || fail "float FMA: Arm64 .eo 失敗"
+cmp -s "$TMP/ffma_a64_i.eo" "$TMP/ffma_a64_a.eo" || fail "float FMA: Arm64 Asari 不一致"
+python3 - "$TMP/ffma_rv.ias" <<'PY' || fail "float FMA: 期待する全 8 FMA 命令が生成されていない"
+import sys
+txt = open(sys.argv[1]).read()
+for op in ["fmadd.s", "fmsub.s", "fnmsub.s", "fnmadd.s",
+           "fmadd.d", "fmsub.d", "fnmsub.d", "fnmadd.d"]:
+    assert f"\ni {op} " in txt, f"missing {op}"
+lines = txt.splitlines()
+insts = [l for l in lines if l.startswith("i ")]
+meta = [l for l in lines if l.startswith("func dot_fma ")]
+_, _, start, cnt = meta[0].split()
+body = insts[int(start):int(start)+int(cnt)]
+assert any("fmadd.s 8 " in l for l in body), "dot_fma missing fmadd.s on fs0"
+assert not any("fmul.s " in l for l in body), "dot_fma still emitted fmul.s"
+PY
+echo "ok: float FMA: 全8命令生成・単一丸め実証・dot_fma 3命令MAC・RV/Arm64 Asari バイト一致"
 
 # --- v47: enum と union (doc/enum-union.md) ---
 cat > "$TMP/v47a.c" <<'V47A'

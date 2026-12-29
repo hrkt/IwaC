@@ -139,10 +139,18 @@ static int OP_FNEG_S = 90;
 static int OP_FMV_S = 91;
 static int OP_FCVT_S_D = 92;
 static int OP_FCVT_D_S = 93;
+static int OP_FMADD_S = 94;
+static int OP_FMSUB_S = 95;
+static int OP_FNMSUB_S = 96;
+static int OP_FNMADD_S = 97;
+static int OP_FMADD_D = 98;
+static int OP_FMSUB_D = 99;
+static int OP_FNMSUB_D = 100;
+static int OP_FNMADD_D = 101;
 
 /* op の名前 → 番号。名前の表は iwac 本体の
  * op_name (src/04-encode.c) と対になる */
-static char *op_names[100];  /* OP の最大 (93 = OP_FCVT_D_S) + 余り */
+static char *op_names[112];  /* OP の最大 (101 = OP_FNMADD_D) + 余り */
 static int op_inited;
 static void op_init(void) {
     op_names[OP_LUI] = "lui";
@@ -239,11 +247,19 @@ static void op_init(void) {
     op_names[OP_FMV_S] = "fmv.s";
     op_names[OP_FCVT_S_D] = "fcvt.s.d";
     op_names[OP_FCVT_D_S] = "fcvt.d.s";
+    op_names[OP_FMADD_S] = "fmadd.s";
+    op_names[OP_FMSUB_S] = "fmsub.s";
+    op_names[OP_FNMSUB_S] = "fnmsub.s";
+    op_names[OP_FNMADD_S] = "fnmadd.s";
+    op_names[OP_FMADD_D] = "fmadd.d";
+    op_names[OP_FMSUB_D] = "fmsub.d";
+    op_names[OP_FNMSUB_D] = "fnmsub.d";
+    op_names[OP_FNMADD_D] = "fnmadd.d";
     op_inited = 1;
 }
 
 static int op_lookup(char *name) {
-    for (int i = 0; i < 100; i++)
+    for (int i = 0; i < 112; i++)
         if (ds_streq(op_names[i], name))
             return i;
     return -1;
@@ -915,6 +931,13 @@ static long encode_inst(int i) {
             (rd << 7) | 0x53;
     } else if (op == OP_FCVT_D_S) {
         w = (0x21 << 25) | (rs1 << 15) | (rd << 7) | 0x53;
+    } else if (op >= OP_FMADD_S && op <= OP_FNMADD_D) {
+        long fmt = op >= OP_FMADD_D ? 1 : 0;
+        long opc = (op == OP_FMADD_S || op == OP_FMADD_D) ? 0x43 :
+                   (op == OP_FMSUB_S || op == OP_FMSUB_D) ? 0x47 :
+                   (op == OP_FNMSUB_S || op == OP_FNMSUB_D) ? 0x4B : 0x4F;
+        w = ((imm & 31) << 27) | (fmt << 25) | (rs2 << 20) |
+            (rs1 << 15) | (rd << 7) | opc;
     } else if (op == OP_CSRS) {
         w = (imm << 20) | (rs1 << 15) | (2 << 12) | 0x73;
     } else {
@@ -1041,7 +1064,7 @@ static int a_emit_inst(int i) {
     int rs2 = irs2[i];
     int imm = (int)iimm[i];
     char *rm = "BABBB,-.@6#$%&'()*789:;<=>?5/012";
-    char *ks = "0011504080540001110301111008004444551010679999000:;::;;<<088883302222022004679999000:;::;;<<<<";
+    char *ks = "0011504080540001110301111008004444551010679999000:;::;;<<088883302222022004679999000:;::;;<<<<========";
     int ard = (rm[rd & 31] & 0xff) - 35;
     int an = (rm[rs1 & 31] & 0xff) - 35;
     int am = (rm[rs2 & 31] & 0xff) - 35;
@@ -1059,7 +1082,8 @@ static int a_emit_inst(int i) {
             "00000003000000028a000000aa000000000000000b0000004b0000001b007c001ac00c0000000000"
             "1ac020001ac02800000000000000000038800000bc400000bc0000001e2028001e2038001e200800"
             "1e2018000000000000000000000000001e2700001e2600009e2200009e2300009e3800009e390000"
-            "1e2140001e2040001e6240001e22c000";
+            "1e2140001e2040001e6240001e22c000"
+            "1f0000001f2080001f0080001f2000001f4000001f6080001f4080001f600000";
         for (int j = 0; j < 8; j++)
             b = (b << 4) | (unsigned int)ds_hexval(bs[op * 8 + j]);
         if (k == 1) a_enc(1, b, ard, an, am);
@@ -1079,7 +1103,10 @@ static int a_emit_inst(int i) {
         } else if (k == 9) a_enc(1, b, a_freg(rd), a_freg(rs1), a_freg(rs2));
         else if (k == 10) a_enc(3, b, a_freg(rd), an, 0);
         else if (k == 11) a_enc(3, b, ard, a_freg(rs1), 0);
-        else a_enc(3, b, a_freg(rd), a_freg(rs1), 0);
+        else if (k == 12) a_enc(3, b, a_freg(rd), a_freg(rs1), 0);
+        else a_enc(0, b | ((unsigned int)a_freg(rs2) << 16) |
+                   ((unsigned int)a_freg(imm) << 10) |
+                   ((unsigned int)a_freg(rs1) << 5) | (unsigned int)a_freg(rd), 0, 0, 0);
         return 1;
     }
 

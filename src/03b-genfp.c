@@ -301,6 +301,123 @@ static int fp_var_reg(int node, int want_et) {
     return var_freg[v];
 }
 
+/* 積和融合 (FMA) の対象になる同精度乗算ノードか判定 (ISO C17 §6.5 ¶8、自前判断) */
+static int fp_is_mul_same(int n, int cet) {
+    if (node_kind[n] != NODE_MUL || node_etype[n] != cet)
+        return 0;
+    if (fp_operand_is_ptr(node_lhs[n]) || fp_operand_is_ptr(node_rhs[n]))
+        return 0;
+    return 1;
+}
+
+/* FMA 3 入力 (a, b, c) を評価して fma_op dst, a, b, c (rs3=imm) を出す。
+ * 参照仕様: RISC-V Unprivileged ISA v20191213 §11.6 / §12.5、ARMv8-A ARM C7.2。
+ * 戻り値: 1 = FMA 生成成功、0 = 枠不足/副作用で非適用、-1 = 生成エラー */
+static int try_emit_fp_fma(int fma_op, int a, int b, int c, int cet, int dst) {
+    if (subtree_has_sidefx(a) || subtree_has_sidefx(b) ||
+        subtree_has_sidefx(c))
+        return 0;
+    int afr = fp_var_reg(a, cet);
+    int bfr = fp_var_reg(b, cet);
+    int cfr = fp_var_reg(c, cet);
+    int aneed = afr ? 0 : fp_reg_need(a);
+    int bneed = bfr ? 0 : fp_reg_need(b);
+    int cneed = cfr ? 0 : fp_reg_need(c);
+    if (aneed >= 99 || bneed >= 99 || cneed >= 99)
+        return 0;
+    int top = freg_top;
+    int creg = cfr;
+    if (creg == 0) {
+        if (top > 7 || cneed > (8 - top))
+            return 0;
+        creg = top;
+        top++;
+    }
+    int areg = afr;
+    if (areg == 0) {
+        if (top > 7 || aneed > (8 - top))
+            return 0;
+        areg = top;
+        top++;
+    }
+    int breg = bfr;
+    if (breg == 0) {
+        if (top > 7 || bneed > (8 - top))
+            return 0;
+        breg = top;
+    }
+    int saved_top = freg_top;
+    if (cfr == 0) {
+        if (!gen_fp_value_as_dst(c, cet, creg))
+            return -1;
+        freg_top = creg + 1;
+    }
+    if (afr == 0) {
+        if (!gen_fp_value_as_dst(a, cet, areg)) {
+            freg_top = saved_top;
+            return -1;
+        }
+        freg_top = areg + 1;
+    }
+    if (bfr == 0) {
+        if (!gen_fp_value_as_dst(b, cet, breg)) {
+            freg_top = saved_top;
+            return -1;
+        }
+    }
+    freg_top = saved_top;
+    asm_push(fma_op, dst, areg, breg, creg);
+    return 1;
+}
+
+static int try_gen_fp_fma_addsub(int k, int lhs, int rhs, int cet, int dst) {
+    int f32 = et_is_f32(cet);
+    if (k == NODE_ADD) {
+        if (fp_is_mul_same(rhs, cet))
+            return try_emit_fp_fma(f32 ? OP_FMADD_S : OP_FMADD_D,
+                                   node_lhs[rhs], node_rhs[rhs], lhs, cet, dst);
+        if (fp_is_mul_same(lhs, cet))
+            return try_emit_fp_fma(f32 ? OP_FMADD_S : OP_FMADD_D,
+                                   node_lhs[lhs], node_rhs[lhs], rhs, cet, dst);
+        if (node_kind[rhs] == NODE_NEG &&
+            fp_is_mul_same(node_lhs[rhs], cet)) {
+            int m = node_lhs[rhs];
+            return try_emit_fp_fma(f32 ? OP_FNMSUB_S : OP_FNMSUB_D,
+                                   node_lhs[m], node_rhs[m], lhs, cet, dst);
+        }
+        if (node_kind[lhs] == NODE_NEG &&
+            fp_is_mul_same(node_lhs[lhs], cet)) {
+            int m = node_lhs[lhs];
+            return try_emit_fp_fma(f32 ? OP_FNMSUB_S : OP_FNMSUB_D,
+                                   node_lhs[m], node_rhs[m], rhs, cet, dst);
+        }
+        return 0;
+    }
+    if (k == NODE_SUB) {
+        if (fp_is_mul_same(rhs, cet)) {
+            if (node_kind[lhs] == NODE_NEG &&
+                node_etype[node_lhs[lhs]] == cet &&
+                !fp_operand_is_ptr(node_lhs[lhs]))
+                return try_emit_fp_fma(f32 ? OP_FNMADD_S : OP_FNMADD_D,
+                                       node_lhs[rhs], node_rhs[rhs],
+                                       node_lhs[lhs], cet, dst);
+            return try_emit_fp_fma(f32 ? OP_FNMSUB_S : OP_FNMSUB_D,
+                                   node_lhs[rhs], node_rhs[rhs], lhs, cet, dst);
+        }
+        if (fp_is_mul_same(lhs, cet))
+            return try_emit_fp_fma(f32 ? OP_FMSUB_S : OP_FMSUB_D,
+                                   node_lhs[lhs], node_rhs[lhs], rhs, cet, dst);
+        if (node_kind[lhs] == NODE_NEG &&
+            fp_is_mul_same(node_lhs[lhs], cet)) {
+            int m = node_lhs[lhs];
+            return try_emit_fp_fma(f32 ? OP_FNMADD_S : OP_FNMADD_D,
+                                   node_lhs[m], node_rhs[m], rhs, cet, dst);
+        }
+        return 0;
+    }
+    return 0;
+}
+
 /* FP 型 (node_etype[node] & 64) の式を指定 FP レジスタ dst へ
  * 直接生成する (行き先指定、段1)。f0..f(freg_top-1) は壊さない */
 int gen_fp_expr_dst(int node, int dst) {
@@ -324,7 +441,36 @@ int gen_fp_expr_dst(int node, int dst) {
         return 1;
     }
     if (k == NODE_NEG) {
-        if (!gen_fp_expr_dst(node_lhs[node], dst))
+        int inner = node_lhs[node];
+        int ik = node_kind[inner];
+        if ((ik == NODE_ADD || ik == NODE_SUB) && node_etype[inner] == et) {
+            int il = node_lhs[inner];
+            int ir = node_rhs[inner];
+            if (!fp_operand_is_ptr(il) && !fp_operand_is_ptr(ir)) {
+                int f32 = et_is_f32(et);
+                int r = 0;
+                if (ik == NODE_ADD) {
+                    if (fp_is_mul_same(ir, et))
+                        r = try_emit_fp_fma(f32 ? OP_FNMADD_S : OP_FNMADD_D,
+                                            node_lhs[ir], node_rhs[ir], il, et, dst);
+                    else if (fp_is_mul_same(il, et))
+                        r = try_emit_fp_fma(f32 ? OP_FNMADD_S : OP_FNMADD_D,
+                                            node_lhs[il], node_rhs[il], ir, et, dst);
+                } else {
+                    if (fp_is_mul_same(ir, et))
+                        r = try_emit_fp_fma(f32 ? OP_FMSUB_S : OP_FMSUB_D,
+                                            node_lhs[ir], node_rhs[ir], il, et, dst);
+                    else if (fp_is_mul_same(il, et))
+                        r = try_emit_fp_fma(f32 ? OP_FNMSUB_S : OP_FNMSUB_D,
+                                            node_lhs[il], node_rhs[il], ir, et, dst);
+                }
+                if (r < 0)
+                    return 0;
+                if (r > 0)
+                    return 1;
+            }
+        }
+        if (!gen_fp_expr_dst(inner, dst))
             return 0;
         asm_push(et_is_f32(et) ? OP_FNEG_S : OP_FNEG_D,
                  dst, dst, dst, 0);
@@ -458,6 +604,13 @@ int gen_fp_binop_dst(int node, int dst) {
     }
     int cet = common_etype(node_etype[lhs], node_etype[rhs]);
     int f32 = et_is_f32(cet);
+    if (k == NODE_ADD || k == NODE_SUB) {
+        int fr = try_gen_fp_fma_addsub(k, lhs, rhs, cet, dst);
+        if (fr < 0)
+            return 0;
+        if (fr > 0)
+            return 1;
+    }
     /* FP レジスタ割り付け変数の直接オペランド化 (段2):
      * callee-saved fs* をそのまま rs1/rs2 に使い、fmv/スタック退避を省く */
     int lfr = fp_var_reg(lhs, cet);
