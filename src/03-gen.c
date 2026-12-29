@@ -185,6 +185,16 @@ int OP_FNEG_S = 90;    /* fneg.s: 単精度符号反転 */
 int OP_FMV_S = 91;     /* fmv.s: 単精度レジスタ間コピー */
 int OP_FCVT_S_D = 92;  /* fcvt.s.d: double → float */
 int OP_FCVT_D_S = 93;  /* fcvt.d.s: float → double */
+/* 積和融合 (FMA、RISC-V Unprivileged ISA v20191213 §11.6 / §12.5、
+ * ARMv8-A ARM C7.2)。R4 形式の第3オペランド rs3 は asm_imm へ格納する */
+int OP_FMADD_S = 94;   /* fmadd.s:  +(rs1 * rs2) + rs3 */
+int OP_FMSUB_S = 95;   /* fmsub.s:  +(rs1 * rs2) - rs3 */
+int OP_FNMSUB_S = 96;  /* fnmsub.s: -(rs1 * rs2) + rs3 */
+int OP_FNMADD_S = 97;  /* fnmadd.s: -(rs1 * rs2) - rs3 */
+int OP_FMADD_D = 98;   /* fmadd.d:  +(rs1 * rs2) + rs3 */
+int OP_FMSUB_D = 99;   /* fmsub.d:  +(rs1 * rs2) - rs3 */
+int OP_FNMSUB_D = 100; /* fnmsub.d: -(rs1 * rs2) + rs3 */
+int OP_FNMADD_D = 101; /* fnmadd.d: -(rs1 * rs2) - rs3 */
 
 /* 命令表の上限は 24576 (v39 で 40960 → 49152、
  * v44 で → 57344、v45 で → 59392 と増量し、

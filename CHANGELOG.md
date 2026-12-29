@@ -77,6 +77,13 @@ float 段2: 単精度浮動小数点 (案B・完全単精度) と
     要素ロードオフセット畳み込み
   - あわせて `float*` / `double*` ポインタ引数・戻り値の
     スカラー誤変換バグを修正
+- float FMA 積和融合 (branch `opt/fma`):
+  - RV64FD (`fmadd`/`fmsub`/`fnmsub`/`fnmadd` の `.s`/`.d` 計 8 命令、
+    RISC-V Unprivileged ISA v20191213 §11.6/§12.5) および AArch64
+    (`FMADD`/`FMSUB`/`FNMSUB`/`FNMADD`、ARMv8-A ARM C7.2、符号定義差を吸収)
+    を `04-encode.c`・`04b-arm64.c`・`asari/asari.c` に追加
+  - `03b-genfp.c` で `c + a*b` / `a*b - c` / `c - a*b` / `-(a*b) - c` 等を
+    FMA へ融合 (`acc += vp[i] * dp[i]` を `flw; flw; fmadd.s` の 3 命令化)
 
 ## 0.2.0 (2026-12-26)
 

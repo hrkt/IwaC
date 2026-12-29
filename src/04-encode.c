@@ -516,6 +516,18 @@ static unsigned int encode_inst(int i) {
         return (0x21u << 25) | ((unsigned int)rs1 << 15) |
                ((unsigned int)rd << 7) | 0x53u;
     }
+    /* 積和融合 (R4 形式、RISC-V Unprivileged ISA v20191213 §11.6 / §12.5)。
+     * [ rs3(5) | fmt(2) | rs2(5) | rs1(5) | rm(3=0 RNE) | rd(5) | opcode(7) ]
+     * rs3 は asm_imm に格納、fmt は単精度 0 / 倍精度 1 */
+    if (op >= OP_FMADD_S && op <= OP_FNMADD_D) {
+        unsigned int fmt = op >= OP_FMADD_D ? 1u : 0u;
+        unsigned int opc = (op == OP_FMADD_S || op == OP_FMADD_D) ? 0x43u :
+                           (op == OP_FMSUB_S || op == OP_FMSUB_D) ? 0x47u :
+                           (op == OP_FNMSUB_S || op == OP_FNMSUB_D) ? 0x4Bu : 0x4Fu;
+        return ((unsigned int)(imm & 31) << 27) | (fmt << 25) |
+               ((unsigned int)rs2 << 20) | ((unsigned int)rs1 << 15) |
+               ((unsigned int)rd << 7) | opc;
+    }
     /* OP_WFI: 引数を取らない固定パターン */
     return 0x10500073u;
 }
@@ -888,6 +900,14 @@ static char *op_name(int op) {
     if (op == OP_FMV_S) return "fmv.s";
     if (op == OP_FCVT_S_D) return "fcvt.s.d";
     if (op == OP_FCVT_D_S) return "fcvt.d.s";
+    if (op == OP_FMADD_S) return "fmadd.s";
+    if (op == OP_FMSUB_S) return "fmsub.s";
+    if (op == OP_FNMSUB_S) return "fnmsub.s";
+    if (op == OP_FNMADD_S) return "fnmadd.s";
+    if (op == OP_FMADD_D) return "fmadd.d";
+    if (op == OP_FMSUB_D) return "fmsub.d";
+    if (op == OP_FNMSUB_D) return "fnmsub.d";
+    if (op == OP_FNMADD_D) return "fnmadd.d";
     if (op == OP_CSRS) return "csrs";
     if (op == OP_BLT) return "blt";
     if (op == OP_BGE) return "bge";
