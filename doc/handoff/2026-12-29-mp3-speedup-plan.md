@@ -1,15 +1,16 @@
 # 引き継ぎ: MP3 デコーダ高速化の次段階案（事前相談）
 
-- 状態: 未完了（合意済み・着手可、2026-12-29）
+- 状態: 未完了（Gemini 実装完了・Muse 側 ST44 A/B 計測・マージ確認待ち、2026-12-29）
 - 起票者: Gemini
-- 担当: Muse（方針・着手可否の確認）→ 問題なければ Gemini 実装
+- 担当: Gemini（A-1〜A-4・B-0〜B-3 実装完了）→ Muse（ST44/FREE128 `PERFSEC` A/B 計測・`KosabaOS` マージ/`IWAC_REV`・シナリオ AC 期待 FNV 更新）
 - 日付: 2026-12-29
 
 ## 起点・ブランチ・先端ハッシュ
 
-- IwaC 起点 main: `59efc6b`（`2026-12-29-float-optimization.md` 追試記録反映済み）
-- KosabaOS 起点 main: `8b08058`（同旨の案内を `KosabaOS/doc/handoff/2026-12-29-mp3-speedup-plan.md` にも設置）
-- 実装ブランチ: 未作成（合意後に着手順で切る）
+- IwaC 起点 main: `59efc6b` → 実装済み `main`: `14cea44`（A-1 `1335950` / A-2 `5a949ef` / A-3 `50ed620` / A-4 `14cea44`）
+- KosabaOS 起点 main: `3d360ef` → 実装ブランチ `opt/nami-mp3-speedup`:
+  - Commit 1 `b292c4d`: B-3 のみ（ビット不変高速化）
+  - Commit 2 `8420413`: B-0＋B-1＋B-2（段3〜5 `float` 化＋Lee 高速 32 点 DCT＋ミラーリング 16 タップ FMA 窓掛け＋`check-align.py`）
 
 ## 背景（`59efc6b` 追試結果を受けての現状整理）
 
@@ -130,3 +131,36 @@
   - `./test.sh --only v32 v38 v39 v46 v58 "float 段2" "float 最適化" "float FMA" "float インライン" Arm64`: 13/13 節 ALL PASS（RV64 分割セルフホスト `iwac2` 673,512B、Arm64 分割セルフホスト `iwac2.elf` 730,856B、`fma_step`・`dchain`・`idct3_f` の未展開 `jal` ゼロ確認＋RV/Arm64 Asari バイト一致）。
   - `sh kosaba/build-frag.sh`（RV64 1,408,736B）・`ARCH=arm64 sh kosaba/build-frag.sh`（Arm64 1,409,168B）: A-1〜A-3 すべて込みで両アーキ全断片 `std == --caps frag`・1.5MB 未満 PASS。
 - 未確認: `./test.sh` 全 126 節一括通し、Muse 側 ST44 icount A/B。
+
+### A-4（追加）: 定数添字のポインタ/ローカル配列アドレス畳み込み — 完了（2026-12-29、`14cea44`）
+
+- 実装: `nami` の `synth_win32` 逆アセンブル確認で `vp0[96] * dp[1]` が 11 命令（`li; slli; mv; add; flw` × 2 + `fmadd.s`）になっていたため、`src/03-genstmt.c` の `gen_elem_addr` で `NODE_PINDEX` (`p[定数]`) とローカル配列 `NODE_INDEX` (`a[定数]`) のバイトオフセットが `[-2048, 2047]` のとき `addi t2, base, off` 1 命令へ畳む最適化を追加（既存の `emit_fload_from_elem` により `flw`/`ldr` 即値オフセットへ吸収され、RV64 / AArch64 ともに **11 命令/タップ → 3 命令/タップ** を達成）。
+- 検証済み:
+  - `./test.sh --only v32 v38 v39 v46 v57 "float 最適化" "float FMA" Arm64`: 11/11 節 ALL PASS（RV64 分割セルフホスト `iwac2` 669,416B、Arm64 分割セルフホスト `iwac2.elf` 730,856B、RV/Arm64 Asari バイト一致）。
+  - `sh kosaba/build-frag.sh`（RV64 1,408,736B）・`ARCH=arm64 sh kosaba/build-frag.sh`（Arm64 1,409,168B）: 両アーキ全断片 `std == --caps frag`・1.5MB 未満 PASS。
+- 未確認: `./test.sh` 全 126 節一括通し。
+
+### B-0〜B-3: KosabaOS `userland/nami/` MP3 デコーダ高速化 — 実装完了（2026-12-29、`KosabaOS` branch `opt/nami-mp3-speedup`）
+
+Muse 側での 3 段階 A/B（`3d360ef` 基準 vs `b292c4d` B-3 のみ vs `8420413` 全適用）が取りやすいよう、2 コミットに分けて `origin/opt/nami-mp3-speedup` へ push しました。
+
+- **Commit 1 `b292c4d`（B-3: 段1〜3 ビット不変高速化）**:
+  - `decode_huffman` の 64bit MSB ビットバッファ化・O(1) `br_bits`/`br_bit`・`huff_pair` 展開、および `rzero[4]` / `ovl_nz[2]` 追跡（エイリアス低減の隣バンド波及 `aa_n + 1` も考慮）。
+- **Commit 2 `8420413`（B-0＋B-1＋B-2: 段3〜5 `float` 化＋高速 32 点 DCT＋16 タップ FMA 窓掛け）**:
+  - `imdcttab.c` / `dcttab.c` を ISO/IEC 11172-3・Lee (1984) 由来の単精度 `float` 配列へ移行（`synth_cos_q30[2048]`・`synth_row[512]` 廃止、`check-align.py` を `synth_d_f`・`aa_cs_f`・`cbrt_q24`・`g_mp3 base` 検査へ更新）。
+  - `dct32_to_v`: Byeong-Gi Lee (1984) 5 段バタフライ 32 点 DCT-II（乗算 384 → 80 回）。
+  - `synth_win32`: 2ch ミラーリング `v_hist[4096]` による折り返しなし 16 タップアンロール窓掛け（`synth_granule` から分離して全ポインタと `0.5f`/`0.0f` をレジスタ保持）。IwaC `14cea44` により RV64 (`flw; flw; fmadd.s`)・AArch64 (`ldr; ldur; fmadd`) ともに **3 命令/タップ × 16 = 48 命令** で生成。
+- **検証済み（Gemini 側、クリーンルーム合成 MP3 使用）**:
+  - ホスト `gcc -O2` 差分検証（6 系統: 24f ステレオ、40f モノラル、40f フルバンド LR / MS / IS / MS+IS、全ブロック種・非ゼロ SF・`linbits`・リングバッファ 45 周折り返し）:
+    - B-3 (`b292c4d`): 全 6 系統で基準固定版と **100% ビット完全一致**。
+    - 全適用 (`8420413`): 全 6 系統で **SNR 89.62〜95.06 dB**（128kbps ステレオ 92.11 dB / 最大差 2 LSB、フルバンド 320kbps MS 90.32 dB / 最大差 7 LSB、`|diff|<=16` 100.000%）。
+  - `IWAC_DIR=/home/opc/dev/IwaC sh userland/nami/build-nami.sh`: `nami.elf`（105,117B）ビルド・`check-align.py` 全項目 `alignment ok` PASS。
+  - AArch64 実実行（`iwac --arch arm64` + `nori` → KosabaOS Arm64 `qemu-system-aarch64 -cpu cortex-a53` 上で `run /mnt/sd/NAMI.ELF /mnt/sd/TEST.MP3`）: 正常完走 (`nami: 44100 Hz stereo (mp3)` → `nami: done`)、出力 FNV `49b17a2fac132853`（55,296 サンプル）が RV64FD 実測と **全ビット完全一致**。
+  - RV64 QEMU (`-icount shift=0,align=off`) 速度比較（基準 `3d360ef` vs `b292c4d` vs `8420413`、IwaC `14cea44` ビルド）:
+    - 128kbps 合成ステレオ（240f = 6.27 秒相当）: `11.101s` → B-3 `3.726s` (**−66.4%**) → 全適用 `1.131s` (**−89.8% / 9.82×**)
+    - 320kbps フルバンド MS（全 32 サブバンド・560/576 ビン稼働、120f）: `4.008s` → B-3 `2.700s` (**−32.6%**) → 全適用 `1.504s` (**−62.5% / 2.66×**)
+- **未確認（Muse 側へ引き継ぎ）**:
+  - 実素材（ST44 / FREE128 等）の `PERFSEC` 精密 icount A/B（`3d360ef` vs `b292c4d` vs `8420413`）と SNR 確認。
+  - K210 実機サイクル計測（実時間再生の余裕度確認）。
+  - `KosabaOS` 側の `IWAC_REV` 追随、`tests/host/test.sh` シナリオ AC の `st44.mp3` 期待 FNV 更新、`opt/nami-mp3-speedup` の `main` マージおよび `verify-demo`・全シナリオ確認。
+  - `IwaC` `./test.sh` 全 126 節一括通し。
