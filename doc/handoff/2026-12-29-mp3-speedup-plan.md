@@ -111,3 +111,14 @@
   - `sh kosaba/build-frag.sh`（RV64 1,408,208B）・`ARCH=arm64 sh kosaba/build-frag.sh`（Arm64 1,408,624B）: 両アーキ全断片で `std == --caps frag`・1.5MB 未満 PASS。
   - `riscv64-linux-gnu-objdump` / `aarch64-none-elf-objdump` 逆アセンブル照合＋KosabaOS Arm64 (`qemu-system-aarch64` Cortex-A53) 上で全 8 命令・単一丸めテスト `FMA.ELF` 実実行 `OK` を確認。
 - 未確認: `./test.sh` 全 125 節一括通し、Muse 側 `float-synth/` の ST44 icount A/B。
+
+### A-2: 帰納変数の除去の拡張 — 完了（2026-12-29、branch `opt/indelim-ext`）
+
+- 実装: `src/03c-regplan.c`・`src/03-gen.c`・`src/03-genstmt.c`・`src/iwac.h` で、`doc/induction-elim.md` の既存実装を拡張:
+  - `NODE_FOR` と `i++`/`++i` (`NODE_PREINC`/`NODE_POSTINC`)・`i--`/`--i` に対応。
+  - `ie_ptr_covers` で歩くポインタ被覆を厳密照合し、終了判定変数自身が歩くポインタの添字でもある形（`for (int i = 0; i < n; i++) acc += v[i] * d[i];` 等）と同一ポインタの読み書き両用を解禁。
+  - 2 べき定数歩幅 (`1/2/4/8`) のカウントダウンに対応（`xform_cd_adj` 上位ビット格納で配列追加なし）。
+  - ループ外生存解析（`ie_needs_restore`）を追加し、死んでいる帰納変数の出口復元コード（`mul` 等）を 0 命令化。あわせて `loop_cd_exit` で `gen_store_var` の 32bit 正規化が `REG_T1`（回数）を上書きしていた既存バグを `REG_T3` 退避で修正。`03-gen.c` 命令上限余裕確保のため `loop_cd_*` 生成関数を `03-genstmt.c` へ移動。
+- 結果: `dot_for`（`acc += v[i] * d[i]`）のループ本体が **8 命令/周**（`blez; flw; flw; fmadd.s; addi×3; j`、出口復元 0 命令）に到達。
+- 検証済み: `./test.sh --only v32 v38 v39 v56 v57 v59 v62 "帰納変数" "float FMA" Arm64` 13/13 節 ALL PASS（RV64 分割セルフホスト `iwac2` 669,416B、Arm64 分割セルフホスト `iwac2.elf` 730,856B、Asari バイト一致）。
+- 未確認: `build-frag.sh`（A-3 完了時に一括確認）、`./test.sh` 全 125 節一括通し、ST44 icount A/B。

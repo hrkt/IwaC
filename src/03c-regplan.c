@@ -954,6 +954,7 @@ int xform_el_loop[512];
 int xform_el_node[512];
 int xform_el_var[512];
 int xform_el_step[512];
+char xform_el_rest[512];
 int xform_nel;
 
 static int ie_var;
@@ -962,6 +963,81 @@ static int ie_index_reads;
 static int ie_bad;
 static int ie_upd;
 static int ie_step;
+
+/* アクセスノード node (INDEX/PINDEX/INDEX_STORE/MELEM) の添字が、
+ * 現ループで計画済みの歩くポインタ (st_p[]) に覆われているか判定する。
+ * 1 = 添字全体が置換済み、2 = mode 2 で v 項のみ置換 (*out_rem を別途走査)、
+ * 0 = 未置換 (自前判断: 覆われていない読みを見落とさないため厳密照合) */
+static int ie_ptr_covers(int node, int v, int *out_rem) {
+    int k = node_kind[node];
+    int akind = -1;
+    int abase = -1;
+    int amem = -1;
+    int aidx = -1;
+    int aesz = 0;
+    if (k == NODE_MELEM) {
+        int b = node_lhs[node];
+        if (node_kind[b] == NODE_MEMBER &&
+            node_rhs[b] == 1 &&
+            node_kind[node_lhs[b]] == NODE_VAR) {
+            akind = 4;
+            abase = node_val[node_lhs[b]];
+            amem = node_val[node];
+            aidx = node_rhs[node];
+            aesz = member_elem_size(node_val[node]);
+        }
+    } else if (k == NODE_PINDEX) {
+        akind = 1;
+        abase = node_val[node];
+        aidx = node_rhs[node];
+        aesz = elem_esize(node);
+    } else if (k == NODE_INDEX || k == NODE_INDEX_STORE) {
+        if (arr_cols[node_val[node]] == 0) {
+            akind = 0;
+            abase = node_val[node];
+            aidx = (k == NODE_INDEX) ? node_rhs[node]
+                                     : node_lhs[node];
+            aesz = elem_esize(node);
+        }
+    }
+    if (akind < 0)
+        return 0;
+    for (int j = 0; j < st_np; j++) {
+        if (st_pind[j] != v || st_pkind[j] != akind ||
+            st_pbase[j] != abase || st_pmem[j] != amem ||
+            st_pesz[j] != aesz)
+            continue;
+        if (st_pmode[j] == 0) {
+            int saved_sv = scan_var;
+            int off = 0;
+            scan_var = v;
+            int ok = scan_index_form(aidx, &off);
+            scan_var = saved_sv;
+            if (ok && off >= -262143 && off <= 262143) {
+                int boff = off * aesz;
+                if (boff >= -2048 && boff <= 2047)
+                    return 1;
+            }
+            continue;
+        }
+        int coef = 0;
+        int rem = -1;
+        if (!affine_decomp(aidx, v, &coef, &rem))
+            continue;
+        if (coef != st_pcoef[j])
+            continue;
+        if (st_pmode[j] == 1) {
+            if (node_equal(aidx, st_prem[j]))
+                return 1;
+        } else {
+            if (node_equal(rem, st_prem[j])) {
+                *out_rem = rem;
+                return 2;
+            }
+        }
+    }
+    return 0;
+}
 
 static void ie_walk(int node, int in_index, int top) {
     if (node <= 0)
@@ -1004,18 +1080,24 @@ static void ie_walk(int node, int in_index, int top) {
     }
     if ((k == NODE_PREINC || k == NODE_POSTINC ||
          k == NODE_PREDEC || k == NODE_POSTDEC) &&
-        node_val[node] == ie_var)
-        ie_bad = 1;
+        node_val[node] == ie_var) {
+        if (top && ie_upd < 0) {
+            ie_upd = node;
+            ie_step = (k == NODE_PREINC || k == NODE_POSTINC)
+                      ? 1 : -1;
+        } else {
+            ie_bad = 1;
+        }
+        ie_walk(node_next[node], in_index, top);
+        return;
+    }
     if (k == NODE_ADDR &&
         node_kind[node_lhs[node]] == NODE_VAR &&
         node_val[node_lhs[node]] == ie_var)
         ie_bad = 1;
-    /* 子の辿り方は loop_scan と同じ規則にする
-     * (使わない欄の 0 を辿らない。else 節や for の
-     * ステップは node_val にある)。添字として
-     * 読んでよいのは INDEX / PINDEX の rhs、
-     * MELEM の rhs、INDEX_STORE の lhs だけ
-     * (INDEX_STORE の rhs は書く値) */
+    /* 子の辿り方は loop_scan と同じ規則にする。
+     * INDEX/PINDEX/INDEX_STORE/MELEM は歩くポインタに
+     * 完全に覆われている場合だけ添字走査を省く */
     if (k == NODE_NUM || k == NODE_VAR ||
         k == NODE_STR || k == NODE_ARRAY ||
         k == NODE_FADDR || k == NODE_NUMFP ||
@@ -1028,15 +1110,39 @@ static void ie_walk(int node, int in_index, int top) {
         k == NODE_LABEL || k == NODE_ARR_INIT) {
         /* 葉と宣言: 子は無い */
     } else if (k == NODE_INDEX || k == NODE_PINDEX) {
-        ie_walk(node_rhs[node], 1, 0);
+        int rem = -1;
+        int cov = ie_ptr_covers(node, ie_var, &rem);
+        if (cov == 1)
+            ie_index_reads = ie_index_reads + 1;
+        else if (cov == 2) {
+            ie_index_reads = ie_index_reads + 1;
+            ie_walk(rem, 0, 0);
+        } else
+            ie_walk(node_rhs[node], 0, 0);
     } else if (k == NODE_INDEX_STORE) {
-        ie_walk(node_lhs[node], 1, 0);
-        ie_walk(node_rhs[node], in_index, 0);
+        int rem = -1;
+        int cov = ie_ptr_covers(node, ie_var, &rem);
+        if (cov == 1)
+            ie_index_reads = ie_index_reads + 1;
+        else if (cov == 2) {
+            ie_index_reads = ie_index_reads + 1;
+            ie_walk(rem, 0, 0);
+        } else
+            ie_walk(node_lhs[node], 0, 0);
+        ie_walk(node_rhs[node], 0, 0);
     } else if (k == NODE_MELEM) {
-        ie_walk(node_lhs[node], in_index, 0);
-        ie_walk(node_rhs[node], 1, 0);
+        ie_walk(node_lhs[node], 0, 0);
+        int rem = -1;
+        int cov = ie_ptr_covers(node, ie_var, &rem);
+        if (cov == 1)
+            ie_index_reads = ie_index_reads + 1;
+        else if (cov == 2) {
+            ie_index_reads = ie_index_reads + 1;
+            ie_walk(rem, 0, 0);
+        } else
+            ie_walk(node_rhs[node], 0, 0);
     } else if (k == NODE_ROWADDR) {
-        ie_walk(node_rhs[node], in_index, 0);
+        ie_walk(node_rhs[node], 0, 0);
     } else if (k == NODE_DEREF || k == NODE_ASSIGN ||
                k == NODE_PUTC || k == NODE_CALL ||
                k == NODE_NOT || k == NODE_NEG ||
@@ -1045,45 +1151,144 @@ static void ie_walk(int node, int in_index, int top) {
                k == NODE_BITNOT || k == NODE_SYSCALL3 ||
                k == NODE_CAST || k == NODE_MEMBER ||
                k == NODE_CASE) {
-        ie_walk(node_lhs[node], in_index, 0);
+        ie_walk(node_lhs[node], 0, 0);
     } else if (k == NODE_FORSTEP) {
-        ie_walk(node_val[node], in_index, 0);
+        ie_walk(node_val[node], 0, top);
     } else if (k == NODE_IF || k == NODE_FOR ||
                k == NODE_COND) {
-        ie_walk(node_lhs[node], in_index, 0);
-        ie_walk(node_rhs[node], in_index, 0);
-        ie_walk(node_val[node], in_index, 0);
+        ie_walk(node_lhs[node], 0, 0);
+        ie_walk(node_rhs[node], 0, 0);
+        ie_walk(node_val[node], 0, 0);
     } else {
-        ie_walk(node_lhs[node], in_index, 0);
-        ie_walk(node_rhs[node], in_index, 0);
+        ie_walk(node_lhs[node], 0, 0);
+        ie_walk(node_rhs[node], 0, 0);
     }
     ie_walk(node_next[node], in_index, top);
 }
 
+/* skip_loop の外側で変数 target_var が読まれる (または & 取得される) か調べる。
+ * 読まれなければ 0 (出口復元不要の候補) */
+static int ie_out_var;
+static int ie_out_skip;
+static int ie_out_used;
+
+static void ie_walk_outside(int n) {
+    if (n <= 0 || ie_out_used)
+        return;
+    if (n == ie_out_skip) {
+        ie_walk_outside(node_next[n]);
+        return;
+    }
+    int k = node_kind[n];
+    if ((k == NODE_VAR || k == NODE_PINDEX ||
+         k == NODE_PREINC || k == NODE_POSTINC ||
+         k == NODE_PREDEC || k == NODE_POSTDEC ||
+         k == NODE_VA_START || k == NODE_VA_ARG) &&
+        node_val[n] == ie_out_var) {
+        ie_out_used = 1;
+        return;
+    }
+    if (k == NODE_ADDR && node_lhs[n] > 0 &&
+        node_kind[node_lhs[n]] == NODE_VAR &&
+        node_val[node_lhs[n]] == ie_out_var) {
+        ie_out_used = 1;
+        return;
+    }
+    if (k == NODE_NUM || k == NODE_VAR ||
+        k == NODE_STR || k == NODE_ARRAY ||
+        k == NODE_FADDR || k == NODE_NUMFP ||
+        k == NODE_BREAK || k == NODE_CONTINUE ||
+        k == NODE_DECL || k == NODE_VDECL ||
+        k == NODE_PREINC || k == NODE_POSTINC ||
+        k == NODE_PREDEC || k == NODE_POSTDEC ||
+        k == NODE_VA_START || k == NODE_VA_ARG ||
+        k == NODE_VA_END || k == NODE_GOTO ||
+        k == NODE_LABEL || k == NODE_ARR_INIT) {
+        /* 子なし */
+    } else if (k == NODE_INDEX || k == NODE_PINDEX ||
+               k == NODE_ROWADDR) {
+        ie_walk_outside(node_rhs[n]);
+    } else if (k == NODE_DEREF || k == NODE_ASSIGN ||
+               k == NODE_PUTC || k == NODE_CALL ||
+               k == NODE_NOT || k == NODE_NEG ||
+               k == NODE_RETURN || k == NODE_ADDR ||
+               k == NODE_EPRE || k == NODE_EPOST ||
+               k == NODE_BITNOT || k == NODE_SYSCALL3 ||
+               k == NODE_CAST || k == NODE_MEMBER ||
+               k == NODE_CASE) {
+        ie_walk_outside(node_lhs[n]);
+    } else if (k == NODE_FORSTEP) {
+        ie_walk_outside(node_val[n]);
+    } else if (k == NODE_IF || k == NODE_FOR ||
+               k == NODE_COND) {
+        ie_walk_outside(node_lhs[n]);
+        ie_walk_outside(node_rhs[n]);
+        ie_walk_outside(node_val[n]);
+    } else if (k == NODE_SWITCH) {
+        ie_walk_outside(node_lhs[n]);
+        ie_walk_outside(node_rhs[n]);
+    } else {
+        ie_walk_outside(node_lhs[n]);
+        ie_walk_outside(node_rhs[n]);
+    }
+    ie_walk_outside(node_next[n]);
+}
+
+/* for ループの初期化部 (node_val[loop]) が変数 v へ無条件代入するか */
+static int ie_for_inits_var(int loop, int v) {
+    if (node_kind[loop] != NODE_FOR)
+        return 0;
+    for (int s = node_val[loop]; s > 0; s = node_next[s]) {
+        if (node_kind[s] == NODE_ASSIGN && node_val[s] == v)
+            return 1;
+    }
+    return 0;
+}
+
+static int ie_needs_restore(int loop, int v, int in_outer_loop) {
+    ie_out_var = v;
+    ie_out_skip = loop;
+    ie_out_used = 0;
+    ie_walk_outside(func_body[plan_f]);
+    if (ie_out_used)
+        return 1;
+    if (in_outer_loop && !ie_for_inits_var(loop, v))
+        return 1;
+    return 0;
+}
+
 /* ループのカウントダウン化と更新除去を計画する。
- * 席が要るのはカウントダウンの1本だけなので、
+ * while と for、i++ / ++i、歩くポインタで覆われた
+ * 終了判定変数、2 べき歩幅 (1/2/4/8) に対応する。
+ * 席が要るのはカウントダウンの 1 本だけなので、
  * 追加で要る席の数を返す */
-static int loop_plan_indelim(int node) {
-    if (node_kind[node] != NODE_WHILE)
+static int loop_plan_indelim(int node, int in_outer_loop) {
+    if (node_kind[node] != NODE_WHILE &&
+        node_kind[node] != NODE_FOR)
         return 0;
     if (xform_ncd >= 256)
         return 0;
     int cond = node_lhs[node];
+    if (cond <= 0)
+        return 0;
     int ck = node_kind[cond];
     if (ck != NODE_LT && ck != NODE_LE)
         return 0;
     if (node_kind[node_lhs[cond]] != NODE_VAR)
         return 0;
     int v = node_val[node_lhs[cond]];
+    if (var_value_etype(v) & 16)
+        return 0;  /* 符号なしは signed bge と意味が異なる */
     int bound = node_rhs[cond];
     if (node_kind[bound] != NODE_NUM &&
         node_kind[bound] != NODE_VAR)
         return 0;
     if (node_kind[bound] == NODE_VAR) {
-        if (var_addrtaken[node_val[bound]])
+        int bv = node_val[bound];
+        if (var_addrtaken[bv] || (var_value_etype(bv) & 16))
             return 0;
         for (int i = 0; i < plan_nmodvars; i++) {
-            if (plan_modvars[i] == node_val[bound])
+            if (plan_modvars[i] == bv)
                 return 0;
         }
     }
@@ -1096,18 +1301,21 @@ static int loop_plan_indelim(int node) {
     ie_upd = -1;
     ie_step = 0;
     ie_walk(node_rhs[node], 0, 1);
-    if (ie_bad || ie_reads != 0 ||
-        ie_index_reads != 0 || ie_upd < 0 ||
-        ie_step != 1)
+    int sh = -1;
+    if (ie_step == 1) sh = 0;
+    else if (ie_step == 2) sh = 1;
+    else if (ie_step == 4) sh = 2;
+    else if (ie_step == 8) sh = 3;
+    if (ie_bad || ie_reads != 0 || ie_upd < 0 || sh < 0)
         return 0;
-    /* 終了判定変数は凍結されるので、添字としての
-     * 読みもあってはならない (2026-12-14、
-     * PERFSEC A/B の FNV 変化の真因) */
     int ci = xform_ncd;
     xform_cd_loop[ci] = node;
     xform_cd_var[ci] = v;
     xform_cd_bound[ci] = bound;
-    xform_cd_adj[ci] = (ck == NODE_LE) ? 1 : 0;
+    /* bit0: LE 補正 (+1)、bit1..2: 歩幅のシフト量 (0..3)、bit4: 出口復元要否 */
+    int v_rest = ie_needs_restore(node, v, in_outer_loop);
+    xform_cd_adj[ci] = (v_rest ? 16 : 0) | (sh << 1) |
+                       ((ck == NODE_LE) ? 1 : 0);
     xform_cd_slot[ci] = -1;
     xform_cd_upd[ci] = ie_upd;
     xform_ncd = xform_ncd + 1;
@@ -1131,26 +1339,20 @@ static int loop_plan_indelim(int node) {
         ie_upd = -1;
         ie_step = 0;
         ie_walk(node_rhs[node], 0, 1);
-        /* 添字読みが歩くポインタの本数より多い場合、
-         * 覆われていないアクセスがある疑いがある
-         * (席不足で落とされた形など)。凍結した
-         * 変数を読む形になるので対象外にする */
-        int nent = 0;
-        for (int e2 = 0; e2 < st_np; e2++) {
-            if (st_pind[e2] == u)
-                nent = nent + 1;
-        }
-        if (ie_bad || ie_reads != 0 || ie_upd < 0 ||
-            ie_index_reads > nent)
+        if (ie_bad || ie_reads != 0 || ie_upd < 0)
             continue;
         xform_el_loop[xform_nel] = node;
         xform_el_node[xform_nel] = ie_upd;
         xform_el_var[xform_nel] = u;
         xform_el_step[xform_nel] = ie_step;
+        xform_el_rest[xform_nel] =
+            (char)ie_needs_restore(node, u, in_outer_loop);
         xform_nel = xform_nel + 1;
     }
     return 1;
 }
+
+static int plan_ldepth;
 
 static void loop_plan_visit(int head, int enclosing,
                             int lent_mask) {
@@ -1174,7 +1376,7 @@ static void loop_plan_visit(int head, int enclosing,
             int cd_mark = xform_ncd;
             int el_mark = xform_nel;
             int cd = plan_survey ? 0 :
-                     loop_plan_indelim(s);
+                     loop_plan_indelim(s, plan_ldepth > 0);
             int ntot = np + nb + cd;
             int add_tail = 0;
             int add_mask = 0;
@@ -1354,9 +1556,11 @@ static void loop_plan_visit(int head, int enclosing,
                 xform_ncd = cd_mark;
                 xform_nel = el_mark;
             }
+            plan_ldepth = plan_ldepth + 1;
             loop_plan_visit(node_rhs[s],
                             enclosing + add_tail,
                             lent_mask | add_mask);
+            plan_ldepth = plan_ldepth - 1;
         }
     }
 }

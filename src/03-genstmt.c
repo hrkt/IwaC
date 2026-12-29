@@ -646,6 +646,122 @@ int gen_cassign(int node) {
     return 1;
 }
 
+/* 帰納変数の除去の生成側 (設計は doc/induction-elim.md)。
+ * 03-gen の断片命令上限の余裕を守るためここへ置く */
+static int cd_find(int node) {
+    for (int i = 0; i < xform_ncd; i++) {
+        if (xform_cd_loop[i] == node &&
+            xform_cd_slot[i] >= 0)
+            return i;
+    }
+    return -1;
+}
+
+int loop_cd_reg(int node) {
+    int ci = cd_find(node);
+    if (ci < 0)
+        return -1;
+    return saved_reg_no(xform_cd_slot[ci]);
+}
+
+/* カウントダウンの初期化。loop_xform_begin から呼ばれる */
+void loop_cd_begin(int node) {
+    int ci = cd_find(node);
+    if (ci < 0)
+        return;
+    int reg = saved_reg_no(xform_cd_slot[ci]);
+    int bound = xform_cd_bound[ci];
+    if (node_kind[bound] == NODE_NUM)
+        gen_load_const(REG_T1, node_val[bound]);
+    else
+        gen_load_var(REG_T1, node_val[bound]);
+    gen_load_var(REG_T2, xform_cd_var[ci]);
+    asm_push(OP_SUB, reg, REG_T1, REG_T2, 0);
+    int adj = xform_cd_adj[ci] & 1;
+    int sh = (xform_cd_adj[ci] >> 1) & 7;
+    if (sh > 0)
+        adj = adj + ((1 << sh) - 1);
+    if (adj != 0)
+        asm_push(OP_ADDI, reg, reg, 0, adj);
+    if (sh > 0)
+        asm_push(OP_SRAI, reg, reg, 0, sh);
+}
+
+/* 更新文の差し替え。処理したら 1 */
+int loop_indelim_update(int node) {
+    for (int i = 0; i < xform_ncd; i++) {
+        if (xform_cd_upd[i] == node &&
+            xform_cd_slot[i] >= 0) {
+            int reg = saved_reg_no(xform_cd_slot[i]);
+            asm_push(OP_ADDI, reg, reg, 0, -1);
+            loop_xform_on_mod(node);
+            return 1;
+        }
+    }
+    for (int i = 0; i < xform_nel; i++) {
+        if (xform_el_node[i] == node) {
+            loop_xform_on_mod(node);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 出口での復元: ループ後にも生存している変数だけ最終値へ戻す。
+ * どれも死んでいれば 0 命令で終わる */
+void loop_cd_exit(int node) {
+    int ci = cd_find(node);
+    if (ci < 0)
+        return;
+    int cd_rest = (xform_cd_adj[ci] & 16) != 0;
+    int any_el = 0;
+    for (int i = 0; i < xform_nel; i++) {
+        if (xform_el_loop[i] == node && xform_el_rest[i])
+            any_el = 1;
+    }
+    if (!cd_rest && !any_el)
+        return;
+    int bound = xform_cd_bound[ci];
+    if (node_kind[bound] == NODE_NUM)
+        gen_load_const(REG_T1, node_val[bound]);
+    else
+        gen_load_var(REG_T1, node_val[bound]);
+    int adj = xform_cd_adj[ci] & 1;
+    int sh = (xform_cd_adj[ci] >> 1) & 7;
+    if (sh > 0)
+        adj = adj + ((1 << sh) - 1);
+    if (adj != 0)
+        asm_push(OP_ADDI, REG_T1, REG_T1, 0, adj);
+    gen_load_var(REG_T2, xform_cd_var[ci]);
+    asm_push(OP_SUB, REG_T1, REG_T1, REG_T2, 0);
+    if (sh > 0)
+        asm_push(OP_SRAI, REG_T1, REG_T1, 0, sh);
+    int skip = emit_branch(OP_BGE, REG_ZERO, REG_T1);
+    asm_push(OP_ADDI, REG_T3, REG_T1, 0, 0);
+    if (cd_rest) {
+        if (sh > 0) {
+            asm_push(OP_SLLI, REG_A0, REG_T3, 0, sh);
+            gen_load_var(REG_T2, xform_cd_var[ci]);
+            asm_push(OP_ADD, REG_T2, REG_T2, REG_A0, 0);
+        } else {
+            gen_load_var(REG_T2, xform_cd_var[ci]);
+            asm_push(OP_ADD, REG_T2, REG_T2, REG_T3, 0);
+        }
+        gen_store_var(xform_cd_var[ci], REG_T2, 8);
+    }
+    for (int i = 0; i < xform_nel; i++) {
+        if (xform_el_loop[i] != node || !xform_el_rest[i])
+            continue;
+        gen_load_const(REG_A0, xform_el_step[i]);
+        asm_push(OP_MUL, REG_A0, REG_T3, REG_A0, 0);
+        gen_load_var(REG_T2, xform_el_var[i]);
+        asm_push(OP_ADD, REG_T2, REG_T2, REG_A0, 0);
+        gen_store_var(xform_el_var[i], REG_T2, 8);
+    }
+    if (skip < cap_insts)
+        asm_imm[skip] = nasm;
+}
+
 int gen_stmt(int node) {
     int kind = node_kind[node];
     if (kind == NODE_PREINC || kind == NODE_POSTINC ||
@@ -658,6 +774,9 @@ int gen_stmt(int node) {
         if (kind != NODE_EPRE && kind != NODE_EPOST &&
             !check_const_var(node_val[node]))
             return 0;
+        if (kind != NODE_EPRE && kind != NODE_EPOST &&
+            loop_indelim_update(node))
+            return 1;
         return gen_expr(node);
     }
     if (kind == NODE_CAST || kind == NODE_CASSIGN ||
@@ -1147,7 +1266,12 @@ int gen_stmt(int node) {
         int xmark = loop_xform_begin(node);
         int l_cond = nasm;
         int c_head = -1;
-        if (!gen_cond_branch(node_lhs[node], &c_head, 0))
+        int cdreg = loop_cd_reg(node);
+        if (cdreg >= 0) {
+            emit_patch_branch(OP_BGE, REG_ZERO, cdreg,
+                              &c_head);
+        } else if (!gen_cond_branch(node_lhs[node],
+                                     &c_head, 0))
             return 0;
         if (loop_depth >= 32) {
             errmsg = "ループの入れ子が深すぎます";
@@ -1183,6 +1307,7 @@ int gen_stmt(int node) {
         int l_end = (lend >= 0) ? lend : nasm;
         apply_patches(c_head, l_end);
         apply_patches(loop_break_head[loop_depth], l_end);
+        loop_cd_exit(node);
         ctrl_depth--;
         loop_depth--;
         loop_xform_end(xmark);
