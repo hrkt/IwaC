@@ -471,9 +471,30 @@ int gen_elem_addr(int node) {
         return 1;
     }
     if (k == NODE_PINDEX) {
+        /* 定数添字かつオフセットが即値範囲に収まるときは
+         * addi 1 命令へ畳む (FP 読み側 emit_fload_from_elem で
+         * flw/fld の即値オフセットに吸収される。自前判断) */
+        int r = node_rhs[node];
+        if (node_kind[r] == NODE_NUM) {
+            int iv = node_val[r];
+            int esz = elem_esize(node);
+            if (iv >= 0 && iv <= 2047 && esz > 0 && esz <= 2047 &&
+                iv * esz <= 2047) {
+                int off = iv * esz;
+                int v = node_val[node];
+                if (var_owner[v] >= 0 && var_reg[v] != 0) {
+                    asm_push(OP_ADDI, REG_T2, var_reg[v], 0, off);
+                    return 1;
+                }
+                gen_load_var(REG_T2, v);
+                if (off != 0)
+                    asm_push(OP_ADDI, REG_T2, REG_T2, 0, off);
+                return 1;
+            }
+        }
         /* ポインタの値 (住所) は t2 へ。添字を先に t1 で
          * 計算する (変数の読みが t2 を使うため) */
-        if (!gen_expr(node_rhs[node]))
+        if (!gen_expr(r))
             return 0;
         emit_scale(elem_esize(node));
         gen_load_var(REG_T2, node_val[node]);
@@ -485,10 +506,24 @@ int gen_elem_addr(int node) {
     {
         int idx = (k == NODE_INDEX) ? node_rhs[node]
                                     : node_lhs[node];
+        int a = node_val[node];
+        if (node_kind[idx] == NODE_NUM && arr_owner[a] >= 0) {
+            int iv = node_val[idx];
+            int esz = elem_esize(node);
+            if (iv >= 0 && iv <= 2047 && esz > 0 && esz <= 2047 &&
+                iv * esz <= 2047) {
+                int off = func_nlocals[arr_owner[a]] * 8 + arr_foff[a] -
+                          func_frame_size(arr_owner[a]) + iv * esz;
+                if (off >= -2048 && off <= 2047) {
+                    asm_push(OP_ADDI, REG_T2, REG_FP, 0, off);
+                    return 1;
+                }
+            }
+        }
         if (!gen_expr(idx))
             return 0;
         emit_scale(elem_esize(node));
-        gen_load_arr_base(REG_T2, node_val[node]);
+        gen_load_arr_base(REG_T2, a);
         asm_push(OP_ADD, REG_T2, REG_T2, REG_T1, 0);
         return 1;
     }
