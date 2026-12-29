@@ -2203,6 +2203,80 @@ assert not any("fmul.s " in l for l in body), "dot_fma still emitted fmul.s"
 PY
 echo "ok: float FMA: 全8命令生成・単一丸め実証・dot_fma 3命令MAC・RV/Arm64 Asari バイト一致"
 
+# --- float インライン化: FP スカラー/ポインタ関数のインライン展開 (03-geninl.c) ---
+cat > "$TMP/finl.c" <<'FINL'
+static float fma_step(float a, float b, float c) {
+    return a * b + c;
+}
+
+static double dscale(double x, double k) {
+    double t = x * k;
+    return t + 0.5;
+}
+
+static double dchain(double a, double b) {
+    return dscale(a + 1.0, b);
+}
+
+/* MP3 段4 idct3 相当: float スカラー引数 + float* 出力ポインタ */
+static void idct3_f(float x0, float x1, float x2, float *dst) {
+    float m1 = x1 * 0.5f;
+    float a1 = x0 - x2 * 0.5f;
+    dst[1] = x0 + x2;
+    dst[0] = a1 + m1;
+    dst[2] = a1 - m1;
+}
+
+int main(void) {
+    int ok = 1;
+    float acc = 0.0f;
+    for (int i = 1; i <= 4; i++)
+        acc = fma_step((float)i, 2.0f, acc);
+    /* 2 + 4 + 6 + 8 = 20 */
+    if (acc != 20.0f) ok = 0;
+    /* int -> float 引数変換と入れ子インライン展開 */
+    if (fma_step(3, 4, 5.5f) != 17.5f) ok = 0;
+    /* dchain(2.0, 3.0) = (2+1)*3 + 0.5 = 9.5 */
+    if (dchain(2.0, 3.0) != 9.5) ok = 0;
+
+    float out[3];
+    for (int k = 0; k < 2; k++)
+        idct3_f(4.0f, 2.0f, 2.0f, out);
+    /* a1 = 4 - 1 = 3, m1 = 1 -> dst = {4, 6, 2} */
+    if (out[0] != 4.0f || out[1] != 6.0f || out[2] != 2.0f) ok = 0;
+
+    putc(ok ? 'Y' : 'N');
+    return 0;
+}
+FINL
+"$IWAC" --bare "$TMP/finl.c" > "$TMP/finl.bin" || fail "floatインライン: finl.c のコンパイルに失敗"
+check_tail "$TMP/finl.bin" 'Y' "floatインライン: float/double/float* 関数の展開と入れ子展開"
+"$IWAC" --kosaba --asari "$TMP/finl.c" > "$TMP/finl_rv.ias" || fail "floatインライン: RV .ias 失敗"
+"$TMP/asari" "$TMP/finl_rv.ias" > "$TMP/finl_rv_a.eo" || fail "floatインライン: RV asari 失敗"
+"$IWAC" --kosaba --elf "$TMP/finl.c" > "$TMP/finl_rv_i.eo" || fail "floatインライン: RV .eo 失敗"
+cmp -s "$TMP/finl_rv_i.eo" "$TMP/finl_rv_a.eo" || fail "floatインライン: RV Asari 不一致"
+"$IWAC" --arch arm64 --asari "$TMP/finl.c" > "$TMP/finl_a64.ias" || fail "floatインライン: Arm64 .ias 失敗"
+"$TMP/asari" "$TMP/finl_a64.ias" > "$TMP/finl_a64_a.eo" || fail "floatインライン: Arm64 asari 失敗"
+"$IWAC" --arch arm64 --elf "$TMP/finl.c" > "$TMP/finl_a64_i.eo" || fail "floatインライン: Arm64 .eo 失敗"
+cmp -s "$TMP/finl_a64_i.eo" "$TMP/finl_a64_a.eo" || fail "floatインライン: Arm64 Asari 不一致"
+python3 - "$TMP/finl_rv.ias" <<'PY' || fail "floatインライン: main 内に未展開の jal が残っている"
+import sys
+txt = open(sys.argv[1]).read()
+lines = txt.splitlines()
+meta = [l for l in lines if l.startswith("func main ")]
+assert meta, "main not found"
+_, _, start, cnt = meta[0].split()
+s, e = int(start), int(start) + int(cnt)
+calls = [l for l in lines if l.startswith("call ")]
+for c in calls:
+    parts = c.split()
+    pos = int(parts[1])
+    target = parts[2]
+    if s <= pos < e:
+        assert target not in ("fma_step", "dscale", "dchain", "idct3_f"), f"not inlined: {target}"
+PY
+echo "ok: floatインライン: fma_step・dchain・idct3_f の展開と RV/Arm64 Asari 一致"
+
 # --- v47: enum と union (doc/enum-union.md) ---
 cat > "$TMP/v47a.c" <<'V47A'
 enum Color { RED, GREEN, BLUE };

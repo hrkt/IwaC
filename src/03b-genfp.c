@@ -68,6 +68,47 @@ void emit_fstore(int base, int freg, int off, int et) {
              0, base, freg, off);
 }
 
+/* FP スカラー変数 v へ freg (型 et) を書き込む (レジスタ割り付け対応) */
+void gen_store_fp_var(int v, int freg, int et) {
+    if (var_owner[v] >= 0 && var_freg[v] != 0) {
+        if (var_freg[v] != freg)
+            asm_push(et_is_f32(et) ? OP_FMV_S : OP_FMV_D,
+                     var_freg[v], freg, freg, 0);
+        return;
+    }
+    if (var_owner[v] >= 0) {
+        int off = var_frame_off(v);
+        if (off >= -2048 && off <= 2047) {
+            emit_fstore(REG_FP, freg, off, et);
+            return;
+        }
+    }
+    gen_var_addr(REG_T2, v);
+    emit_fstore(REG_T2, freg, 0, et);
+}
+
+/* FP スカラー変数 v から freg (型 et) へ読む (レジスタ割り付け対応) */
+void gen_load_fp_var(int freg, int v, int et) {
+    if (var_owner[v] >= 0 && var_freg[v] != 0) {
+        if (var_freg[v] != freg)
+            asm_push(et_is_f32(et) ? OP_FMV_S : OP_FMV_D,
+                     freg, var_freg[v], var_freg[v], 0);
+        return;
+    }
+    if (var_owner[v] < 0) {
+        gen_load_addr_sym(REG_T1, RLOC_VAR, v);
+        emit_fload(freg, REG_T1, 0, et);
+        return;
+    }
+    int off = var_frame_off(v);
+    if (off >= -2048 && off <= 2047) {
+        emit_fload(freg, REG_FP, off, et);
+    } else {
+        gen_var_addr(REG_T1, v);
+        emit_fload(freg, REG_T1, 0, et);
+    }
+}
+
 /* 整数レジスタ greg (src_et) を浮動小数点 (dst_et) へ変換 */
 void emit_cvt_fp(int freg, int greg, int src_et, int dst_et) {
     if (et_is_f32(dst_et)) {

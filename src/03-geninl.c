@@ -357,30 +357,27 @@ static int inl_eligible(int g) {
     if (ok && sig_ret_struct[sig] > 0 &&
         sig_ret_plevel[sig] == 0)
         ok = 0;
-    if (ok && (func_ret_etype[g] & 64))
-        ok = 0;  /* double の戻り値は対象外 */
     if (ok) {
         inl_snapshot(g);
         if (inl_orig_nlocals[g] > 32)
             ok = 0;
     }
     if (ok) {
-        /* 引数: 関数ポインタ・double・構造体の値は不可 */
+        /* 引数: 関数ポインタ・構造体の値は不可 (float/double とそのポインタは許可) */
         for (int k = 0; k < func_nparams[g]; k++) {
             int v = func_param_var[g * 8 + k];
-            if (var_fsig[v] != 0 || (var_etype[v] & 64) ||
+            if (var_fsig[v] != 0 ||
                 (var_struct[v] > 0 && var_plevel[v] == 0))
                 ok = 0;
         }
     }
     if (ok) {
-        /* ローカル: double・構造体の値は不可 */
+        /* ローカル: 構造体の値は不可 (float/double は許可) */
         int nloc = inl_orig_nlocals[g];
         for (int v = 0; v < nvar; v++) {
             if (var_owner[v] != g || var_slot[v] >= nloc)
                 continue;
-            if ((var_etype[v] & 64) ||
-                (var_struct[v] > 0 && var_plevel[v] == 0))
+            if (var_struct[v] > 0 && var_plevel[v] == 0)
                 ok = 0;
         }
     }
@@ -463,6 +460,7 @@ static int inl_add_var(int src, int ret_et, int ret_pl) {
     func_nlocals[inl_caller] = func_nlocals[inl_caller] + 1;
     var_init_kind[i] = 0;
     var_reg[i] = 0;
+    var_freg[i] = 0;
     var_refcount[i] = 0;
     return i;
 }
@@ -570,11 +568,9 @@ static int clone_node(int n, int depth) {
         clone_fail = 1;
         return -1;
     }
-    if (k == NODE_NUM)
-        /* 定数伝播で変数から置き換えた数ノードの
-         * 型タグを複製へ運ぶ (03c-regplan.c)。
-         * 落とすと int32 の折り返しなどが展開先で
-         * 消える。素のリテラルは 0 のまま */
+    if (k == NODE_NUM || k == NODE_NUMFP)
+        /* 定数伝播の数ノードおよび浮動小数点リテラルの
+         * 型タグ (float=4+64 / double=8+64) を複製へ運ぶ */
         node_etype[m] = node_etype[n];
     if (k == NODE_CALL && depth < 2) {
         /* 入れ子の展開。引数が単なる変数読みで、
@@ -589,10 +585,12 @@ static int clone_node(int n, int depth) {
             for (int a = lhs; a != -1 && ai < 8 &&
                  ai < func_nparams[g];
                  a = node_next[a]) {
+                int pv = func_param_var[g * 8 + ai];
                 if (node_kind[a] == NODE_VAR &&
                     !(inl_pwrite[g] & (1 << ai)) &&
-                    var_etype[node_val[a]] ==
-                        var_etype[func_param_var[g * 8 + ai]]) {
+                    var_value_etype(node_val[a]) ==
+                        var_value_etype(pv) &&
+                    var_plevel[node_val[a]] == var_plevel[pv]) {
                     inl_bind_mask |= 1 << ai;
                     inl_bind_vars[ai] = node_val[a];
                 }
@@ -867,9 +865,21 @@ int gen_inline_call(int node, int ie) {
         }
         int pv = cursor;
         cursor++;
-        if (!gen_value_as(a, var_etype[pv]))
-            return 0;
-        gen_store_var(pv, REG_T1, node_etype[a]);
+        int pvet = var_value_etype(pv);
+        if (pvet & 64) {
+            if (var_owner[pv] >= 0 && var_freg[pv] != 0) {
+                if (!gen_fp_value_as_dst(a, pvet, var_freg[pv]))
+                    return 0;
+            } else {
+                if (!gen_value_as(a, pvet))
+                    return 0;
+                gen_store_fp_var(pv, REG_FT0, pvet);
+            }
+        } else {
+            if (!gen_value_as(a, pvet))
+                return 0;
+            gen_store_var(pv, REG_T1, node_etype[a]);
+        }
         ai++;
     }
     inl_ret_var[inl_depth] = inl_result[ie];
@@ -887,7 +897,14 @@ int gen_inline_call(int node, int ie) {
     if (!ok)
         return 0;
     apply_patches(inl_patch_head[inl_depth], nasm);
-    gen_load_var(REG_T1, inl_result[ie]);
+    {
+        int rv = inl_result[ie];
+        int rvet = var_value_etype(rv);
+        if (rvet & 64)
+            gen_load_fp_var(REG_FT0, rv, rvet);
+        else
+            gen_load_var(REG_T1, rv);
+    }
     /* 戻り値変数は幅の読みで正規形になる */
     return 1;
 }

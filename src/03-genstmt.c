@@ -1402,11 +1402,23 @@ int gen_stmt(int node) {
              * 跳ぶ (gen_inline_call が後始末する) */
             if (node_lhs[node] >= 0) {
                 int rv = inl_ret_var[inl_depth - 1];
-                if (!gen_value_as(node_lhs[node],
-                                  var_etype[rv]))
-                    return 0;
-                gen_store_var(rv, REG_T1,
-                              node_etype[node_lhs[node]]);
+                int rvet = var_value_etype(rv);
+                if (rvet & 64) {
+                    if (var_owner[rv] >= 0 && var_freg[rv] != 0) {
+                        if (!gen_fp_value_as_dst(node_lhs[node], rvet,
+                                                 var_freg[rv]))
+                            return 0;
+                    } else {
+                        if (!gen_value_as(node_lhs[node], rvet))
+                            return 0;
+                        gen_store_fp_var(rv, REG_FT0, rvet);
+                    }
+                } else {
+                    if (!gen_value_as(node_lhs[node], rvet))
+                        return 0;
+                    gen_store_var(rv, REG_T1,
+                                  node_etype[node_lhs[node]]);
+                }
             }
             emit_patch_jump(&inl_patch_head[inl_depth - 1]);
             return 1;
