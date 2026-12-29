@@ -122,3 +122,11 @@
 - 結果: `dot_for`（`acc += v[i] * d[i]`）のループ本体が **8 命令/周**（`blez; flw; flw; fmadd.s; addi×3; j`、出口復元 0 命令）に到達。
 - 検証済み: `./test.sh --only v32 v38 v39 v56 v57 v59 v62 "帰納変数" "float FMA" Arm64` 13/13 節 ALL PASS（RV64 分割セルフホスト `iwac2` 669,416B、Arm64 分割セルフホスト `iwac2.elf` 730,856B、Asari バイト一致）。
 - 未確認: `build-frag.sh`（A-3 完了時に一括確認）、`./test.sh` 全 125 節一括通し、ST44 icount A/B。
+
+### A-3: FP 関数のインライン化解禁 — 完了（2026-12-29、branch `opt/fp-inline`）
+
+- 実装: `src/03-geninl.c`・`src/03b-genfp.c`・`src/03-genstmt.c`・`src/iwac.h` で `inl_eligible` の浮動小数点除外を撤廃し、`float`/`double` スカラーおよび `float*`/`double*` ポインタ引数・戻り値を持つ小関数の展開に対応。`clone_node` で `NODE_NUMFP` の型タグ引き継ぎ、`inl_add_var` で `var_freg` 初期化、引数直結の `var_value_etype` + `var_plevel` 厳密照合、`gen_inline_call` / `NODE_RETURN` での FP 引数・戻り値受け渡し (`gen_store_fp_var` / `gen_load_fp_var`) を追加。
+- 検証済み:
+  - `./test.sh --only v32 v38 v39 v46 v58 "float 段2" "float 最適化" "float FMA" "float インライン" Arm64`: 13/13 節 ALL PASS（RV64 分割セルフホスト `iwac2` 673,512B、Arm64 分割セルフホスト `iwac2.elf` 730,856B、`fma_step`・`dchain`・`idct3_f` の未展開 `jal` ゼロ確認＋RV/Arm64 Asari バイト一致）。
+  - `sh kosaba/build-frag.sh`（RV64 1,408,736B）・`ARCH=arm64 sh kosaba/build-frag.sh`（Arm64 1,409,168B）: A-1〜A-3 すべて込みで両アーキ全断片 `std == --caps frag`・1.5MB 未満 PASS。
+- 未確認: `./test.sh` 全 126 節一括通し、Muse 側 ST44 icount A/B。

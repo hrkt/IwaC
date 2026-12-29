@@ -621,6 +621,8 @@ void emit_fp_bool(int et);
 void gen_load_fp_leaf(int freg, int leaf);
 int gen_fp_expr_dst(int node, int dst);
 int gen_fp_value_as_dst(int node, int dst_et, int dst);
+void gen_store_fp_var(int v, int freg, int et);
+void gen_load_fp_var(int freg, int v, int et);
 int gen_fp_binop_dst(int node, int dst);
 int subtree_has_sidefx(int node);
 void gen_load_arr_base(int reg, int a);

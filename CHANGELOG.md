@@ -91,6 +91,10 @@ float 段2: 単精度浮動小数点 (案B・完全単精度) と
     出口復元 0 命令へ圧縮)、`loop_cd_exit` で `gen_store_var` が `REG_T1`
     (回数) を上書きしていた既存バグを `REG_T3` 退避で修正
   - `03-gen.c` の命令上限余裕のため `loop_cd_*` 生成側を `03-genstmt.c` へ移動
+- FP 関数のインライン化解禁 (branch `opt/fp-inline`):
+  - `03-geninl.c` の浮動小数点除外を撤廃し、`float`/`double` スカラーおよび
+    `float*`/`double*` ポインタ引数・戻り値を持つ小関数のインライン展開と
+    入れ子展開・`NODE_NUMFP` 型タグ複製に対応 (`03b-genfp.c` / `03-genstmt.c`)
 
 ## 0.2.0 (2026-12-26)
 
