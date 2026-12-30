@@ -11350,4 +11350,288 @@ PY
 a64_sz=$(wc -c < "$TMP/a64_sh/iwac2.elf" | tr -d ' ')
 echo "ok: Arm64 段4: 分割セルフホスト (iwac2.elf ${a64_sz} バイト・nori・misoni)"
 
+# --- libc: float.h / math.h (段0〜3、設計は doc/math.md) ---
+# 参照仕様: C17 (N2176) §5.2.4.2.2, §7.12, Annex F (§F.10) /
+#           IEEE 754-2019 / POSIX.1-2017 <math.h>
+cat > "$TMP/math_test_core.c" <<'EOF'
+#include <float.h>
+#include <math.h>
+
+void test_puts(char *s);
+
+static int fails = 0;
+
+static unsigned long d2u(double d) {
+    union { double d; unsigned long u; } v;
+    v.d = d;
+    return v.u;
+}
+static double u2d(unsigned long u) {
+    union { double d; unsigned long u; } v;
+    v.u = u;
+    return v.d;
+}
+static unsigned int f2u(float f) {
+    union { float f; unsigned int u; } v;
+    v.f = f;
+    return v.u;
+}
+static float u2f(unsigned int u) {
+    union { float f; unsigned int u; } v;
+    v.u = u;
+    return v.f;
+}
+static unsigned long mk64(unsigned int hi, unsigned int lo) {
+    return (((unsigned long)hi) << 32) | (unsigned long)lo;
+}
+
+static void chk(int cond, char *name) {
+    if (!cond) {
+        test_puts("FAIL: ");
+        test_puts(name);
+        test_puts("\n");
+        fails = fails + 1;
+    }
+}
+
+static void chk_d_ulp(double got, unsigned int hi, unsigned int lo,
+                      unsigned long max_ulp, char *name) {
+    unsigned long ug = d2u(got);
+    unsigned long ur = mk64(hi, lo);
+    unsigned long diff;
+    if ((ug >> 63) != (ur >> 63)) {
+        chk(0, name);
+        return;
+    }
+    diff = (ug >= ur) ? (ug - ur) : (ur - ug);
+    chk(diff <= max_ulp, name);
+}
+
+static void chk_f_ulp(float got, float ref, unsigned int max_ulp, char *name) {
+    unsigned int ug = f2u(got);
+    unsigned int ur = f2u(ref);
+    unsigned int diff;
+    if ((ug >> 31) != (ur >> 31)) {
+        chk(0, name);
+        return;
+    }
+    diff = (ug >= ur) ? (ug - ur) : (ur - ug);
+    chk(diff <= max_ulp, name);
+}
+
+int run_math_tests(void) {
+    double ip, fr;
+    float ipf, frf;
+    int e;
+
+    /* 段 0: float.h (C17 §5.2.4.2.2) */
+    chk(FLT_RADIX == 2 && FLT_ROUNDS == 1 && FLT_EVAL_METHOD == 0, "float.h common");
+    chk(FLT_MANT_DIG == 24 && DBL_MANT_DIG == 53 && LDBL_MANT_DIG == 53, "float.h mant_dig");
+    chk(f2u(FLT_MAX) == 0x7f7fffffU, "FLT_MAX");
+    chk(f2u(FLT_MIN) == 0x00800000U, "FLT_MIN");
+    chk(f2u(FLT_EPSILON) == 0x34000000U, "FLT_EPSILON");
+    chk(f2u(FLT_TRUE_MIN) == 0x00000001U, "FLT_TRUE_MIN");
+    chk(d2u(DBL_MAX) == mk64(0x7fefffffU, 0xffffffffU), "DBL_MAX");
+    chk(d2u(DBL_MIN) == mk64(0x00100000U, 0x00000000U), "DBL_MIN");
+    chk(d2u(DBL_EPSILON) == mk64(0x3cb00000U, 0x00000000U), "DBL_EPSILON");
+    chk(d2u(DBL_TRUE_MIN) == mk64(0x00000000U, 0x00000001U), "DBL_TRUE_MIN");
+
+    /* 段 1: 定数・分類マクロ (C17 §7.12, §7.12.3) */
+    chk(isinf(INFINITY) && !signbit(INFINITY), "INFINITY");
+    chk(isinf(HUGE_VAL) && isinf(HUGE_VALF), "HUGE_VAL");
+    chk(isnan(NAN) && !isfinite(NAN), "NAN");
+    chk(fpclassify(NAN) == FP_NAN, "fpclassify NAN");
+    chk(fpclassify(-INFINITY) == FP_INFINITE && signbit(-INFINITY), "fpclassify -INF");
+    chk(fpclassify(-0.0) == FP_ZERO && signbit(-0.0), "fpclassify -0.0");
+    chk(fpclassify(-0.0f) == FP_ZERO && signbit(-0.0f), "fpclassify -0.0f");
+    chk(fpclassify(DBL_TRUE_MIN) == FP_SUBNORMAL && !isnormal(DBL_TRUE_MIN), "fpclassify DBL subnorm");
+    chk(fpclassify(FLT_TRUE_MIN) == FP_SUBNORMAL && !isnormal(FLT_TRUE_MIN), "fpclassify FLT subnorm");
+    chk(fpclassify(1.5) == FP_NORMAL && isnormal(1.5) && isfinite(1.5), "fpclassify normal");
+    chk(fpclassify(1.5f) == FP_NORMAL && isnormal(1.5f), "fpclassify normalf");
+
+    /* 段 1: 符号・大小・丸め・剰余・指数 (0 ULP, C17 §7.12.6〜12) */
+    chk(d2u(fabs(-3.5)) == d2u(3.5) && d2u(fabs(-0.0)) == 0UL, "fabs");
+    chk(f2u(fabsf(-3.5f)) == f2u(3.5f) && f2u(fabsf(-0.0f)) == 0U, "fabsf");
+    chk(d2u(copysign(2.0, -1.0)) == d2u(-2.0) && d2u(copysign(0.0, -1.0)) == (1UL << 63), "copysign");
+    chk(f2u(copysignf(2.0f, -1.0f)) == f2u(-2.0f), "copysignf");
+    chk(fmin(NAN, 3.0) == 3.0 && fmax(3.0, NAN) == 3.0, "fmin/fmax NaN");
+    chk(signbit(fmin(0.0, -0.0)) == 1 && signbit(fmax(-0.0, 0.0)) == 0, "fmin/fmax +-0");
+    chk(fminf(NAN, 3.0f) == 3.0f && fmaxf(3.0f, NAN) == 3.0f, "fminf/fmaxf");
+    chk(fdim(5.0, 2.0) == 3.0 && fdim(2.0, 5.0) == 0.0 && fdimf(5.0f, 2.0f) == 3.0f, "fdim");
+
+    chk(trunc(2.9) == 2.0 && trunc(-2.9) == -2.0 && signbit(trunc(-0.5)) == 1, "trunc");
+    chk(truncf(-2.9f) == -2.0f && signbit(truncf(-0.5f)) == 1, "truncf");
+    chk(floor(2.9) == 2.0 && floor(-2.1) == -3.0 && floor(-2.0) == -2.0, "floor");
+    chk(floorf(-2.1f) == -3.0f, "floorf");
+    chk(ceil(2.1) == 3.0 && ceil(-2.9) == -2.0 && signbit(ceil(-0.5)) == 1, "ceil");
+    chk(ceilf(2.1f) == 3.0f && signbit(ceilf(-0.5f)) == 1, "ceilf");
+    chk(round(0.5) == 1.0 && round(-0.5) == -1.0 && round(2.5) == 3.0, "round ties");
+    chk(round(u2d(mk64(0x3fdfffffU, 0xffffffffU))) == 0.0, "round 0.5-eps/2");
+    chk(roundf(u2f(0x3effffffU)) == 0.0f && roundf(-0.5f) == -1.0f, "roundf");
+
+    fr = modf(-3.25, &ip);
+    chk(ip == -3.0 && fr == -0.25, "modf");
+    fr = modf(-INFINITY, &ip);
+    chk(isinf(ip) && signbit(ip) && fr == 0.0 && signbit(fr), "modf -Inf");
+    frf = modff(-3.25f, &ipf);
+    chk(ipf == -3.0f && frf == -0.25f, "modff");
+
+    chk(fmod(5.5, 2.0) == 1.5 && fmod(-5.5, 2.0) == -1.5, "fmod");
+    chk(d2u(fmod(-4.0, 2.0)) == (1UL << 63) && isnan(fmod(1.0, 0.0)), "fmod edge");
+    chk(fmodf(-5.5f, 2.0f) == -1.5f && isnan(fmodf(1.0f, 0.0f)), "fmodf");
+
+    fr = frexp(DBL_TRUE_MIN, &e);
+    chk(fr == 0.5 && e == -1073, "frexp subnorm");
+    frf = frexpf(FLT_TRUE_MIN, &e);
+    chk(frf == 0.5f && e == -148, "frexpf subnorm");
+    chk(ldexp(1.5, -1075) == DBL_TRUE_MIN && ldexp(1.0, -1075) == 0.0, "ldexp subnorm round");
+    chk(isinf(ldexp(1.0, 2000)) && scalbn(1.5, 4) == 24.0, "ldexp/scalbn");
+    chk(ldexpf(1.5f, -150) == FLT_TRUE_MIN && ldexpf(1.0f, -150) == 0.0f && scalbnf(1.5f, 4) == 24.0f, "ldexpf");
+
+    /* 段 2: sqrt / cbrt / hypot / exp / exp2 / log / log2 / log10 / pow */
+    chk_d_ulp(sqrt(2.0), 0x3ff6a09eU, 0x667f3bcdU, 1, "sqrt(2)");
+    chk_d_ulp(sqrt(DBL_TRUE_MIN), 0x1e600000U, 0x00000000U, 1, "sqrt(subnorm)");
+    chk(d2u(sqrt(-0.0)) == (1UL << 63) && isnan(sqrt(-1.0)), "sqrt edge");
+    chk_f_ulp(sqrtf(2.0f), (float)M_SQRT2, 1, "sqrtf(2)");
+
+    chk(cbrt(-27.0) == -3.0 && cbrtf(-8.0f) == -2.0f, "cbrt exact");
+    chk_d_ulp(cbrt(2.0), 0x3ff428a2U, 0xf98d728bU, 1, "cbrt(2)");
+
+    chk(hypot(3.0, 4.0) == 5.0 && hypotf(3.0f, 4.0f) == 5.0f, "hypot 3-4-5");
+    chk(isinf(hypot(INFINITY, NAN)) && !signbit(hypot(-INFINITY, NAN)), "hypot(Inf,NaN)");
+    chk_d_ulp(hypot(1e300, 1e300), 0x7e40e4d5U, 0x0f99b211U, 1, "hypot huge");
+    chk_d_ulp(hypot(1e-300, 1e-300), 0x01ae4e8dU, 0x12762226U, 1, "hypot tiny");
+
+    chk_d_ulp(exp(1.0), 0x4005bf0aU, 0x8b145769U, 1, "exp(1)");
+    chk_d_ulp(exp(709.7), 0x7fed75aeU, 0x7a50ee14U, 2, "exp(709.7)");
+    chk_d_ulp(exp(-745.0), 0x00000000U, 0x00000001U, 1, "exp(-745)");
+    chk(isinf(exp(800.0)) && exp(-800.0) == 0.0, "exp overflow/underflow");
+    chk_f_ulp(expf(1.0f), (float)M_E, 1, "expf(1)");
+
+    chk(exp2(10.0) == 1024.0 && exp2(-1074.0) == DBL_TRUE_MIN, "exp2 exact");
+    chk_d_ulp(exp2(0.5), 0x3ff6a09eU, 0x667f3bcdU, 1, "exp2(0.5)");
+    chk_f_ulp(exp2f(0.5f), (float)M_SQRT2, 1, "exp2f(0.5)");
+
+    chk_d_ulp(log(2.0), 0x3fe62e42U, 0xfefa39efU, 1, "log(2)");
+    chk(log(1.0) == 0.0 && isinf(log(0.0)) && signbit(log(0.0)) && isnan(log(-1.0)), "log edge");
+    chk(log2(1024.0) == 10.0 && log10(1000.0) == 3.0, "log2/log10 exact");
+    chk_d_ulp(log10(2.0), 0x3fd34413U, 0x509f79ffU, 1, "log10(2)");
+    chk_f_ulp(logf(2.0f), (float)M_LN2, 1, "logf(2)");
+    chk(log2f(1024.0f) == 10.0f && log10f(1000.0f) == 3.0f, "log2f/log10f");
+
+    /* pow Annex F (§F.10.4.4) 特殊値 + 高精度 */
+    chk(pow(NAN, 0.0) == 1.0 && pow(1.0, NAN) == 1.0, "pow NaN/0/1");
+    chk(pow(-1.0, INFINITY) == 1.0 && pow(-1.0, -INFINITY) == 1.0, "pow(-1,+-Inf)");
+    chk(pow(-1.0, -DBL_MAX) == 1.0 && pow(-2.0, 3.0) == -8.0 && isnan(pow(-2.0, 0.5)), "pow neg base");
+    chk(isinf(pow(-0.0, -3.0)) && signbit(pow(-0.0, -3.0)), "pow(-0,-3)");
+    chk(isinf(pow(-0.0, -2.0)) && !signbit(pow(-0.0, -2.0)), "pow(-0,-2)");
+    chk(pow(-0.0, 3.0) == 0.0 && signbit(pow(-0.0, 3.0)), "pow(-0,3)");
+    chk_d_ulp(pow(1.0009545345438029, 96613.246683022327), 0x483f9f42U, 0x1667cbbbU, 2, "pow near1");
+    chk(powf(2.0f, 10.0f) == 1024.0f && powf(-1.0f, INFINITY) == 1.0f, "powf");
+
+    /* 段 3: sin / cos / tan / atan / atan2 / asin / acos (C17 §7.12.4) */
+    chk(d2u(sin(-0.0)) == (1UL << 63) && cos(-0.0) == 1.0 && d2u(tan(-0.0)) == (1UL << 63), "trig +-0");
+    chk(isnan(sin(INFINITY)) && isnan(cos(INFINITY)) && isnan(tan(INFINITY)), "trig Inf");
+    chk_d_ulp(sin(1.0), 0x3feaed54U, 0x8f090ceeU, 2, "sin(1)");
+    chk_d_ulp(sin(1e20), 0xbfe4a5e6U, 0x05fd6450U, 2, "sin(1e20)");
+    chk_d_ulp(sin(1e100), 0xbfd85c5eU, 0x5b929359U, 2, "sin(1e100)");
+    chk_d_ulp(cos(1.0), 0x3fe14a28U, 0x0fb5068cU, 2, "cos(1)");
+    chk_d_ulp(cos(1e20), 0x3fe87272U, 0x0fc60d3dU, 2, "cos(1e20)");
+    chk_d_ulp(cos(1e100), 0x3fed9757U, 0x496841f5U, 2, "cos(1e100)");
+    chk_d_ulp(tan(1.0), 0x3ff8eb24U, 0x5cbee3a6U, 3, "tan(1)");
+    chk_d_ulp(tan(1e20), 0xbfeb06fbU, 0xbe995394U, 3, "tan(1e20)");
+    chk_f_ulp(sinf(1.0f), (float)sin(1.0), 1, "sinf");
+    chk_f_ulp(cosf(1.0f), (float)cos(1.0), 1, "cosf");
+    chk_f_ulp(tanf(1.0f), (float)tan(1.0), 1, "tanf");
+
+    chk_d_ulp(atan(0.3), 0x3fd2a73aU, 0x661eaf06U, 3, "atan(0.3)");
+    chk_d_ulp(atan(1.0), 0x3fe921fbU, 0x54442d18U, 3, "atan(1)");
+    chk_d_ulp(atan(10.0), 0x3ff789bdU, 0x2c160054U, 3, "atan(10)");
+    chk(atan(INFINITY) == M_PI_2 && atan(-INFINITY) == -M_PI_2, "atan +-Inf");
+    chk_f_ulp(atanf(1.0f), (float)M_PI_4, 1, "atanf");
+
+    chk(atan2(-0.0, -0.0) == -M_PI && atan2(0.0, -0.0) == M_PI, "atan2 +-0,-0");
+    chk(d2u(atan2(-0.0, 0.0)) == (1UL << 63), "atan2 -0,+0");
+    chk(atan2(INFINITY, -INFINITY) == 3.0 * M_PI_4, "atan2 Inf,-Inf");
+    chk_d_ulp(atan2(1e300, 1e300), 0x3fe921fbU, 0x54442d18U, 3, "atan2 huge");
+    chk_f_ulp(atan2f(1.0f, 1.0f), (float)M_PI_4, 1, "atan2f");
+
+    chk_d_ulp(asin(0.5), 0x3fe0c152U, 0x382d7366U, 2, "asin(0.5)");
+    chk_d_ulp(asin(0.9), 0x3ff1ea93U, 0x705fa172U, 2, "asin(0.9)");
+    chk(asin(-1.0) == -M_PI_2 && isnan(asin(1.5)), "asin edge");
+    chk_d_ulp(acos(0.5), 0x3ff0c152U, 0x382d7366U, 2, "acos(0.5)");
+    chk_d_ulp(acos(-0.8), 0x4003fc17U, 0x6b7a8560U, 2, "acos(-0.8)");
+    chk(acos(1.0) == 0.0 && acos(-1.0) == M_PI && isnan(acos(-1.5)), "acos edge");
+    chk_f_ulp(asinf(0.5f), (float)asin(0.5), 1, "asinf");
+    chk_f_ulp(acosf(0.5f), (float)acos(0.5), 1, "acosf");
+
+    if (fails == 0)
+        test_puts("MATH_ALL_OK\n");
+    return fails;
+}
+EOF
+cat > "$TMP/math_bare_main.c" <<'EOF'
+int run_math_tests(void);
+void test_puts(char *s) {
+    char *uart = (char *)0x10000000;
+    while (*s) {
+        *uart = *s;
+        s = s + 1;
+    }
+}
+int main(void) {
+    return run_math_tests();
+}
+EOF
+"$IWAC" --bare -I libc "$TMP/math_bare_main.c" "$TMP/math_test_core.c" libc/math.c > "$TMP/math_test.bin" || fail "math.h: RV64 ベアビルドに失敗"
+run_qemu "$TMP/math_test.bin" "$TMP/math_test.log" grep 'MATH_ALL_OK' 5
+grep -qxF 'MATH_ALL_OK' "$TMP/math_test.log" || { cat "$TMP/math_test.log" >&2; fail "math.h: RV64 ベア実行で検証に失敗"; }
+if grep -q '^FAIL:' "$TMP/math_test.log"; then
+    cat "$TMP/math_test.log" >&2
+    fail "math.h: RV64 ベア実行で個別項目が FAIL"
+fi
+echo "ok: libc/math.h: RV64 ベア QEMU で段0〜3 (float.h + math.h 全関数) 実実行 PASS"
+
+# RV64 / Arm64 分割ビルド + Asari バイト一致 + nori リンク確認
+if [ ! -x "$TMP/nori" ]; then
+    "$CC" -std=c11 -O2 -o "$TMP/nori" nori/nori.c libdashi/libdashi.c || fail "math.h: nori ビルドに失敗"
+fi
+if [ ! -x "$TMP/asari" ]; then
+    "$CC" -std=c11 -O2 -o "$TMP/asari" asari/asari.c libdashi/libdashi.c || fail "math.h: asari ビルドに失敗"
+fi
+"$IWAC" --kosaba --elf -I libc libc/math.c > "$TMP/math_rv.eo" || fail "math.h: RV64 --elf 失敗"
+"$IWAC" --kosaba --asari -I libc libc/math.c > "$TMP/math_rv.asari" || fail "math.h: RV64 --asari 失敗"
+"$TMP/asari" "$TMP/math_rv.asari" > "$TMP/math_rv_asari.eo" || fail "math.h: RV64 asari アセンブル失敗"
+cmp -s "$TMP/math_rv.eo" "$TMP/math_rv_asari.eo" || fail "math.h: RV64 --elf と asari の出力が一致しない"
+
+"$IWAC" --kosaba --arch arm64 --elf -I libc libc/math.c > "$TMP/math_a64.eo" || fail "math.h: Arm64 --elf 失敗"
+"$IWAC" --kosaba --arch arm64 --asari -I libc libc/math.c > "$TMP/math_a64.asari" || fail "math.h: Arm64 --asari 失敗"
+"$TMP/asari" "$TMP/math_a64.asari" > "$TMP/math_a64_asari.eo" || fail "math.h: Arm64 asari アセンブル失敗"
+cmp -s "$TMP/math_a64.eo" "$TMP/math_a64_asari.eo" || fail "math.h: Arm64 --elf と asari の出力が一致しない"
+
+cat > "$TMP/math_kosaba_main.c" <<'EOF'
+int run_math_tests(void);
+void test_puts(char *s) {
+    int n = 0;
+    while (s[n]) {
+        syscall3(1, s[n], 0, 0);
+        n = n + 1;
+    }
+}
+int main(void) {
+    return run_math_tests();
+}
+EOF
+"$IWAC" --kosaba --arch arm64 --elf -I libc "$TMP/math_kosaba_main.c" > "$TMP/math_km_a64.eo" || fail "math.h: Arm64 main .eo 失敗"
+"$IWAC" --kosaba --arch arm64 --elf -I libc "$TMP/math_test_core.c" > "$TMP/math_tc_a64.eo" || fail "math.h: Arm64 test_core .eo 失敗"
+"$TMP/nori" "$TMP/math_km_a64.eo" "$TMP/math_tc_a64.eo" "$TMP/math_a64.eo" > "$TMP/math_a64.elf" || fail "math.h: Arm64 nori リンク失敗"
+python3 - "$TMP/math_a64.elf" <<'PY' || fail "math.h: Arm64 ELF ヘッダ検証失敗"
+import struct, sys
+with open(sys.argv[1], "rb") as f:
+    b = f.read(64)
+e_type, e_machine = struct.unpack_from("<HH", b, 16)
+assert b[:6] == b"\x7fELF\x02\x01" and e_type == 2 and e_machine == 183
+PY
+echo "ok: libc/math.h: RV64 / Arm64 分割ビルド・Asari バイト一致・nori リンク PASS"
+
 echo "PASS"

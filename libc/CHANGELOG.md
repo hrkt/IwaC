@@ -6,6 +6,34 @@ libc は iwac 本体とは別にバージョンを進める。
 `libc/version.h` も一緒に変える
 (test.sh が一致を確認する)。
 
+## 0.25.0 (2026-12-30)
+
+数学ライブラリ (`float.h` / `math.h` / `math.c`) の
+段 0〜3 をクリーンルーム実装で追加した
+(設計は `doc/math.md`、参照仕様は ISO C17 N2176
+§5.2.4.2.2・§7.12・Annex F、IEEE 754-2019、
+POSIX.1-2017):
+
+- `libc/float.h` (段 0): `FLT_*` / `DBL_*` / `LDBL_*`
+  特性マクロ (`FLT_RADIX`, `FLT_EVAL_METHOD=0`,
+  `FLT_ROUNDS=1`, 最大・最小・イプシロン・`*_TRUE_MIN`)
+- `libc/math.h` / `libc/math.c` (段 1): `HUGE_VAL*` /
+  `INFINITY` / `NAN` / POSIX `M_*` 定数、分類マクロ
+  (`fpclassify`, `isfinite`, `isinf`, `isnan`, `isnormal`,
+  `signbit`)、0 ULP ビット操作・丸め・剰余・指数操作
+  (`fabs`, `copysign`, `fmin`, `fmax`, `fdim`, `trunc`,
+  `floor`, `ceil`, `round`, `modf`, `fmod`, `frexp`,
+  `ldexp`, `scalbn` および `*f` 版)
+- `libc/math.c` (段 2): `sqrt`, `cbrt`, `hypot`, `exp`,
+  `exp2`, `log`, `log2`, `log10`, `pow` および `*f` 版
+  (C17 Annex F 特殊値表準拠、double-double 補助により
+  `pow` 含め通常域 ≤ 1 ULP)
+- `libc/math.c` (段 3): `sin`, `cos`, `tan` (Cody-Waite
+  3 段分割 + 大引数 `|x| >= 2^20` 向け Payne-Hanek 法),
+  `atan`, `atan2`, `asin`, `acos` および `*f` 版
+- 初期実装では `errno` と `fenv.h` 例外フラグは対象外
+  (`math_errhandling == 0`、自前判断)
+
 ## 0.24.0 (2026-12-26)
 
 KosabaOS のファイルロック実装 (main 56f853c、

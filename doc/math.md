@@ -120,3 +120,29 @@
    - `test.sh` に `math` の検証節を追加し、RISC-V（ベア QEMU）および Arm64（`--arch arm64` + KosabaOS Arm64 QEMU）でビルド・実行一致を確認する。
 3. **容量・セルフホスト確認**:
    - `libc/math.c` が `--caps frag` で問題なくコンパイルでき、既存テストに影響がないことを確認する。
+
+---
+
+## 5. 実装記録（2026-12-30、段 0〜3 完了、libc 0.25.0）
+
+`libc/float.h`・`libc/math.h`・`libc/math.c` に段 0〜3 をクリーンルーム実装で追加した（branch `feat/libc-math`）。
+
+### 実装構成と設計メモ
+- **`libc/float.h`**（段 0）: C17 N2176 §5.2.4.2.2 準拠。`FLT_*` / `DBL_*` / `LDBL_*`（IwaC の `long double` は `double` と同幅のため `DBL_*` と同値: 自前判断）。
+- **`libc/math.h` / `libc/math.c`**（段 1〜3）:
+  - 参照仕様: ISO C17 N2176 §7.12・Annex F (§F.10)、IEEE 754-2019 §3.4〜§3.6・§4.3、POSIX.1-2017 `<math.h>`。
+  - 自前判断: `math_errhandling == 0`（`errno` / `fenv.h` 対象外）、`frexp`/`frexpf` の `NaN`/`Inf` 入力時は `*exp = 0`、`INFINITY`/`HUGE_VAL*` は IEEE 754 オーバーフローする 10 進リテラル（`1e500f`/`1e500`）、`NAN` は `(0.0f / 0.0f)`。一括コンパイル時の `#define` 枠（256）を圧迫しないよう `math.c` 内部ビットマスクは `static const` で保持（`math.c` 単体の `#define` 消費は `math.h` 込みで 33 個、ノード 5,491 / 命令 10,972 と 1 ファイルに余裕で収容）。なお `--caps frag` は `doc/define-limit.md` のとおり `iwac` 本体専用で `cap_defs = 16` に絞られているため、他 libc 同様標準プロファイルでビルドする。
+  - 主要アルゴリズム:
+    - 段 1: 全関数を IEEE 754 ビット操作・引き放し除算（`fmod`）・roundTiesToEven ビット構築（`ldexp`）で 0 ULP 実装。
+    - 段 2: `sqrt`（Newton-Raphson 6 回）、`cbrt`（Newton-Raphson 6 回＋double-double 残差補正 1 回）、`hypot`（`±Inf` と `NaN` の Annex F 規約＋スケーリング）、`exp`/`exp2`（Cody-Waite＋13 次 Taylor）、`log`/`log2`/`log10`（`two_sum(m, 1.0)` 無誤差変換＋double-double 23 次級数）、`pow`（§F.10.4.4 全特殊値表＋double-double `log2`/`exp2`）。
+    - 段 3: `sin`/`cos`/`tan`（$|x| < 2^{20}$ は 3 段 Cody-Waite、$|x| \ge 2^{20}$ は Machin 公式算出の $2/\pi$ 1280bit テーブルによる Payne-Hanek 法＋19/20 次 Taylor）、`atan`/`atan2`（3 区間縮小＋半角公式＋23 次 Taylor、全象限・`±0`/`±Inf` 規約）、`asin`/`acos`（$|x| \le 0.5$ 直接 26 項 Taylor＋$|x| > 0.5$ 半角公式）。
+
+### 検証結果
+- **ホスト `libm` ブラックボックス照合（全特殊値＋境界値＋各領域 10 万点ランダム）**: FAIL 0 件
+  - 段 1 全関数（`fabs`/`copysign`/`fmin`/`fmax`/`fdim`/`trunc`/`floor`/`ceil`/`round`/`modf`/`fmod`/`frexp`/`ldexp` および `*f`、分類マクロ）: **0 ULP**（`fmin`/`fmax` の `±0` は IEEE 754-2019 準拠で `-0.0` / `+0.0` を選択）
+  - 段 2: `sqrt` ≤ 1 (`sqrtf` 0), `cbrt` ≤ 1 vs exact (`cbrtf` 1), `hypot` ≤ 1 (`hypotf` 0), `exp` ≤ 1 (`expf` 1), `exp2` ≤ 1 (`exp2f` 1), `log` ≤ 1 (`logf` 1), `log2` 0 (`log2f` 0), `log10` ≤ 1 (`log10f` 0), `pow` ≤ 1 (`powf` 0、`1.0±1e-3` の `±1e5` 乗 5 万点含む)
+  - 段 3: `sin` ≤ 1 (`sinf` 0、Payne-Hanek `2^20..2^1023` 5 万点含む), `cos` ≤ 1 (`cosf` 0), `tan` ≤ 3 (`tanf` 1), `atan` ≤ 3 (`atanf` 0), `atan2` ≤ 2 (`atan2f` 1), `asin` ≤ 2 (`asinf` 0), `acos` ≤ 1 (`acosf` 0)
+- **ターゲット実行・ビルド検証（`test.sh` の `libc: float.h / math.h` 節）**:
+  - RV64 ベア QEMU 実実行で段 0〜3 全項目 `MATH_ALL_OK` PASS。
+  - RV64 / Arm64 分割オブジェクト生成、`--elf == --asari → asari` バイト一致、`nori` リンク、`aarch64-none-elf-objdump` 逆アセンブル（不正命令 0 件）を確認。
+- **未確認**: KosabaOS Arm64 実機/QEMU (`arm64-virt`) 上での `MATH.ELF` 実実行（現在の `KosabaOS/build/arm64/kernel.elf` が MT8183/krane 実機向けビルドだったため未実施）、`./test.sh` 全 127 節一括通し。
